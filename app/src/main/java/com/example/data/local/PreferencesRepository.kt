@@ -27,6 +27,8 @@ data class UserAudioPreferences(
     val reminderMinutes: Int = 60,
     val autoSyncOnLaunch: Boolean = true,
     val prioritizeHiResSort: Boolean = true,
+    val librarySortOption: String = "QUALITY_DESC",
+    val autoFetchLyrics: Boolean = true,
     val appLanguageCode: String = "id",
     val updateChannel: String = "stable",
     val autoCheckUpdates: Boolean = true,
@@ -47,6 +49,8 @@ class PreferencesRepository(private val context: Context) {
         val REMINDER_MINUTES = intPreferencesKey("reminder_minutes")
         val AUTO_SYNC_ON_LAUNCH = booleanPreferencesKey("auto_sync_on_launch")
         val PRIORITIZE_HIRES_SORT = booleanPreferencesKey("prioritize_hires_sort")
+        val LIBRARY_SORT_OPTION = stringPreferencesKey("library_sort_option")
+        val AUTO_FETCH_LYRICS = booleanPreferencesKey("auto_fetch_lyrics")
         val APP_LANGUAGE_CODE = stringPreferencesKey("app_language_code")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
@@ -54,6 +58,9 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserAudioPreferences> = context.aurumDataStore.data.map { prefs ->
+        val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
+        val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
+            ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
         UserAudioPreferences(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
@@ -65,7 +72,9 @@ class PreferencesRepository(private val context: Context) {
             preAmpDb = prefs[Keys.PRE_AMP_DB] ?: 0f,
             reminderMinutes = prefs[Keys.REMINDER_MINUTES] ?: 60,
             autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
-            prioritizeHiResSort = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true,
+            prioritizeHiResSort = prioritizeHiRes,
+            librarySortOption = savedSort,
+            autoFetchLyrics = prefs[Keys.AUTO_FETCH_LYRICS] ?: true,
             appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "id",
             updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
@@ -109,7 +118,25 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPrioritizeHiResSort(prioritize: Boolean) {
-        context.aurumDataStore.edit { it[Keys.PRIORITIZE_HIRES_SORT] = prioritize }
+        context.aurumDataStore.edit {
+            it[Keys.PRIORITIZE_HIRES_SORT] = prioritize
+            if (prioritize) {
+                it[Keys.LIBRARY_SORT_OPTION] = "QUALITY_DESC"
+            } else if (it[Keys.LIBRARY_SORT_OPTION] == null || it[Keys.LIBRARY_SORT_OPTION] == "QUALITY_DESC") {
+                it[Keys.LIBRARY_SORT_OPTION] = "TITLE_ASC"
+            }
+        }
+    }
+
+    suspend fun setLibrarySortOption(optionKey: String) {
+        context.aurumDataStore.edit {
+            it[Keys.LIBRARY_SORT_OPTION] = optionKey
+            it[Keys.PRIORITIZE_HIRES_SORT] = (optionKey == "QUALITY_DESC")
+        }
+    }
+
+    suspend fun setAutoFetchLyrics(enabled: Boolean) {
+        context.aurumDataStore.edit { it[Keys.AUTO_FETCH_LYRICS] = enabled }
     }
 
     suspend fun setAppLanguageCode(code: String) {

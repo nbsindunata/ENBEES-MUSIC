@@ -130,6 +130,18 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         val recentDays by viewModel.recentDailyListening.collectAsStateWithLifecycle()
         val currentLyrics by viewModel.currentLyrics.collectAsStateWithLifecycle()
         val lyricsStatus by viewModel.lyricsStatus.collectAsStateWithLifecycle()
+        val isAutoFetchingLyrics by viewModel.isAutoFetchingLyrics.collectAsStateWithLifecycle()
+        val currentSortOption by viewModel.currentSortOption.collectAsStateWithLifecycle()
+        val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
+        val onlineQuery by viewModel.onlineQuery.collectAsStateWithLifecycle()
+        val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
+        val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+        val resolvingOnlineTrackUri by viewModel.resolvingOnlineTrackUri.collectAsStateWithLifecycle()
+        val selectedOnlinePlaylist by viewModel.selectedOnlinePlaylist.collectAsStateWithLifecycle()
+        val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
+        val isLoadingPlaylistTracks by viewModel.isLoadingPlaylistTracks.collectAsStateWithLifecycle()
+        val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
+        val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
         val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
         val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
         val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
@@ -339,11 +351,13 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     isSyncing = isSyncing,
                                     searchQuery = searchQuery,
                                     selectedTab = selectedLibraryTab,
+                                    sortOption = currentSortOption,
                                     prioritizeHiResSort = preferences.prioritizeHiResSort,
                                     darkTheme = preferences.darkTheme,
                                     sessionListenedMs = playbackState.sessionListenedMs,
                                     onSearchQueryChange = viewModel::updateSearchQuery,
                                     onSelectTab = viewModel::selectLibraryTab,
+                                    onSelectSortOption = viewModel::setLibrarySortOption,
                                     onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
                                     onToggleTheme = viewModel::setDarkTheme,
                                     onRequestAudioPermission = {
@@ -374,7 +388,28 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                             launchSingleTop = true
                                             restoreState = true
                                         }
-                                    }
+                                    },
+                                    isOnlineMode = isOnlineMode,
+                                    onlineQuery = onlineQuery,
+                                    onlineTracks = onlineTracks,
+                                    onlinePlaylists = onlinePlaylists,
+                                    resolvingOnlineTrackUri = resolvingOnlineTrackUri,
+                                    selectedOnlinePlaylist = selectedOnlinePlaylist,
+                                    selectedPlaylistTracks = selectedPlaylistTracks,
+                                    isLoadingPlaylistTracks = isLoadingPlaylistTracks,
+                                    isSearchingOnline = isSearchingOnline,
+                                    onlineError = onlineError,
+                                    onSetOnlineMode = viewModel::setOnlineMode,
+                                    onOnlineQueryChange = viewModel::updateOnlineQuery,
+                                    onSearchOnline = { viewModel.searchOnlineMusic() },
+                                    onPlayOnlineTrack = { track, queue ->
+                                        viewModel.playOnlineTrack(track, queue) {
+                                            viewModel.closeOnlinePlaylist()
+                                            showNowPlaying = true
+                                        }
+                                    },
+                                    onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
+                                    onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist
                                 )
                             }
 
@@ -434,6 +469,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     onSelectLanguage = viewModel::setAppLanguage,
                                     onToggleDarkTheme = viewModel::setDarkTheme,
                                     onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
+                                    onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
                                     onSelectUpdateChannel = viewModel::setUpdateChannel,
                                     onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                                     onCheckForUpdates = viewModel::checkForUpdates
@@ -467,6 +503,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                     equalizerState = eqState,
                     lyrics = currentLyrics,
                     lyricsStatus = lyricsStatus,
+                    isAutoFetchingLyrics = isAutoFetchingLyrics,
                     onClose = { showNowPlaying = false },
                     onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
                     onSkipNext = { viewModel.playerController.skipNext() },

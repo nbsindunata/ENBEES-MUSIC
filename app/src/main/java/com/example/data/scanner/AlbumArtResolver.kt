@@ -35,6 +35,7 @@ object AlbumArtResolver {
 
     suspend fun getArtworkBytes(context: Context, track: TrackEntity): ByteArray? {
         val key = track.uriString
+        if (key.startsWith("http", ignoreCase = true)) return null
         memoryCache.get(key)?.let { return it }
         if (knownNoArt.contains(key)) return null
 

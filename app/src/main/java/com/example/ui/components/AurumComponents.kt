@@ -72,6 +72,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlinePlatform
 import com.example.data.scanner.AlbumArtResolver
 import com.example.ui.formatDurationClock
 import com.example.ui.formatListeningDurationReadable
@@ -88,14 +89,20 @@ fun AlbumArtImage(
 ) {
     val accents = LocalAurumAccents.current
     val context = LocalContext.current
+    val remoteArtUrl = remember(track?.filePath) {
+        track?.filePath?.takeIf { it.startsWith("http", ignoreCase = true) }
+    }
     val artBytes by produceState<ByteArray?>(
         initialValue = AlbumArtResolver.peekMemory(track?.uriString),
-        key1 = track?.uriString
+        key1 = track?.uriString,
+        key2 = remoteArtUrl
     ) {
-        value = if (track != null) {
+        value = if (track != null && remoteArtUrl == null) {
             AlbumArtResolver.getArtworkBytes(context, track)
         } else null
     }
+
+    val imageModel: Any? = remoteArtUrl ?: artBytes
 
     Box(
         modifier = modifier
@@ -104,10 +111,10 @@ fun AlbumArtImage(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
-        if (artBytes != null) {
+        if (imageModel != null) {
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(artBytes)
+                    .data(imageModel)
                     .crossfade(true)
                     .build(),
                 contentDescription = track?.album ?: "Sampul Album",
@@ -181,7 +188,9 @@ fun TrackRowItem(
     modifier: Modifier = Modifier,
     subtitleOverride: String? = null,
     onEditTags: (() -> Unit)? = null,
-    onRemoveFromList: (() -> Unit)? = null
+    onRemoveFromList: (() -> Unit)? = null,
+    isOnlineStream: Boolean = false,
+    isResolvingStream: Boolean = false
 ) {
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
@@ -245,8 +254,13 @@ fun TrackRowItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val trackSubtitle = subtitleOverride ?: if (track.durationMs > 0L) {
+                    "${track.artist} • ${formatDurationClock(track.durationMs)}"
+                } else {
+                    track.artist
+                }
                 Text(
-                    text = subtitleOverride ?: "${track.artist} • ${formatDurationClock(track.durationMs)}",
+                    text = trackSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -258,103 +272,125 @@ fun TrackRowItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FormatSpecBadge(track = track)
-                    Text(
-                        text = if (track.isLossless && track.bitDepth > 0) {
-                            "${track.bitDepth}bit/${formatSampleRateKhz(track.sampleRateHz)}"
-                        } else {
-                            "${track.bitrateKbps} kbps"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("fav_button_${track.uriString.hashCode()}")
-            ) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (track.isFavorite) "Hapus dari Favorit" else "Tandai Favorit",
-                    tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (onRemoveFromList != null) {
-                IconButton(
-                    onClick = onRemoveFromList,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("remove_button_${track.uriString.hashCode()}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Hapus lagu dari daftar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = "Opsi lagu",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(strings.addToPlaylist) },
-                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.audioTechDetails) },
-                        leadingIcon = { Icon(Icons.Outlined.Headphones, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onShowDetails()
-                        }
-                    )
-                    if (onEditTags != null) {
-                        DropdownMenuItem(
-                            text = { Text(strings.editTrackInfo) },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onEditTags()
-                            }
+                    if (!isOnlineStream) {
+                        Text(
+                            text = if (track.isLossless && track.bitDepth > 0) {
+                                "${track.bitDepth}bit/${formatSampleRateKhz(track.sampleRateHz)}"
+                            } else {
+                                "${track.bitrateKbps} kbps"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
-                    if (onRemoveFromList != null) {
+                }
+            }
+
+            if (isOnlineStream) {
+                val onlinePlatform = remember(track.folderName) {
+                    OnlinePlatform.fromTrack(track)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                if (isResolvingStream) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp,
+                        color = accents.goldAccent
+                    )
+                } else if (onlinePlatform != null) {
+                    PlatformAppIconBadge(
+                        platform = onlinePlatform,
+                        size = 28.dp,
+                        modifier = Modifier.testTag("platform_icon_${onlinePlatform.name.lowercase()}")
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("fav_button_${track.uriString.hashCode()}")
+                ) {
+                    Icon(
+                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (track.isFavorite) "Hapus dari Favorit" else "Tandai Favorit",
+                        tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (onRemoveFromList != null) {
+                    IconButton(
+                        onClick = onRemoveFromList,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("remove_button_${track.uriString.hashCode()}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Hapus lagu dari daftar",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Opsi lagu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
                         DropdownMenuItem(
-                            text = { Text(strings.removeFromList) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            },
+                            text = { Text(strings.addToPlaylist) },
+                            leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
-                                onRemoveFromList()
+                                onAddToPlaylist()
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text(strings.audioTechDetails) },
+                            leadingIcon = { Icon(Icons.Outlined.Headphones, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onShowDetails()
+                            }
+                        )
+                        if (onEditTags != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.editTrackInfo) },
+                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onEditTags()
+                                }
+                            )
+                        }
+                        if (onRemoveFromList != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.removeFromList) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromList()
+                                }
+                            )
+                        }
                     }
                 }
             }

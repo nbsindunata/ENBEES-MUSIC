@@ -98,6 +98,7 @@ fun NowPlayingScreen(
     equalizerState: EqualizerUiState,
     lyrics: LyricsEntity?,
     lyricsStatus: LyricsUiStatus,
+    isAutoFetchingLyrics: Boolean,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -119,6 +120,8 @@ fun NowPlayingScreen(
     BackHandler { onClose() }
 
     val track = playbackState.currentTrack ?: return
+    val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
+        track.folderName.startsWith("ONLINE:", ignoreCase = true)
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
     var showLyricsPane by remember { mutableStateOf(false) }
@@ -242,7 +245,31 @@ fun NowPlayingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FormatSpecBadge(track = track)
-                                if (lyrics != null) {
+                                if (isAutoFetchingLyrics && lyrics == null) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { showLyricsPane = true },
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(10.dp),
+                                                strokeWidth = 1.5.dp,
+                                                color = accents.goldAccent
+                                            )
+                                            Text(
+                                                text = strings.autoFetchingLyricsHint,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accents.goldSoft
+                                            )
+                                        }
+                                    }
+                                } else if (lyrics != null) {
                                     Surface(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
@@ -256,6 +283,36 @@ fun NowPlayingScreen(
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
+                                } else {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                showLyricsPane = true
+                                                onFetchOnlineLyrics(track)
+                                            }
+                                            .testTag("artwork_fetch_online_lyrics_chip"),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.5f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CloudDownload,
+                                                contentDescription = null,
+                                                tint = accents.goldAccent,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = strings.fetchOnlineLyrics,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accents.goldSoft
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -264,6 +321,7 @@ fun NowPlayingScreen(
                             track = track,
                             lyrics = lyrics,
                             lyricsStatus = lyricsStatus,
+                            isAutoFetchingLyrics = isAutoFetchingLyrics,
                             positionMs = playbackState.positionMs,
                             onSeekTo = onSeekTo,
                             onFetchOnline = { onFetchOnlineLyrics(track) },
@@ -298,15 +356,17 @@ fun NowPlayingScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = { onToggleFavorite(track) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = "Favorit",
-                        tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                if (!isOnlineTrack) {
+                    IconButton(
+                        onClick = { onToggleFavorite(track) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Favorit",
+                            tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -391,12 +451,20 @@ fun NowPlayingScreen(
                     color = accents.goldAccent
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (playbackState.isPlaying) "Jeda" else "Putar",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        if (playbackState.isBuffering && !playbackState.isPlaying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (playbackState.isPlaying) "Jeda" else "Putar",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
                     }
                 }
 
@@ -444,10 +512,12 @@ fun NowPlayingScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(strings.navEqualizer)
                 }
-                TextButton(onClick = { onAddToPlaylist(track) }) {
-                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.navPlaylists)
+                if (!isOnlineTrack) {
+                    TextButton(onClick = { onAddToPlaylist(track) }) {
+                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.navPlaylists)
+                    }
                 }
                 TextButton(onClick = { showSleepTimerDialog = true }) {
                     Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -611,6 +681,7 @@ private fun LyricsCenterPanel(
     track: TrackEntity,
     lyrics: LyricsEntity?,
     lyricsStatus: LyricsUiStatus,
+    isAutoFetchingLyrics: Boolean,
     positionMs: Long,
     onSeekTo: (Long) -> Unit,
     onFetchOnline: () -> Unit,
@@ -651,13 +722,19 @@ private fun LyricsCenterPanel(
             Text(
                 text = lyrics?.source?.let { String.format(strings.lyricsSourceFormat, it) } ?: strings.lyricsNone,
                 style = MaterialTheme.typography.labelMedium,
-                color = accents.goldAccent
+                color = accents.goldAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             Row {
-                IconButton(onClick = onFetchOnline) {
+                IconButton(
+                    onClick = onFetchOnline,
+                    modifier = Modifier.testTag("lyrics_header_fetch_online")
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = "Unduh lirik online otomatis",
+                        contentDescription = strings.fetchOnlineLyrics,
                         tint = accents.goldAccent
                     )
                 }
@@ -685,11 +762,19 @@ private fun LyricsCenterPanel(
             }
         }
 
-        if (lyricsStatus is LyricsUiStatus.Loading) {
+        val hasLyricsContent = parsedSynced.isNotEmpty() || !lyrics?.plainLyrics.isNullOrBlank()
+        if (lyricsStatus is LyricsUiStatus.Loading || (isAutoFetchingLyrics && !hasLyricsContent)) {
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(color = accents.goldAccent)
-                    Text("Mencari lirik online untuk ${track.title}...", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = if (isAutoFetchingLyrics && lyricsStatus !is LyricsUiStatus.Loading) {
+                            strings.autoFetchingLyricsHint
+                        } else {
+                            "Mencari lirik online untuk ${track.title}..."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         } else if (parsedSynced.isNotEmpty()) {
@@ -766,6 +851,42 @@ private fun LyricsCenterPanel(
                     OutlinedButton(onClick = onOpenManualEdit) {
                         Text(strings.manualLyricsButton)
                     }
+                }
+            }
+        }
+
+        if (hasLyricsContent && lyricsStatus !is LyricsUiStatus.Loading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onFetchOnline,
+                    border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                    modifier = Modifier.testTag("fetch_online_lyrics_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        tint = accents.goldAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.fetchOnlineLyrics,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.goldSoft
+                    )
+                }
+                OutlinedButton(onClick = onOpenSearchDialog) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }

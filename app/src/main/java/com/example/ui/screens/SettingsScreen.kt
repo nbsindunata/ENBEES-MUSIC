@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Verified
@@ -80,6 +81,7 @@ fun SettingsScreen(
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onTogglePrioritizeHiRes: (Boolean) -> Unit,
+    onToggleAutoFetchLyrics: (Boolean) -> Unit,
     onSelectUpdateChannel: (String) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit
@@ -221,6 +223,37 @@ fun SettingsScreen(
                                 checkedTrackColor = accents.goldAccent
                             ),
                             modifier = Modifier.testTag("settings_hires_sort_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lyrics,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.autoFetchLyricsTitle, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                strings.autoFetchLyricsDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.autoFetchLyrics,
+                            onCheckedChange = onToggleAutoFetchLyrics,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("settings_auto_lyrics_switch")
                         )
                     }
                 }

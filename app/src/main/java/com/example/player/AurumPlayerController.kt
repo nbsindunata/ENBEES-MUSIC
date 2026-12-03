@@ -34,6 +34,7 @@ data class PlaybackUiState(
     val queue: List<TrackEntity> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
@@ -91,7 +92,10 @@ class AurumPlayerController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             val c = controller ?: return
             val dur = c.duration.takeIf { it > 0 } ?: _state.value.currentTrack?.durationMs ?: 0L
-            _state.value = _state.value.copy(durationMs = dur)
+            _state.value = _state.value.copy(
+                durationMs = dur,
+                isBuffering = (playbackState == Player.STATE_BUFFERING)
+            )
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -354,9 +358,11 @@ class AurumPlayerController(
 
     private fun TrackEntity.toMediaItem(): MediaItem {
         val artworkBytes = com.example.data.scanner.AlbumArtResolver.peekMemory(uriString)
-        val artworkUri = if (albumId > 0L) {
-            Uri.parse("content://media/external/audio/albumart/$albumId")
-        } else null
+        val artworkUri = when {
+            filePath.startsWith("http", ignoreCase = true) -> Uri.parse(filePath)
+            albumId > 0L -> Uri.parse("content://media/external/audio/albumart/$albumId")
+            else -> null
+        }
 
         val metadata = MediaMetadata.Builder()
             .setTitle(title)

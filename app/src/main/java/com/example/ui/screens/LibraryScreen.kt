@@ -13,16 +13,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Album
@@ -33,23 +39,30 @@ import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +72,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.R
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlinePlaylistSuggestion
 import com.example.ui.LibraryFilterTab
+import com.example.ui.LibrarySortOption
+import com.example.ui.components.PlatformAppIconBadge
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
+import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalAurumAccents
 
@@ -79,11 +104,13 @@ fun LibraryScreen(
     isSyncing: Boolean,
     searchQuery: String,
     selectedTab: LibraryFilterTab,
+    sortOption: LibrarySortOption,
     prioritizeHiResSort: Boolean,
     darkTheme: Boolean,
     sessionListenedMs: Long,
     onSearchQueryChange: (String) -> Unit,
     onSelectTab: (LibraryFilterTab) -> Unit,
+    onSelectSortOption: (LibrarySortOption) -> Unit,
     onTogglePrioritizeHiRes: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onRequestAudioPermission: () -> Unit,
@@ -95,14 +122,33 @@ fun LibraryScreen(
     onShowDetails: (TrackEntity) -> Unit,
     onEditTags: (TrackEntity) -> Unit,
     onRemoveTrack: (TrackEntity) -> Unit,
-    onOpenInsights: () -> Unit
+    onOpenInsights: () -> Unit,
+    isOnlineMode: Boolean,
+    onlineQuery: String,
+    onlineTracks: List<TrackEntity>,
+    onlinePlaylists: List<OnlinePlaylistSuggestion>,
+    resolvingOnlineTrackUri: String?,
+    selectedOnlinePlaylist: OnlinePlaylistSuggestion?,
+    selectedPlaylistTracks: List<TrackEntity>,
+    isLoadingPlaylistTracks: Boolean,
+    isSearchingOnline: Boolean,
+    onlineError: String?,
+    onSetOnlineMode: (Boolean) -> Unit,
+    onOnlineQueryChange: (String) -> Unit,
+    onSearchOnline: () -> Unit,
+    onPlayOnlineTrack: (TrackEntity, List<TrackEntity>) -> Unit,
+    onOpenOnlinePlaylist: (OnlinePlaylistSuggestion) -> Unit,
+    onCloseOnlinePlaylist: () -> Unit
 ) {
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
     var activeGroupFilter by remember { mutableStateOf<Pair<LibraryFilterTab, String>?>(null) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
 
     if (activeGroupFilter != null) {
         BackHandler { activeGroupFilter = null }
+    } else if (isOnlineMode) {
+        BackHandler { onSetOnlineMode(false) }
     }
 
     val displayedTracks = remember(tracks, activeGroupFilter) {
@@ -221,6 +267,105 @@ fun LibraryScreen(
             }
         }
 
+        // Mode Switcher: Local Offline Library vs Zero-VPS Online Music Stream
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSetOnlineMode(false) }
+                    .testTag("mode_local_library_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (!isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = if (!isOnlineMode) accents.goldAccent else accents.cardBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LibraryMusic,
+                        contentDescription = null,
+                        tint = if (!isOnlineMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = strings.modeLocalLibrary,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (!isOnlineMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSetOnlineMode(true) }
+                    .testTag("mode_online_stream_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = if (isOnlineMode) accents.goldAccent else accents.cardBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = null,
+                        tint = if (isOnlineMode) MaterialTheme.colorScheme.onPrimary else accents.goldAccent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = strings.modeOnlineStream,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isOnlineMode) MaterialTheme.colorScheme.onPrimary else accents.goldSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (isOnlineMode) {
+            OnlineMusicPane(
+                query = onlineQuery,
+                tracks = onlineTracks,
+                playlists = onlinePlaylists,
+                resolvingTrackUri = resolvingOnlineTrackUri,
+                selectedPlaylist = selectedOnlinePlaylist,
+                selectedPlaylistTracks = selectedPlaylistTracks,
+                isLoadingPlaylistTracks = isLoadingPlaylistTracks,
+                isSearching = isSearchingOnline,
+                error = onlineError,
+                currentTrackUri = currentTrackUri,
+                isPlaying = isPlaying,
+                onQueryChange = onOnlineQueryChange,
+                onSearch = onSearchOnline,
+                onPlayTrack = onPlayOnlineTrack,
+                onOpenPlaylist = onOpenOnlinePlaylist,
+                onClosePlaylist = onCloseOnlinePlaylist
+            )
+            return@Column
+        }
+
         // Minimalist Search Bar + SAF Import Action
         Row(
             modifier = Modifier
@@ -297,54 +442,122 @@ fun LibraryScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Filter Tabs
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Filter Tabs + Persistent Sort Selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(LibraryFilterTab.entries) { tab ->
-                val selected = selectedTab == tab && activeGroupFilter == null
-                val tabLabel = when (tab) {
-                    LibraryFilterTab.ALL -> strings.tabAll
-                    LibraryFilterTab.HIRES -> strings.tabHiRes
-                    LibraryFilterTab.ALBUMS -> strings.tabAlbums
-                    LibraryFilterTab.ARTISTS -> strings.tabArtists
-                    LibraryFilterTab.FOLDERS -> strings.tabFolders
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 20.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(LibraryFilterTab.entries) { tab ->
+                    val selected = selectedTab == tab && activeGroupFilter == null
+                    val tabLabel = when (tab) {
+                        LibraryFilterTab.ALL -> strings.tabAll
+                        LibraryFilterTab.HIRES -> strings.tabHiRes
+                        LibraryFilterTab.ALBUMS -> strings.tabAlbums
+                        LibraryFilterTab.ARTISTS -> strings.tabArtists
+                        LibraryFilterTab.FOLDERS -> strings.tabFolders
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            activeGroupFilter = null
+                            onSelectTab(tab)
+                        },
+                        label = { Text(tabLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accents.goldAccent,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
+                    )
                 }
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        activeGroupFilter = null
-                        onSelectTab(tab)
-                    },
-                    label = { Text(tabLabel) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accents.goldAccent,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
-                )
+
+                item {
+                    FilterChip(
+                        selected = prioritizeHiResSort,
+                        onClick = { onTogglePrioritizeHiRes(!prioritizeHiResSort) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.HighQuality,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(strings.prioritizeHiRes) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accents.hiResGoldBg,
+                            selectedLabelColor = accents.goldSoft,
+                            selectedLeadingIconColor = accents.goldAccent
+                        ),
+                        modifier = Modifier.testTag("prioritize_hires_chip")
+                    )
+                }
             }
 
-            item {
-                FilterChip(
-                    selected = prioritizeHiResSort,
-                    onClick = { onTogglePrioritizeHiRes(!prioritizeHiResSort) },
-                    leadingIcon = {
+            Box(modifier = Modifier.padding(end = 20.dp, start = 4.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { sortMenuExpanded = true }
+                        .testTag("library_sort_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = accents.hiResGoldBg,
+                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Outlined.HighQuality,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.AutoMirrored.Outlined.Sort,
+                            contentDescription = strings.sortLabel,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(18.dp)
                         )
-                    },
-                    label = { Text(strings.prioritizeHiRes) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accents.hiResGoldBg,
-                        selectedLabelColor = accents.goldSoft,
-                        selectedLeadingIconColor = accents.goldAccent
-                    ),
-                    modifier = Modifier.testTag("prioritize_hires_chip")
-                )
+                        Text(
+                            text = strings.sortLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.goldSoft
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false }
+                ) {
+                    LibrarySortOption.entries.forEach { option ->
+                        val isSelected = option == sortOption
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = sortOptionLabel(option, strings),
+                                    color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            trailingIcon = {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent
+                                    )
+                                }
+                            },
+                            onClick = {
+                                sortMenuExpanded = false
+                                onSelectSortOption(option)
+                            },
+                            modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
+                        )
+                    }
+                }
             }
         }
 
@@ -479,13 +692,32 @@ fun LibraryScreen(
                 }
             }
         } else if (activeGroupFilter == null && (selectedTab == LibraryFilterTab.ALBUMS || selectedTab == LibraryFilterTab.ARTISTS || selectedTab == LibraryFilterTab.FOLDERS)) {
-            val grouped = remember(tracks, selectedTab) {
-                when (selectedTab) {
+            val grouped = remember(tracks, selectedTab, sortOption) {
+                val rawMap = when (selectedTab) {
                     LibraryFilterTab.ALBUMS -> tracks.groupBy { it.album }
                     LibraryFilterTab.ARTISTS -> tracks.groupBy { it.artist }
                     LibraryFilterTab.FOLDERS -> tracks.groupBy { it.folderName }
                     else -> emptyMap()
-                }.entries.sortedBy { it.key.lowercase() }
+                }
+                val entries = rawMap.entries.toList()
+                when (sortOption) {
+                    LibrarySortOption.TITLE_DESC -> entries.sortedByDescending { it.key.lowercase() }
+                    LibrarySortOption.RECENTLY_ADDED -> entries.sortedByDescending { entry ->
+                        entry.value.maxOfOrNull { it.dateAddedSec } ?: 0L
+                    }
+                    LibrarySortOption.MOST_PLAYED -> entries.sortedByDescending { entry ->
+                        entry.value.sumOf { it.playCount }
+                    }
+                    LibrarySortOption.DURATION_DESC -> entries.sortedByDescending { entry ->
+                        entry.value.sumOf { it.durationMs }
+                    }
+                    LibrarySortOption.QUALITY_DESC -> entries.sortedWith(
+                        compareByDescending<Map.Entry<String, List<TrackEntity>>> { entry ->
+                            entry.value.count { it.isHiRes || it.isLossless }
+                        }.thenBy { it.key.lowercase() }
+                    )
+                    else -> entries.sortedBy { it.key.lowercase() }
+                }
             }
             val groupIcon = when (selectedTab) {
                 LibraryFilterTab.ALBUMS -> Icons.Outlined.Album
@@ -563,6 +795,507 @@ fun LibraryScreen(
                     )
                 }
                 item { Spacer(modifier = Modifier.height(84.dp)) }
+            }
+        }
+    }
+}
+
+private fun sortOptionLabel(option: LibrarySortOption, strings: AppStrings): String = when (option) {
+    LibrarySortOption.QUALITY_DESC -> strings.sortQualityDesc
+    LibrarySortOption.TITLE_ASC -> strings.sortTitleAsc
+    LibrarySortOption.TITLE_DESC -> strings.sortTitleDesc
+    LibrarySortOption.ARTIST_ASC -> strings.sortArtistAsc
+    LibrarySortOption.ALBUM_ASC -> strings.sortAlbumAsc
+    LibrarySortOption.RECENTLY_ADDED -> strings.sortRecentDesc
+    LibrarySortOption.DURATION_DESC -> strings.sortDurationDesc
+    LibrarySortOption.MOST_PLAYED -> strings.sortMostPlayedDesc
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OnlineMusicPane(
+    query: String,
+    tracks: List<TrackEntity>,
+    playlists: List<OnlinePlaylistSuggestion>,
+    resolvingTrackUri: String?,
+    selectedPlaylist: OnlinePlaylistSuggestion?,
+    selectedPlaylistTracks: List<TrackEntity>,
+    isLoadingPlaylistTracks: Boolean,
+    isSearching: Boolean,
+    error: String?,
+    currentTrackUri: String?,
+    isPlaying: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
+    onOpenPlaylist: (OnlinePlaylistSuggestion) -> Unit,
+    onClosePlaylist: () -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Unified Multi-Platform Search Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("online_search_input"),
+                placeholder = {
+                    Text(
+                        text = strings.onlineSearchPlaceholder,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = strings.cancel)
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accents.goldAccent,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                )
+            )
+
+            Button(
+                onClick = onSearch,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                modifier = Modifier
+                    .height(52.dp)
+                    .testTag("online_search_submit_button")
+            ) {
+                Text(
+                    text = strings.onlineSearchAction,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (isSearching) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = accents.goldAccent)
+            }
+        } else if (error != null) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = onSearch,
+                        colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+                    ) {
+                        Text(strings.onlineRetry, color = MaterialTheme.colorScheme.onPrimary)
+                    }
+                }
+            }
+        } else if (tracks.isEmpty() && playlists.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = null,
+                        tint = accents.goldAccent,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = strings.onlineEmptyHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 90.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (playlists.isNotEmpty()) {
+                    item(key = "online_playlists_section") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.QueueMusic,
+                                    contentDescription = null,
+                                    tint = accents.goldAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.onlinePlaylistSuggestions,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accents.goldSoft
+                                )
+                            }
+
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(playlists, key = { "${it.platform.name}:${it.id}" }) { playlist ->
+                                    OnlinePlaylistSuggestionCard(
+                                        playlist = playlist,
+                                        onClick = { onOpenPlaylist(playlist) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (tracks.isNotEmpty()) {
+                    item(key = "online_tracks_header") {
+                        Text(
+                            text = if (query.isBlank()) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accents.goldSoft,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    items(tracks, key = { it.uriString }) { track ->
+                        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                            TrackRowItem(
+                                track = track,
+                                isPlaying = isPlaying,
+                                isCurrentTrack = track.uriString == currentTrackUri,
+                                onPlayClick = { onPlayTrack(track, tracks) },
+                                onToggleFavorite = {},
+                                onAddToPlaylist = {},
+                                onShowDetails = {},
+                                isOnlineStream = true,
+                                isResolvingStream = resolvingTrackUri == track.uriString
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedPlaylist != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onClosePlaylist,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            OnlinePlaylistBottomSheetContent(
+                playlist = selectedPlaylist,
+                tracks = selectedPlaylistTracks,
+                isLoading = isLoadingPlaylistTracks,
+                resolvingTrackUri = resolvingTrackUri,
+                currentTrackUri = currentTrackUri,
+                isPlaying = isPlaying,
+                onPlayAll = {
+                    if (selectedPlaylistTracks.isNotEmpty()) {
+                        onPlayTrack(selectedPlaylistTracks.first(), selectedPlaylistTracks)
+                    }
+                },
+                onPlayTrack = { track ->
+                    onPlayTrack(track, selectedPlaylistTracks)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnlinePlaylistSuggestionCard(
+    playlist: OnlinePlaylistSuggestion,
+    onClick: () -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+
+    Surface(
+        modifier = Modifier
+            .width(158.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("online_playlist_card_${playlist.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, accents.cardBorder)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                if (playlist.artworkUrl.isNotBlank()) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(playlist.artworkUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = playlist.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        error = {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_default_album_art),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_default_album_art),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                PlatformAppIconBadge(
+                    platform = playlist.platform,
+                    size = 24.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = playlist.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = accents.goldSoft,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = if (playlist.trackCount > 0) {
+                    "${playlist.creator} • ${String.format(strings.songsCountFormat, playlist.trackCount)}"
+                } else {
+                    playlist.creator
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlinePlaylistBottomSheetContent(
+    playlist: OnlinePlaylistSuggestion,
+    tracks: List<TrackEntity>,
+    isLoading: Boolean,
+    resolvingTrackUri: String?,
+    currentTrackUri: String?,
+    isPlaying: Boolean,
+    onPlayAll: () -> Unit,
+    onPlayTrack: (TrackEntity) -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                if (playlist.artworkUrl.isNotBlank()) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(playlist.artworkUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = playlist.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        error = {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_default_album_art),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_default_album_art),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accents.goldSoft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = playlist.creator,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            PlatformAppIconBadge(platform = playlist.platform, size = 30.dp)
+        }
+
+        if (tracks.isNotEmpty()) {
+            Button(
+                onClick = onPlayAll,
+                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("online_playlist_play_all")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.onlinePlayAll, color = MaterialTheme.colorScheme.onPrimary)
+            }
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = accents.goldAccent)
+            }
+        } else if (tracks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = strings.onlinePlaylistEmpty,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.uriString}" }) { _, track ->
+                    TrackRowItem(
+                        track = track,
+                        isPlaying = isPlaying,
+                        isCurrentTrack = track.uriString == currentTrackUri,
+                        onPlayClick = { onPlayTrack(track) },
+                        onToggleFavorite = {},
+                        onAddToPlaylist = {},
+                        onShowDetails = {},
+                        isOnlineStream = true,
+                        isResolvingStream = resolvingTrackUri == track.uriString
+                    )
+                }
             }
         }
     }
