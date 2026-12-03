@@ -1,0 +1,268 @@
+package com.example.data.scanner
+
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import com.example.data.local.TrackDao
+import com.example.data.local.TrackEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MusicLibraryScanner(
+    private val context: Context,
+    private val trackDao: TrackDao
+) {
+    suspend fun syncMediaStoreLibrary(): Int = withContext(Dispatchers.IO) {
+        AlbumArtResolver.clearNoArtCache()
+        val existingByUri = trackDao.getAllTracksSnapshot().associateBy { it.uriString }
+        val discovered = mutableListOf<TrackEntity>()
+
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DATA
+        )
+
+        val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
+        val selectionArgs = arrayOf("3000") // At least 3 seconds to skip short notification clips
+
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    )
+                    val uriStr = contentUri.toString()
+                    val displayName = cursor.getString(nameCol) ?: ""
+                    val mime = cursor.getString(mimeCol) ?: ""
+                    val fileSize = cursor.getLong(sizeCol)
+                    val durationMs = cursor.getLong(durCol)
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
+                    val folderName = rawPath
+                        .substringBeforeLast('/', "")
+                        .substringAfterLast('/', "Music")
+                        .ifBlank { "Music" }
+
+                    val existing = existingByUri[uriStr]
+                    val specs = AudioInspector.inspect(
+                        context = context,
+                        uri = contentUri,
+                        displayName = displayName,
+                        mimeType = mime,
+                        fileSizeBytes = fileSize,
+                        knownDurationMs = durationMs
+                    )
+
+                    val mediaStoreTitle = cursor.getString(titleCol)?.takeIf {
+                        it.isNotBlank() && !it.equals(displayName.substringBeforeLast('.'), ignoreCase = true)
+                    }
+                    val mediaStoreArtist = cursor.getString(artistCol)
+                        ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    val mediaStoreAlbum = cursor.getString(albumCol)
+                        ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+
+                    val rawTitle = if (existing?.hasCustomTags == true) {
+                        existing.title
+                    } else {
+                        specs.title ?: mediaStoreTitle
+                            ?: cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
+                            ?: displayName.substringBeforeLast('.').ifBlank { "Track Audio" }
+                    }
+                    val rawArtist = if (existing?.hasCustomTags == true) {
+                        existing.artist
+                    } else {
+                        mediaStoreArtist ?: specs.artist ?: "Artis Tidak Diketahui"
+                    }
+                    val rawAlbum = if (existing?.hasCustomTags == true) {
+                        existing.album
+                    } else {
+                        mediaStoreAlbum ?: specs.album ?: "Koleksi Tunggal"
+                    }
+
+                    discovered += TrackEntity(
+                        uriString = uriStr,
+                        mediaStoreId = id,
+                        title = rawTitle,
+                        artist = rawArtist,
+                        album = rawAlbum,
+                        albumId = cursor.getLong(albumIdCol),
+                        durationMs = specs.durationMs.coerceAtLeast(durationMs),
+                        folderName = folderName,
+                        filePath = rawPath,
+                        fileSizeBytes = fileSize,
+                        mimeType = mime,
+                        formatLabel = specs.formatLabel,
+                        sampleRateHz = specs.sampleRateHz,
+                        bitDepth = specs.bitDepth,
+                        bitrateKbps = specs.bitrateKbps,
+                        channels = specs.channels,
+                        isLossless = specs.isLossless,
+                        isHiRes = specs.isHiRes,
+                        dateAddedSec = cursor.getLong(dateCol),
+                        isFavorite = existing?.isFavorite ?: false,
+                        playCount = existing?.playCount ?: 0,
+                        totalPlayedMs = existing?.totalPlayedMs ?: 0L,
+                        lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
+                        isImportedSaf = false,
+                        hasCustomTags = existing?.hasCustomTags ?: false,
+                        isRemovedByUser = existing?.isRemovedByUser ?: false
+                    )
+                }
+            }
+        }
+
+        if (discovered.isNotEmpty()) {
+            trackDao.upsertTracks(discovered)
+            trackDao.deleteRemovedMediaStoreTracks(discovered.map { it.uriString })
+        } else {
+            // Only remove stale MediaStore entries if MediaStore genuinely returned 0 tracks
+            trackDao.deleteAllMediaStoreTracks()
+        }
+
+        discovered.count { !it.isRemovedByUser }
+    }
+
+    suspend fun importSafAudioUris(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext 0
+        val existingByUri = trackDao.getAllTracksSnapshot().associateBy { it.uriString }
+        val imported = mutableListOf<TrackEntity>()
+
+        for (uri in uris) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Audio"
+            var fileSize = 0L
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                if (c.moveToFirst()) {
+                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
+                    if (sizeIdx >= 0) fileSize = c.getLong(sizeIdx)
+                }
+            }
+            val mime = context.contentResolver.getType(uri) ?: ""
+            val specs = AudioInspector.inspect(
+                context = context,
+                uri = uri,
+                displayName = displayName,
+                mimeType = mime,
+                fileSizeBytes = fileSize
+            )
+            val uriStr = uri.toString()
+            val existing = existingByUri[uriStr]
+            imported += TrackEntity(
+                uriString = uriStr,
+                mediaStoreId = 0L,
+                title = if (existing?.hasCustomTags == true) existing.title else (specs.title ?: displayName.substringBeforeLast('.')),
+                artist = if (existing?.hasCustomTags == true) existing.artist else (specs.artist ?: "Artis Tidak Diketahui"),
+                album = if (existing?.hasCustomTags == true) existing.album else (specs.album ?: "Impor Lokal"),
+                albumId = 0L,
+                durationMs = specs.durationMs,
+                folderName = "Impor Langsung",
+                filePath = uriStr,
+                fileSizeBytes = fileSize,
+                mimeType = mime,
+                formatLabel = specs.formatLabel,
+                sampleRateHz = specs.sampleRateHz,
+                bitDepth = specs.bitDepth,
+                bitrateKbps = specs.bitrateKbps,
+                channels = specs.channels,
+                isLossless = specs.isLossless,
+                isHiRes = specs.isHiRes,
+                dateAddedSec = System.currentTimeMillis() / 1000L,
+                isFavorite = existing?.isFavorite ?: false,
+                playCount = existing?.playCount ?: 0,
+                totalPlayedMs = existing?.totalPlayedMs ?: 0L,
+                lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
+                isImportedSaf = true,
+                hasCustomTags = existing?.hasCustomTags ?: false,
+                isRemovedByUser = false
+            )
+        }
+
+        if (imported.isNotEmpty()) {
+            trackDao.upsertTracks(imported)
+        }
+        imported.size
+    }
+
+    @OptIn(FlowPreview::class)
+    fun observeMediaStoreChanges(): Flow<Unit> = callbackFlow {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        val resolver: ContentResolver = context.contentResolver
+        resolver.registerContentObserver(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer
+        )
+        awaitClose {
+            resolver.unregisterContentObserver(observer)
+        }
+    }.debounce(1200L)
+
+    fun startAutoSyncObserver(scope: CoroutineScope, onSynced: (Int) -> Unit = {}) {
+        scope.launch {
+            observeMediaStoreChanges().collect {
+                val count = syncMediaStoreLibrary()
+                onSynced(count)
+            }
+        }
+    }
+}

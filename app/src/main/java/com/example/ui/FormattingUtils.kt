@@ -1,0 +1,54 @@
+package com.example.ui
+
+import com.example.data.local.TrackEntity
+import java.util.Locale
+
+fun formatDurationClock(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L)) / 1000L
+    val hours = totalSec / 3600L
+    val minutes = (totalSec % 3600L) / 60L
+    val seconds = totalSec % 60L
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}
+
+fun formatListeningDurationReadable(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L)) / 1000L
+    val hours = totalSec / 3600L
+    val minutes = (totalSec % 3600L) / 60L
+    val seconds = totalSec % 60L
+    return when {
+        hours > 0 -> "${hours}j ${minutes}m"
+        minutes > 0 -> "${minutes}m ${seconds}d"
+        else -> "${seconds}d"
+    }
+}
+
+fun formatSampleRateKhz(sampleRateHz: Int): String {
+    val khz = sampleRateHz / 1000.0
+    return if (khz % 1.0 == 0.0) {
+        "${khz.toInt()} kHz"
+    } else {
+        String.format(Locale.US, "%.1f kHz", khz)
+    }
+}
+
+fun TrackEntity.technicalSummary(): String {
+    val sr = formatSampleRateKhz(sampleRateHz)
+    return if (bitDepth > 0 && isLossless) {
+        "$formatLabel • ${bitDepth}-bit / $sr"
+    } else if (bitrateKbps > 0) {
+        "$formatLabel • ${bitrateKbps} kbps • $sr"
+    } else {
+        "$formatLabel • $sr"
+    }
+}
+
+fun TrackEntity.albumArtModel(): Any? {
+    return if (albumId > 0L) {
+        "content://media/external/audio/albumart/$albumId"
+    } else null
+}

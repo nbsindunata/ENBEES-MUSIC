@@ -1,0 +1,130 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.aurumDataStore: DataStore<Preferences> by preferencesDataStore(name = "aurum_settings")
+
+data class UserAudioPreferences(
+    val darkTheme: Boolean = true,
+    val eqEnabled: Boolean = true,
+    val bitPerfectMode: Boolean = false,
+    val activePresetName: String = "Warm Walnut",
+    val customBandGainsCsv: String = "1.5,0.8,0.0,1.2,2.0",
+    val bassBoostStrength: Int = 250,
+    val virtualizerStrength: Int = 180,
+    val preAmpDb: Float = 0f,
+    val reminderMinutes: Int = 60,
+    val autoSyncOnLaunch: Boolean = true,
+    val prioritizeHiResSort: Boolean = true,
+    val appLanguageCode: String = "id",
+    val updateChannel: String = "stable",
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckMs: Long = 0L
+)
+
+class PreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val BIT_PERFECT_MODE = booleanPreferencesKey("bit_perfect_mode")
+        val ACTIVE_PRESET_NAME = stringPreferencesKey("active_preset_name")
+        val CUSTOM_BAND_GAINS_CSV = stringPreferencesKey("custom_band_gains_csv")
+        val BASS_BOOST_STRENGTH = intPreferencesKey("bass_boost_strength")
+        val VIRTUALIZER_STRENGTH = intPreferencesKey("virtualizer_strength")
+        val PRE_AMP_DB = floatPreferencesKey("pre_amp_db")
+        val REMINDER_MINUTES = intPreferencesKey("reminder_minutes")
+        val AUTO_SYNC_ON_LAUNCH = booleanPreferencesKey("auto_sync_on_launch")
+        val PRIORITIZE_HIRES_SORT = booleanPreferencesKey("prioritize_hires_sort")
+        val APP_LANGUAGE_CODE = stringPreferencesKey("app_language_code")
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    }
+
+    val preferencesFlow: Flow<UserAudioPreferences> = context.aurumDataStore.data.map { prefs ->
+        UserAudioPreferences(
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
+            bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
+            activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
+            customBandGainsCsv = prefs[Keys.CUSTOM_BAND_GAINS_CSV] ?: "1.5,0.8,0.0,1.2,2.0",
+            bassBoostStrength = prefs[Keys.BASS_BOOST_STRENGTH] ?: 250,
+            virtualizerStrength = prefs[Keys.VIRTUALIZER_STRENGTH] ?: 180,
+            preAmpDb = prefs[Keys.PRE_AMP_DB] ?: 0f,
+            reminderMinutes = prefs[Keys.REMINDER_MINUTES] ?: 60,
+            autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
+            prioritizeHiResSort = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true,
+            appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "id",
+            updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+        )
+    }
+
+    suspend fun setDarkTheme(dark: Boolean) {
+        context.aurumDataStore.edit { it[Keys.DARK_THEME] = dark }
+    }
+
+    suspend fun setEqEnabled(enabled: Boolean) {
+        context.aurumDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setBitPerfectMode(enabled: Boolean) {
+        context.aurumDataStore.edit {
+            it[Keys.BIT_PERFECT_MODE] = enabled
+            if (enabled) it[Keys.EQ_ENABLED] = false
+        }
+    }
+
+    suspend fun saveEqState(
+        presetName: String,
+        bandGainsCsv: String,
+        bassBoost: Int,
+        virtualizer: Int,
+        preAmpDb: Float
+    ) {
+        context.aurumDataStore.edit {
+            it[Keys.ACTIVE_PRESET_NAME] = presetName
+            it[Keys.CUSTOM_BAND_GAINS_CSV] = bandGainsCsv
+            it[Keys.BASS_BOOST_STRENGTH] = bassBoost
+            it[Keys.VIRTUALIZER_STRENGTH] = virtualizer
+            it[Keys.PRE_AMP_DB] = preAmpDb
+        }
+    }
+
+    suspend fun setReminderMinutes(minutes: Int) {
+        context.aurumDataStore.edit { it[Keys.REMINDER_MINUTES] = minutes }
+    }
+
+    suspend fun setPrioritizeHiResSort(prioritize: Boolean) {
+        context.aurumDataStore.edit { it[Keys.PRIORITIZE_HIRES_SORT] = prioritize }
+    }
+
+    suspend fun setAppLanguageCode(code: String) {
+        context.aurumDataStore.edit { it[Keys.APP_LANGUAGE_CODE] = code }
+    }
+
+    suspend fun setUpdateChannel(channel: String) {
+        context.aurumDataStore.edit { it[Keys.UPDATE_CHANNEL] = channel }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.aurumDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.aurumDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+}

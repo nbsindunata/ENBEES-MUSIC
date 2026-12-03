@@ -1,0 +1,443 @@
+package com.example.data.scanner
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
+import android.util.LruCache
+import android.util.Size
+import com.example.data.local.TrackEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+
+object AlbumArtResolver {
+
+    private val memoryCache = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private val knownNoArt = ConcurrentHashMap.newKeySet<String>()
+
+    fun peekMemory(uriString: String?): ByteArray? {
+        if (uriString.isNullOrBlank()) return null
+        return memoryCache.get(uriString)
+    }
+
+    fun clearNoArtCache() {
+        knownNoArt.clear()
+    }
+
+    suspend fun getArtworkBytes(context: Context, track: TrackEntity): ByteArray? {
+        val key = track.uriString
+        memoryCache.get(key)?.let { return it }
+        if (knownNoArt.contains(key)) return null
+
+        return withContext(Dispatchers.IO) {
+            memoryCache.get(key)?.let { return@withContext it }
+
+            val cacheFile = getCacheFile(context, key)
+            if (cacheFile.exists() && cacheFile.length() > 0L) {
+                val cached = runCatching { cacheFile.readBytes() }.getOrNull()
+                if (cached != null && cached.isNotEmpty()) {
+                    memoryCache.put(key, cached)
+                    return@withContext cached
+                }
+            }
+
+            val extracted = extractArtworkBytes(context, track)
+            if (extracted != null && extracted.isNotEmpty()) {
+                memoryCache.put(key, extracted)
+                runCatching {
+                    cacheFile.parentFile?.mkdirs()
+                    cacheFile.writeBytes(extracted)
+                }
+                extracted
+            } else {
+                knownNoArt.add(key)
+                null
+            }
+        }
+    }
+
+    private fun getCacheFile(context: Context, uriString: String): File {
+        val dir = File(context.cacheDir, "album_art")
+        val safeName = uriString.hashCode().toUInt().toString(16)
+        return File(dir, "$safeName.img")
+    }
+
+    private fun extractArtworkBytes(context: Context, track: TrackEntity): ByteArray? {
+        val uri = Uri.parse(track.uriString)
+
+        // 1. Direct container parsers (zero native JNI error spam)
+        val containerArt = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                when (track.formatLabel) {
+                    "FLAC" -> parseFlacPictureBlock(stream)
+                    "MP3" -> parseId3v2Picture(stream)
+                    "AAC", "ALAC" -> parseMp4CoverAtom(stream)
+                    "OGG", "OPUS" -> parseOggPicture(stream)
+                    else -> {
+                        // Sniff magic bytes (ID3 or fLaC) for unknown/mixed extensions
+                        val buffered = stream.buffered(16384)
+                        buffered.mark(16)
+                        val magic = ByteArray(4)
+                        val r = buffered.read(magic)
+                        buffered.reset()
+                        when {
+                            r >= 4 && magic[0] == 'f'.code.toByte() && magic[1] == 'L'.code.toByte() &&
+                                magic[2] == 'a'.code.toByte() && magic[3] == 'C'.code.toByte() ->
+                                parseFlacPictureBlock(buffered)
+                            r >= 3 && magic[0] == 'I'.code.toByte() && magic[1] == 'D'.code.toByte() &&
+                                magic[2] == '3'.code.toByte() ->
+                                parseId3v2Picture(buffered)
+                            else -> null
+                        }
+                    }
+                }
+            }
+        }.getOrNull()
+        if (containerArt != null && containerArt.isNotEmpty()) {
+            return containerArt
+        }
+
+        // 2. Android 10+ ContentResolver.loadThumbnail (system-extracted audio thumbnail)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val thumbBytes = runCatching {
+                val bmp = context.contentResolver.loadThumbnail(uri, Size(512, 512), null)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                bmp.recycle()
+                out.toByteArray()
+            }.getOrNull()
+            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                return thumbBytes
+            }
+        }
+
+        // 3. MediaMetadataRetriever ONLY when METADATA_KEY_HAS_IMAGE == "yes" (prevents getEmbeddedPicture JNI errors)
+        val retriever = MediaMetadataRetriever()
+        val retrieverArt = runCatching {
+            retriever.setDataSource(context, uri)
+            val hasImage = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_IMAGE)
+            if (hasImage.equals("yes", ignoreCase = true)) {
+                retriever.embeddedPicture
+            } else {
+                null
+            }
+        }.getOrNull()
+        runCatching { retriever.release() }
+        if (retrieverArt != null && retrieverArt.isNotEmpty()) {
+            return retrieverArt
+        }
+
+        // 4. Legacy MediaStore albumart URI fallback
+        if (track.albumId > 0L) {
+            val albumArtUri = Uri.parse("content://media/external/audio/albumart/${track.albumId}")
+            val msBytes = runCatching {
+                context.contentResolver.openInputStream(albumArtUri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (msBytes != null && msBytes.isNotEmpty()) {
+                return msBytes
+            }
+        }
+
+        // 5. Sibling cover image file in the same folder if filePath is readable
+        if (track.filePath.startsWith("/")) {
+            val folder = File(track.filePath).parentFile
+            if (folder != null && folder.isDirectory) {
+                val candidates = listOf(
+                    "cover.jpg", "cover.jpeg", "cover.png",
+                    "folder.jpg", "folder.jpeg", "folder.png",
+                    "album.jpg", "front.jpg", "Cover.jpg", "Folder.jpg"
+                )
+                for (name in candidates) {
+                    val imgFile = File(folder, name)
+                    if (imgFile.exists() && imgFile.canRead() && imgFile.length() in 100L..10_000_000L) {
+                        val bytes = runCatching { imgFile.readBytes() }.getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) return bytes
+                    }
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun parseId3v2Picture(stream: InputStream): ByteArray? {
+        val header = readExact(stream, 10) ?: return null
+        if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() ||
+            header[2] != '3'.code.toByte()
+        ) return null
+
+        val majorVersion = header[3].toInt() and 0xFF
+        val flags = header[5].toInt() and 0xFF
+        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+            ((header[7].toInt() and 0x7F) shl 14) or
+            ((header[8].toInt() and 0x7F) shl 7) or
+            (header[9].toInt() and 0x7F)
+
+        if (tagSize <= 0 || tagSize > 16_000_000) return null
+
+        // Skip extended header if present
+        var remaining = tagSize
+        if ((flags and 0x40) != 0 && remaining >= 4) {
+            val extHeader = readExact(stream, 4) ?: return null
+            remaining -= 4
+            val extSize = if (majorVersion >= 4) {
+                ((extHeader[0].toInt() and 0x7F) shl 21) or
+                    ((extHeader[1].toInt() and 0x7F) shl 14) or
+                    ((extHeader[2].toInt() and 0x7F) shl 7) or
+                    (extHeader[3].toInt() and 0x7F)
+            } else {
+                ((extHeader[0].toInt() and 0xFF) shl 24) or
+                    ((extHeader[1].toInt() and 0xFF) shl 16) or
+                    ((extHeader[2].toInt() and 0xFF) shl 8) or
+                    (extHeader[3].toInt() and 0xFF)
+            }
+            val toSkip = (extSize - if (majorVersion >= 4) 4 else 0).coerceAtLeast(0)
+            if (toSkip > 0 && toSkip <= remaining) {
+                skipExact(stream, toSkip.toLong())
+                remaining -= toSkip
+            }
+        }
+
+        while (remaining > 10) {
+            if (majorVersion == 2) {
+                val fh = readExact(stream, 6) ?: break
+                remaining -= 6
+                val id = String(fh, 0, 3, Charsets.US_ASCII)
+                val fSize = ((fh[3].toInt() and 0xFF) shl 16) or
+                    ((fh[4].toInt() and 0xFF) shl 8) or
+                    (fh[5].toInt() and 0xFF)
+                if (fSize <= 0 || fSize > remaining) break
+                if (id == "PIC") {
+                    val payload = readExact(stream, fSize) ?: break
+                    return extractImageMagicPayload(payload)
+                } else {
+                    skipExact(stream, fSize.toLong())
+                    remaining -= fSize
+                }
+            } else {
+                val fh = readExact(stream, 10) ?: break
+                remaining -= 10
+                if (fh[0] == 0.toByte() && fh[1] == 0.toByte()) break // padding
+                val id = String(fh, 0, 4, Charsets.US_ASCII)
+                val fSize = if (majorVersion >= 4) {
+                    ((fh[4].toInt() and 0x7F) shl 21) or
+                        ((fh[5].toInt() and 0x7F) shl 14) or
+                        ((fh[6].toInt() and 0x7F) shl 7) or
+                        (fh[7].toInt() and 0x7F)
+                } else {
+                    ((fh[4].toInt() and 0xFF) shl 24) or
+                        ((fh[5].toInt() and 0xFF) shl 16) or
+                        ((fh[6].toInt() and 0xFF) shl 8) or
+                        (fh[7].toInt() and 0xFF)
+                }
+                if (fSize <= 0 || fSize > remaining) break
+                if (id == "APIC") {
+                    val payload = readExact(stream, fSize) ?: break
+                    return extractImageMagicPayload(payload)
+                } else {
+                    skipExact(stream, fSize.toLong())
+                    remaining -= fSize
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractImageMagicPayload(payload: ByteArray): ByteArray? {
+        for (i in 0 until (payload.size - 4)) {
+            val b0 = payload[i].toInt() and 0xFF
+            val b1 = payload[i + 1].toInt() and 0xFF
+            val b2 = payload[i + 2].toInt() and 0xFF
+            val b3 = payload[i + 3].toInt() and 0xFF
+            // JPEG SOI: FF D8 FF
+            if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) {
+                return payload.copyOfRange(i, payload.size)
+            }
+            // PNG magic: 89 50 4E 47
+            if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) {
+                return payload.copyOfRange(i, payload.size)
+            }
+        }
+        return null
+    }
+
+    private fun parseMp4CoverAtom(stream: InputStream): ByteArray? {
+        // Walk MP4 top-level atoms up to moov, then udta -> meta -> ilst -> covr -> data
+        var totalRead = 0L
+        while (totalRead < 128_000_000L) {
+            val hdr = readExact(stream, 8) ?: return null
+            totalRead += 8
+            val size = ((hdr[0].toInt() and 0xFF).toLong() shl 24) or
+                ((hdr[1].toInt() and 0xFF).toLong() shl 16) or
+                ((hdr[2].toInt() and 0xFF).toLong() shl 8) or
+                (hdr[3].toInt() and 0xFF).toLong()
+            val type = String(hdr, 4, 4, Charsets.US_ASCII)
+            if (size < 8) return null
+            val payloadSize = size - 8
+            if (type == "moov") {
+                if (payloadSize > 16_000_000L) return null
+                val moovBytes = readExact(stream, payloadSize.toInt()) ?: return null
+                return findCovrInAtom(moovBytes, 0, moovBytes.size)
+            } else {
+                skipExact(stream, payloadSize)
+                totalRead += payloadSize
+            }
+        }
+        return null
+    }
+
+    private fun findCovrInAtom(data: ByteArray, start: Int, end: Int): ByteArray? {
+        var offset = start
+        while (offset + 8 <= end) {
+            val size = ((data[offset].toInt() and 0xFF) shl 24) or
+                ((data[offset + 1].toInt() and 0xFF) shl 16) or
+                ((data[offset + 2].toInt() and 0xFF) shl 8) or
+                (data[offset + 3].toInt() and 0xFF)
+            if (size < 8 || offset + size > end) break
+            val type = String(data, offset + 4, 4, Charsets.US_ASCII)
+            when (type) {
+                "udta", "ilst", "covr" -> {
+                    val found = findCovrInAtom(data, offset + 8, offset + size)
+                    if (found != null) return found
+                }
+                "meta" -> {
+                    if (offset + 12 <= offset + size) {
+                        val found = findCovrInAtom(data, offset + 12, offset + size)
+                        if (found != null) return found
+                    }
+                }
+                "data" -> {
+                    if (size > 16) {
+                        return data.copyOfRange(offset + 16, offset + size)
+                    }
+                }
+            }
+            offset += size
+        }
+        return null
+    }
+
+    private fun parseOggPicture(stream: InputStream): ByteArray? {
+        val buf = ByteArray(131_072)
+        val read = stream.read(buf)
+        if (read <= 32) return null
+        val text = String(buf, 0, read, Charsets.ISO_8859_1)
+        val marker = "METADATA_BLOCK_PICTURE="
+        val idx = text.indexOf(marker)
+        if (idx < 0) return null
+        val start = idx + marker.length
+        val end = (start until read).firstOrNull { pos ->
+            val ch = buf[pos].toInt() and 0xFF
+            ch < 0x20 || ch > 0x7A || ch == '='.code && pos + 2 < read && buf[pos + 2] !in listOf('='.code.toByte(), 0)
+        } ?: read
+        val b64 = text.substring(start, end).takeWhile {
+            it.isLetterOrDigit() || it == '+' || it == '/' || it == '='
+        }
+        if (b64.length < 32) return null
+        val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return null
+        return decodeFlacPicturePayload(decoded)?.second
+    }
+
+    private fun parseFlacPictureBlock(stream: InputStream): ByteArray? {
+        val magic = readExact(stream, 4) ?: return null
+        if (magic[0] != 'f'.code.toByte() || magic[1] != 'L'.code.toByte() ||
+            magic[2] != 'a'.code.toByte() || magic[3] != 'C'.code.toByte()
+        ) return null
+
+        var isLast = false
+        var blocksVisited = 0
+        var fallbackPicture: ByteArray? = null
+
+        while (!isLast && blocksVisited < 24) {
+            blocksVisited++
+            val header = readExact(stream, 4) ?: break
+            val b0 = header[0].toInt() and 0xFF
+            isLast = (b0 and 0x80) != 0
+            val blockType = b0 and 0x7F
+            val length = ((header[1].toInt() and 0xFF) shl 16) or
+                ((header[2].toInt() and 0xFF) shl 8) or
+                (header[3].toInt() and 0xFF)
+
+            if (length <= 0 || length > 16_000_000) {
+                if (length > 0) skipExact(stream, length.toLong())
+                continue
+            }
+
+            if (blockType == 6) { // METADATA_BLOCK_PICTURE
+                val data = readExact(stream, length) ?: break
+                val parsed = decodeFlacPicturePayload(data)
+                if (parsed != null) {
+                    if (parsed.first == 3) { // Cover (front)
+                        return parsed.second
+                    }
+                    if (fallbackPicture == null) {
+                        fallbackPicture = parsed.second
+                    }
+                }
+            } else {
+                skipExact(stream, length.toLong())
+            }
+        }
+        return fallbackPicture
+    }
+
+    private fun decodeFlacPicturePayload(data: ByteArray): Pair<Int, ByteArray>? {
+        if (data.size < 32) return null
+        var offset = 0
+        fun readIntBE(): Int {
+            val v = ((data[offset].toInt() and 0xFF) shl 24) or
+                ((data[offset + 1].toInt() and 0xFF) shl 16) or
+                ((data[offset + 2].toInt() and 0xFF) shl 8) or
+                (data[offset + 3].toInt() and 0xFF)
+            offset += 4
+            return v
+        }
+
+        val pictureType = readIntBE()
+        val mimeLen = readIntBE()
+        if (mimeLen < 0 || offset + mimeLen + 4 > data.size) return null
+        offset += mimeLen
+        val descLen = readIntBE()
+        if (descLen < 0 || offset + descLen + 20 > data.size) return null
+        offset += descLen
+        offset += 16 // width, height, color depth, indexed colors
+        val picLen = readIntBE()
+        if (picLen <= 0 || offset + picLen > data.size) return null
+        val bytes = data.copyOfRange(offset, offset + picLen)
+        return pictureType to bytes
+    }
+
+    private fun readExact(stream: InputStream, size: Int): ByteArray? {
+        val buf = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val r = stream.read(buf, offset, size - offset)
+            if (r <= 0) break
+            offset += r
+        }
+        return if (offset == size) buf else null
+    }
+
+    private fun skipExact(stream: InputStream, bytes: Long) {
+        var remaining = bytes
+        while (remaining > 0L) {
+            val skipped = stream.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val b = stream.read()
+                if (b < 0) break
+                remaining -= 1L
+            }
+        }
+    }
+}

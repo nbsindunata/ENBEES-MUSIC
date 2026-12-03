@@ -1,0 +1,643 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.local.EqPresetEntity
+import com.example.player.EqBandUi
+import com.example.player.EqualizerUiState
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LocalAurumAccents
+import kotlin.math.roundToInt
+
+@Composable
+fun EqualizerScreen(
+    eqState: EqualizerUiState,
+    presets: List<EqPresetEntity>,
+    onToggleEnabled: (Boolean) -> Unit,
+    onToggleBitPerfect: (Boolean) -> Unit,
+    onUpdateBandGain: (Int, Float) -> Unit,
+    onSetBassBoost: (Int) -> Unit,
+    onSetVirtualizer: (Int) -> Unit,
+    onSetPreAmp: (Float) -> Unit,
+    onApplyPreset: (EqPresetEntity) -> Unit,
+    onSaveCustomPreset: (String) -> Unit,
+    onDeleteCustomPreset: (Long) -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surface
+                    )
+                )
+            ),
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Header + Master Toggle
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.eqTitle,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = accents.goldSoft
+                    )
+                    Text(
+                        text = if (eqState.bitPerfectMode) {
+                            strings.eqBitPerfectActive
+                        } else if (eqState.isAttachedToSession) {
+                            String.format(strings.eqConnectedFormat, eqState.activePresetName)
+                        } else {
+                            strings.eqReadyHint
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Switch(
+                    checked = eqState.isEnabled && !eqState.bitPerfectMode,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = accents.goldAccent
+                    ),
+                    modifier = Modifier.testTag("eq_master_switch")
+                )
+            }
+        }
+
+        // Bit-Perfect Direct Bypass Card
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onToggleBitPerfect(!eqState.bitPerfectMode) }
+                    .testTag("bit_perfect_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = if (eqState.bitPerfectMode) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    width = if (eqState.bitPerfectMode) 1.dp else 0.5.dp,
+                    color = if (eqState.bitPerfectMode) accents.goldAccent else accents.cardBorder
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Verified,
+                        contentDescription = null,
+                        tint = if (eqState.bitPerfectMode) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.bitPerfectTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (eqState.bitPerfectMode) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.bitPerfectDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = eqState.bitPerfectMode,
+                        onCheckedChange = onToggleBitPerfect,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = accents.goldAccent
+                        )
+                    )
+                }
+            }
+        }
+
+        // Frequency Response Curve Visualizer
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, accents.cardBorder)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.eqCurveTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = accents.goldSoft
+                            )
+                        }
+                        Text(
+                            text = "${eqState.minDb.toInt()} dB s/d +${eqState.maxDb.toInt()} dB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    EqResponseCurveCanvas(
+                        bands = eqState.bands,
+                        minDb = eqState.minDb,
+                        maxDb = eqState.maxDb,
+                        isActive = eqState.isEnabled && !eqState.bitPerfectMode,
+                        goldColor = accents.goldAccent,
+                        gridColor = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                    )
+                }
+            }
+        }
+
+        // Vertical Band Fader Rack
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    eqState.bands.forEach { band ->
+                        VerticalEqFader(
+                            band = band,
+                            minDb = eqState.minDb,
+                            maxDb = eqState.maxDb,
+                            enabled = !eqState.bitPerfectMode,
+                            onGainChange = { newGain -> onUpdateBandGain(band.index, newGain) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Custom EQ Slots (Custom 1 & Custom 2) + General & Audiophile Presets
+        item {
+            val customSlots = presets.filter { it.name == "Custom 1" || it.name == "Custom 2" || !it.isBuiltIn }
+            val generalPresets = presets.filter { it.isBuiltIn && it.name != "Custom 1" && it.name != "Custom 2" }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.eqCustomSlotsTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accents.goldSoft
+                        )
+                        Text(
+                            text = strings.eqCustomSlotsDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { showSavePresetDialog = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.eqAddPreset)
+                    }
+                }
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(customSlots, key = { it.id }) { preset ->
+                        val isSelected = eqState.activePresetName == preset.name && !eqState.bitPerfectMode
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onApplyPreset(preset) },
+                            label = { Text(preset.name) },
+                            trailingIcon = if (!preset.isBuiltIn) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Hapus preset",
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onDeleteCustomPreset(preset.id) }
+                                    )
+                                }
+                            } else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accents.goldAccent,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("eq_preset_${preset.name}")
+                        )
+                    }
+                }
+
+                Text(
+                    text = strings.eqGeneralPresetsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                )
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(generalPresets, key = { it.id }) { preset ->
+                        val isSelected = eqState.activePresetName == preset.name && !eqState.bitPerfectMode
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onApplyPreset(preset) },
+                            label = { Text(preset.name) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accents.goldAccent,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("eq_preset_${preset.name}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Analog & Spatial Effects (Bass Boost, Virtualizer, Pre-Amp)
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = strings.eqAnalogEffectsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft
+                    )
+
+                    DspEffectSlider(
+                        title = "Bass Boost",
+                        valueLabel = "${(eqState.bassBoostStrength / 10)}%",
+                        value = eqState.bassBoostStrength.toFloat(),
+                        valueRange = 0f..1000f,
+                        enabled = !eqState.bitPerfectMode,
+                        onValueChange = { onSetBassBoost(it.roundToInt()) }
+                    )
+
+                    DspEffectSlider(
+                        title = "3D Soundstage (Virtualizer)",
+                        valueLabel = "${(eqState.virtualizerStrength / 10)}%",
+                        value = eqState.virtualizerStrength.toFloat(),
+                        valueRange = 0f..1000f,
+                        enabled = !eqState.bitPerfectMode,
+                        onValueChange = { onSetVirtualizer(it.roundToInt()) }
+                    )
+
+                    DspEffectSlider(
+                        title = "Pre-Amp Loudness Gain",
+                        valueLabel = "+${String.format("%.1f", eqState.preAmpDb)} dB",
+                        value = eqState.preAmpDb,
+                        valueRange = 0f..12f,
+                        enabled = !eqState.bitPerfectMode,
+                        onValueChange = onSetPreAmp
+                    )
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(84.dp)) }
+    }
+
+    if (showSavePresetDialog) {
+        var presetName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Simpan Preset Equalizer", style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    label = { Text("Nama preset kustom") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (presetName.isNotBlank()) {
+                            onSaveCustomPreset(presetName)
+                            showSavePresetDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+                ) {
+                    Text("Simpan", color = MaterialTheme.colorScheme.onPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EqResponseCurveCanvas(
+    bands: List<EqBandUi>,
+    minDb: Float,
+    maxDb: Float,
+    isActive: Boolean,
+    goldColor: Color,
+    gridColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val range = (maxDb - minDb).coerceAtLeast(1f)
+
+        // Horizontal grid lines (-max, 0dB, +max)
+        listOf(0.15f, 0.5f, 0.85f).forEach { ratio ->
+            val y = h * ratio
+            drawLine(
+                color = gridColor.copy(alpha = if (ratio == 0.5f) 0.7f else 0.35f),
+                start = Offset(0f, y),
+                end = Offset(w, y),
+                strokeWidth = if (ratio == 0.5f) 1.5f else 1f
+            )
+        }
+
+        if (bands.isEmpty()) return@Canvas
+
+        val points = bands.mapIndexed { idx, band ->
+            val x = if (bands.size == 1) w / 2f else (idx.toFloat() / (bands.size - 1)) * w
+            val normalized = ((band.gainDb - minDb) / range).coerceIn(0f, 1f)
+            val y = h * 0.85f - (normalized * h * 0.7f)
+            Offset(x, y)
+        }
+
+        val strokePath = Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 0 until points.lastIndex) {
+                val p0 = points[i]
+                val p1 = points[i + 1]
+                val midX = (p0.x + p1.x) / 2f
+                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+            }
+        }
+
+        val fillPath = Path().apply {
+            addPath(strokePath)
+            lineTo(points.last().x, h)
+            lineTo(points.first().x, h)
+            close()
+        }
+
+        val curveColor = if (isActive) goldColor else goldColor.copy(alpha = 0.35f)
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                listOf(curveColor.copy(alpha = 0.32f), Color.Transparent)
+            )
+        )
+        drawPath(
+            path = strokePath,
+            color = curveColor,
+            style = Stroke(width = 4.dp.toPx().coerceAtLeast(4f), cap = StrokeCap.Round)
+        )
+
+        points.forEach { pt ->
+            drawCircle(color = curveColor, radius = 6f, center = pt)
+        }
+    }
+}
+
+@Composable
+private fun VerticalEqFader(
+    band: EqBandUi,
+    minDb: Float,
+    maxDb: Float,
+    enabled: Boolean,
+    onGainChange: (Float) -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val range = (maxDb - minDb).coerceAtLeast(1f)
+    val fraction = ((band.gainDb - minDb) / range).coerceIn(0f, 1f)
+    var trackHeightPx by remember { mutableStateOf(1f) }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(56.dp)
+    ) {
+        Text(
+            text = String.format("%+.1f", band.gainDb),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .width(48.dp)
+                .height(150.dp)
+                .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+                .pointerInput(enabled, minDb, maxDb) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures { offset ->
+                        val frac = (1f - (offset.y / trackHeightPx)).coerceIn(0f, 1f)
+                        onGainChange(minDb + frac * range)
+                    }
+                }
+                .pointerInput(enabled, minDb, maxDb) {
+                    if (!enabled) return@pointerInput
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        val frac = (1f - (change.position.y / trackHeightPx)).coerceIn(0f, 1f)
+                        onGainChange(minDb + frac * range)
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            // Track background
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            )
+            // Active fill from bottom
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .fillMaxHeight(fraction.coerceAtLeast(0.03f))
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (enabled) accents.goldAccent else MaterialTheme.colorScheme.outline)
+            )
+            // Thumb
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = ((132f * fraction).coerceIn(0f, 132f)).dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) accents.goldSoft else MaterialTheme.colorScheme.outline)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = band.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun DspEffectSlider(
+    title: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            enabled = enabled,
+            colors = SliderDefaults.colors(
+                thumbColor = accents.goldAccent,
+                activeTrackColor = accents.goldAccent,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
+        )
+    }
+}

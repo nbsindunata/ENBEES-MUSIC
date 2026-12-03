@@ -1,0 +1,802 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.example.R
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.TrackEntity
+import com.example.data.scanner.AlbumArtResolver
+import com.example.ui.formatDurationClock
+import com.example.ui.formatListeningDurationReadable
+import com.example.ui.formatSampleRateKhz
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.technicalSummary
+import com.example.ui.theme.LocalAurumAccents
+
+@Composable
+fun AlbumArtImage(
+    track: TrackEntity?,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 14.dp
+) {
+    val accents = LocalAurumAccents.current
+    val context = LocalContext.current
+    val artBytes by produceState<ByteArray?>(
+        initialValue = AlbumArtResolver.peekMemory(track?.uriString),
+        key1 = track?.uriString
+    ) {
+        value = if (track != null) {
+            AlbumArtResolver.getArtworkBytes(context, track)
+        } else null
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .border(1.dp, accents.cardBorder, RoundedCornerShape(cornerRadius))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        if (artBytes != null) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(artBytes)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = track?.album ?: "Sampul Album",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                error = {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_default_album_art),
+                        contentDescription = track?.title ?: "Sampul Album",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                loading = {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_default_album_art),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            )
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.img_default_album_art),
+                contentDescription = track?.title ?: "Sampul Album",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun FormatSpecBadge(
+    track: TrackEntity,
+    modifier: Modifier = Modifier
+) {
+    val accents = LocalAurumAccents.current
+    val isHighTier = track.isHiRes || track.isLossless
+    val label = when {
+        track.isHiRes -> "HI-RES ${track.formatLabel}"
+        track.isLossless -> "LOSSLESS ${track.formatLabel}"
+        else -> track.formatLabel
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = if (isHighTier) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = if (isHighTier) BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)) else null
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isHighTier) accents.hiResGoldText else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+fun TrackRowItem(
+    track: TrackEntity,
+    isPlaying: Boolean,
+    isCurrentTrack: Boolean,
+    onPlayClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onShowDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitleOverride: String? = null,
+    onEditTags: (() -> Unit)? = null,
+    onRemoveFromList: (() -> Unit)? = null
+) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onPlayClick)
+            .testTag("track_item_${track.uriString.hashCode()}"),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isCurrentTrack) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = if (isCurrentTrack) 1.dp else 0.5.dp,
+            color = if (isCurrentTrack) accents.goldAccent.copy(alpha = 0.7f) else accents.cardBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AlbumArtImage(
+                    track = track,
+                    modifier = Modifier.size(52.dp),
+                    cornerRadius = 12.dp
+                )
+                if (isCurrentTrack) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = "Sedang diputar",
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isCurrentTrack) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitleOverride ?: "${track.artist} • ${formatDurationClock(track.durationMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FormatSpecBadge(track = track)
+                    Text(
+                        text = if (track.isLossless && track.bitDepth > 0) {
+                            "${track.bitDepth}bit/${formatSampleRateKhz(track.sampleRateHz)}"
+                        } else {
+                            "${track.bitrateKbps} kbps"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("fav_button_${track.uriString.hashCode()}")
+            ) {
+                Icon(
+                    imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (track.isFavorite) "Hapus dari Favorit" else "Tandai Favorit",
+                    tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (onRemoveFromList != null) {
+                IconButton(
+                    onClick = onRemoveFromList,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("remove_button_${track.uriString.hashCode()}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Hapus lagu dari daftar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Opsi lagu",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(strings.addToPlaylist) },
+                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onAddToPlaylist()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.audioTechDetails) },
+                        leadingIcon = { Icon(Icons.Outlined.Headphones, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onShowDetails()
+                        }
+                    )
+                    if (onEditTags != null) {
+                        DropdownMenuItem(
+                            text = { Text(strings.editTrackInfo) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEditTags()
+                            }
+                        )
+                    }
+                    if (onRemoveFromList != null) {
+                        DropdownMenuItem(
+                            text = { Text(strings.removeFromList) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRemoveFromList()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MiniPlayerBar(
+    track: TrackEntity,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onOpenNowPlaying: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accents = LocalAurumAccents.current
+    val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val progress by animateFloatAsState(targetValue = rawProgress, label = "mini_progress")
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenNowPlaying)
+            .testTag("mini_player_bar"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.45f)),
+        tonalElevation = 6.dp
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AlbumArtImage(
+                    track = track,
+                    modifier = Modifier.size(44.dp),
+                    cornerRadius = 10.dp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = track.technicalSummary(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.goldAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accents.goldAccent, MaterialTheme.colorScheme.secondary)
+                            )
+                        )
+                        .testTag("mini_play_pause_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                        tint = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = onSkipNext,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("mini_next_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SkipNext,
+                        contentDescription = "Lagu berikutnya",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = accents.goldAccent,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
+        }
+    }
+}
+
+@Composable
+fun ListeningReminderDialog(
+    sessionMs: Long,
+    reminderMinutes: Int,
+    onPauseAndRest: () -> Unit,
+    onContinueListening: () -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    AlertDialog(
+        onDismissRequest = onContinueListening,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Timer,
+                contentDescription = null,
+                tint = accents.goldAccent,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "Pengingat Durasi Mendengarkan",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Anda telah memutar musik selama ${formatListeningDurationReadable(sessionMs)} pada sesi ini (batas pengingat: $reminderMinutes menit).",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Mengistirahatkan telinga sejenak menjaga kepekaan pendengaran untuk menikmati detail audio Hi-Res.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onPauseAndRest,
+                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                modifier = Modifier.testTag("reminder_pause_button")
+            ) {
+                Text("Jeda & Istirahat", color = MaterialTheme.colorScheme.onPrimary)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onContinueListening,
+                modifier = Modifier.testTag("reminder_continue_button")
+            ) {
+                Text("Lanjut Putar")
+            }
+        }
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    track: TrackEntity,
+    playlists: List<PlaylistEntity>,
+    onSelectPlaylist: (PlaylistEntity) -> Unit,
+    onCreateNewPlaylist: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var creatingNew by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Tambah ke Daftar Putar",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (creatingNew) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Nama daftar putar baru") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (playlists.isEmpty()) {
+                    Text(
+                        text = "Belum ada daftar putar kustom. Buat daftar putar baru di bawah.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(180.dp)) {
+                        items(playlists, key = { it.id }) { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectPlaylist(pl) }
+                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlaylistAdd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (creatingNew) {
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank()) {
+                            onCreateNewPlaylist(newName)
+                            creatingNew = false
+                            newName = ""
+                        }
+                    }
+                ) {
+                    Text("Simpan")
+                }
+            } else {
+                TextButton(onClick = { creatingNew = true }) {
+                    Text("+ Daftar Putar Baru")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        }
+    )
+}
+
+@Composable
+fun AudioDetailsDialog(
+    track: TrackEntity,
+    onDismiss: () -> Unit
+) {
+    val sizeMb = String.format("%.2f MB", track.fileSizeBytes / (1024.0 * 1024.0))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Spesifikasi Audio Hi-Res",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DetailRow("Judul", track.title)
+                DetailRow("Artis", track.artist)
+                DetailRow("Album", track.album)
+                DetailRow("Format", track.formatLabel + if (track.isHiRes) " (Hi-Res)" else if (track.isLossless) " (Lossless)" else "")
+                DetailRow("Sample Rate", formatSampleRateKhz(track.sampleRateHz))
+                if (track.bitDepth > 0) DetailRow("Bit Depth", "${track.bitDepth}-bit")
+                if (track.bitrateKbps > 0) DetailRow("Bitrate", "${track.bitrateKbps} kbps")
+                DetailRow("Channel", if (track.channels == 1) "Mono" else "Stereo (${track.channels}ch)")
+                DetailRow("Ukuran File", sizeMb)
+                DetailRow("Folder", track.folderName)
+                DetailRow("Total Diputar", formatListeningDurationReadable(track.totalPlayedMs))
+                DetailRow("Jumlah Putar", "${track.playCount}x")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun EditTrackTagsDialog(
+    track: TrackEntity,
+    onSave: (title: String, artist: String, album: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    var title by remember(track.uriString) { mutableStateOf(track.title) }
+    var artist by remember(track.uriString) {
+        mutableStateOf(if (track.artist == "Artis Tidak Diketahui") "" else track.artist)
+    }
+    var album by remember(track.uriString) { mutableStateOf(track.album) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Edit Info Lagu",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "File tanpa tag ID3/Vorbis (seperti WAV mentah) dapat dilengkapi secara manual agar mudah dicari dan akurat saat mengambil lirik online.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Judul Lagu") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = { Text("Nama Artis") },
+                    placeholder = { Text("Contoh: Tulus, NIKI, Adele") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    label = { Text("Album") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, artist, album) },
+                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+            ) {
+                Text("Simpan", color = MaterialTheme.colorScheme.onPrimary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun ConfirmRemoveTrackDialog(
+    track: TrackEntity,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = strings.confirmRemoveTitle,
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Text(
+                text = String.format(strings.confirmRemoveBodyFormat, track.title),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("confirm_remove_track_button")
+            ) {
+                Text(strings.removeFromList, color = MaterialTheme.colorScheme.onError)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        }
+    )
+}

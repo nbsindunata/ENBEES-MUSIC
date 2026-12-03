@@ -1,0 +1,750 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.local.UserAudioPreferences
+import com.example.ui.UpdateCheckStatus
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LocalAurumAccents
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(
+    preferences: UserAudioPreferences,
+    updateCheckStatus: UpdateCheckStatus,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onTogglePrioritizeHiRes: (Boolean) -> Unit,
+    onSelectUpdateChannel: (String) -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit
+) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+    val currentLang = AppLanguage.fromCode(preferences.appLanguageCode)
+    var showChangelogDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(preferences.autoCheckUpdates) {
+        if (preferences.autoCheckUpdates && updateCheckStatus is UpdateCheckStatus.Idle) {
+            onCheckForUpdates()
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surface
+                    )
+                )
+            ),
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Header
+        item {
+            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.settingsTitle,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = accents.goldSoft
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = accents.hiResGoldBg,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.goldSoft,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = strings.settingsSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Appearance & Playback Priority
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = strings.appearanceSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DarkMode,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.darkThemeTitle, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                strings.darkThemeDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.darkTheme,
+                            onCheckedChange = onToggleDarkTheme,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("settings_dark_theme_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HighQuality,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.hiResSortTitle, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                strings.hiResSortDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.prioritizeHiResSort,
+                            onCheckedChange = onTogglePrioritizeHiRes,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("settings_hires_sort_switch")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Language Selection List
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Language,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                        Column {
+                            Text(
+                                text = strings.languageSectionTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            Text(
+                                text = strings.languageSectionDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    AppLanguage.entries.forEachIndexed { idx, lang ->
+                        val isSelected = lang == currentLang
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectLanguage(lang) }
+                                .testTag("language_option_${lang.code}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.dp else 0.5.dp,
+                                color = if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerHighest
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lang.flagBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = lang.nativeName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = lang.regionLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (idx < AppLanguage.entries.lastIndex) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Update System Card
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                        Column {
+                            Text(
+                                text = strings.updateSectionTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            Text(
+                                text = strings.updateSectionDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.currentVersionLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accents.goldSoft
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.updateChannelLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = preferences.updateChannel == "stable",
+                                onClick = { onSelectUpdateChannel("stable") },
+                                label = { Text(strings.channelStable) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accents.goldAccent,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("update_channel_stable")
+                            )
+                            FilterChip(
+                                selected = preferences.updateChannel == "beta",
+                                onClick = { onSelectUpdateChannel("beta") },
+                                label = { Text(strings.channelBeta) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accents.goldAccent,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("update_channel_beta")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.autoCheckUpdatesTitle, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                strings.autoCheckUpdatesDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.autoCheckUpdates,
+                            onCheckedChange = onToggleAutoCheckUpdates,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            )
+                        )
+                    }
+
+                    val lastCheckedFormatted = remember(preferences.lastUpdateCheckMs) {
+                        if (preferences.lastUpdateCheckMs <= 0L) {
+                            strings.neverChecked
+                        } else {
+                            SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.getDefault())
+                                .format(Date(preferences.lastUpdateCheckMs))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.lastCheckedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = lastCheckedFormatted,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    AnimatedVisibility(visible = updateCheckStatus is UpdateCheckStatus.UpToDate) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Verified,
+                                    contentDescription = null,
+                                    tint = accents.goldAccent
+                                )
+                                Column {
+                                    Text(
+                                        text = strings.upToDateTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = accents.goldSoft
+                                    )
+                                    Text(
+                                        text = strings.upToDateDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onCheckForUpdates,
+                            enabled = updateCheckStatus !is UpdateCheckStatus.Checking,
+                            colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("check_updates_button")
+                        ) {
+                            if (updateCheckStatus is UpdateCheckStatus.Checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.checkingUpdatesLabel,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Text(
+                                    text = strings.checkUpdatesButton,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showChangelogDialog = true },
+                            border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.6f)),
+                            modifier = Modifier.testTag("changelog_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NewReleases,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = accents.goldAccent
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.changelogButton, color = accents.goldSoft)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Open Editorial Space After Language List & Update System: Dramatic Dedication from "Enbees"
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            EnbeesDramaticTributeCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+        }
+
+        item { Spacer(modifier = Modifier.height(88.dp)) }
+    }
+
+    if (showChangelogDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangelogDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.NewReleases,
+                    contentDescription = null,
+                    tint = accents.goldAccent
+                )
+            },
+            title = {
+                Text(
+                    text = strings.changelogTitle,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                Text(
+                    text = strings.changelogBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showChangelogDialog = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EnbeesDramaticTributeCard(modifier: Modifier = Modifier) {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+    val goldGlow = accents.goldAccent
+
+    Surface(
+        modifier = modifier.testTag("enbees_dramatic_tribute_card"),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    accents.goldAccent.copy(alpha = 0.85f),
+                    accents.cardBorder,
+                    accents.goldSoft.copy(alpha = 0.65f)
+                )
+            )
+        ),
+        tonalElevation = 4.dp
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Atmospheric radial champagne luminescence behind text
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            goldGlow.copy(alpha = 0.16f),
+                            goldGlow.copy(alpha = 0.04f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.18f),
+                        radius = size.width * 0.85f
+                    )
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Emblem + Hairlines
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(0.75f)
+                ) {
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = accents.goldAccent.copy(alpha = 0.45f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(accents.hiResGoldBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = accents.goldAccent.copy(alpha = 0.45f)
+                    )
+                }
+
+                Text(
+                    text = strings.enbeesTributeEyebrow,
+                    style = MaterialTheme.typography.labelMedium,
+                    letterSpacing = 2.4.sp,
+                    color = accents.goldAccent,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = strings.enbeesTributeHeadline,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = accents.goldSoft,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = strings.enbeesTributeParagraph1,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+                    textAlign = TextAlign.Center,
+                    lineHeight = 23.sp
+                )
+
+                Text(
+                    text = strings.enbeesTributeParagraph2,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 23.sp
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.fillMaxWidth(0.4f),
+                    color = accents.goldAccent.copy(alpha = 0.35f)
+                )
+
+                Text(
+                    text = strings.enbeesTributeClosing,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontStyle = FontStyle.Italic,
+                    color = accents.goldSoft,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "— ${strings.enbeesSignature}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accents.goldAccent,
+                    textAlign = TextAlign.Center
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accents.hiResGoldBg,
+                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = strings.enbeesPledgeBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.goldSoft,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

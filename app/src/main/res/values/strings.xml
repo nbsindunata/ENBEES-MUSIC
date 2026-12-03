@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Enbees Music</string>
+    <string name="nav_library">Pustaka</string>
+    <string name="nav_playlists">Daftar Putar</string>
+    <string name="nav_equalizer">Equalizer</string>
+    <string name="nav_insights">Statistik</string>
+    <string name="action_import_audio">Impor Audio</string>
+    <string name="action_sync_library">Sinkronkan Pustaka</string>
+    <string name="permission_audio_title">Akses Pustaka Musik Offline</string>
+    <string name="permission_audio_desc">Izinkan Enbees Music memindai file FLAC, WAV, MP3, dan audio Hi-Res di perangkat Anda secara otomatis.</string>
+    <string name="permission_grant">Izinkan Akses</string>
+    <string name="hires_badge">HI-RES</string>
+    <string name="lossless_badge">LOSSLESS</string>
+    <string name="lyrics_fetch_online">Cari Lirik Online</string>
+    <string name="reminder_dialog_title">Pengingat Durasi Mendengarkan</string>
+</resources>

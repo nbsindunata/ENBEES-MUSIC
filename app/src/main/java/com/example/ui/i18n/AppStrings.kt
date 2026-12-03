@@ -1,0 +1,173 @@
+package com.example.ui.i18n
+
+import androidx.compose.runtime.staticCompositionLocalOf
+
+enum class AppLanguage(
+    val code: String,
+    val nativeName: String,
+    val regionLabel: String,
+    val flagBadge: String
+) {
+    INDONESIAN("id", "Bahasa Indonesia", "Indonesia • Default", "ID"),
+    ENGLISH("en", "English", "United States / Global", "EN"),
+    JAPANESE("ja", "日本語", "Japan • Audiophile Edition", "JP"),
+    KOREAN("ko", "한국어", "South Korea", "KR"),
+    SPANISH("es", "Español", "España / Latinoamérica", "ES"),
+    GERMAN("de", "Deutsch", "Deutschland • Hi-Fi", "DE");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage {
+            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: INDONESIAN
+        }
+    }
+}
+
+data class AppStrings(
+    val appName: String,
+    // Navigation
+    val navLibrary: String,
+    val navPlaylists: String,
+    val navEqualizer: String,
+    val navInsights: String,
+    val navSettings: String,
+    // Common
+    val save: String,
+    val cancel: String,
+    val close: String,
+    val play: String,
+    val pause: String,
+    val next: String,
+    val previous: String,
+    val back: String,
+    val undo: String,
+    val songsCountFormat: String,
+    // Library
+    val librarySubtitleFormat: String,
+    val searchPlaceholder: String,
+    val importAction: String,
+    val prioritizeHiRes: String,
+    val tabAll: String,
+    val tabHiRes: String,
+    val tabAlbums: String,
+    val tabArtists: String,
+    val tabFolders: String,
+    val permissionTitle: String,
+    val permissionDesc: String,
+    val grantAudioAccess: String,
+    val chooseFileManually: String,
+    val emptyLibraryTitle: String,
+    val emptyLibraryDesc: String,
+    val importFlacWav: String,
+    val rescan: String,
+    val addToPlaylist: String,
+    val audioTechDetails: String,
+    val editTrackInfo: String,
+    val removeFromList: String,
+    val confirmRemoveTitle: String,
+    val confirmRemoveBodyFormat: String,
+    // Playlists
+    val playlistsTitle: String,
+    val playlistsSubtitle: String,
+    val customPlaylistsHeading: String,
+    val createAction: String,
+    val noCustomPlaylistTitle: String,
+    val noCustomPlaylistDesc: String,
+    val newPlaylistTitle: String,
+    val playlistNameLabel: String,
+    val emptyPlaylistTitle: String,
+    val emptyPlaylistDesc: String,
+    val smartLongestTitle: String,
+    val smartLongestSub: String,
+    val smartHiResTitle: String,
+    val smartHiResSub: String,
+    val smartFavoritesTitle: String,
+    val smartFavoritesSub: String,
+    val smartMostPlayedTitle: String,
+    val smartMostPlayedSub: String,
+    val smartRecentTitle: String,
+    val smartRecentSub: String,
+    // Equalizer
+    val eqTitle: String,
+    val eqBitPerfectActive: String,
+    val eqConnectedFormat: String,
+    val eqReadyHint: String,
+    val bitPerfectTitle: String,
+    val bitPerfectDesc: String,
+    val eqCurveTitle: String,
+    val eqCustomSlotsTitle: String,
+    val eqCustomSlotsDesc: String,
+    val eqAddPreset: String,
+    val eqGeneralPresetsTitle: String,
+    val eqAnalogEffectsTitle: String,
+    val eqSaveDialogTitle: String,
+    val eqSaveDialogLabel: String,
+    // Insights
+    val insightsTitle: String,
+    val insightsSubtitle: String,
+    val activeSessionNow: String,
+    val todayLabel: String,
+    val totalLibraryLabel: String,
+    val reminderTitle: String,
+    val reminderActiveFormat: String,
+    val reminderOff: String,
+    val reminderOffOption: String,
+    val dailyActivityTitle: String,
+    val longestPlayedHeading: String,
+    val longestPlayedEmpty: String,
+    val playsCountFormat: String,
+    // Now Playing & Lyrics
+    val lyricsAvailable: String,
+    val sleepTimer: String,
+    val lyricsNone: String,
+    val lyricsSourceFormat: String,
+    val lyricsEmptyTitle: String,
+    val lyricsEmptyDesc: String,
+    val fetchOnlineLyrics: String,
+    val manualLyricsButton: String,
+    // Settings
+    val settingsTitle: String,
+    val settingsSubtitle: String,
+    val appearanceSectionTitle: String,
+    val darkThemeTitle: String,
+    val darkThemeDesc: String,
+    val hiResSortTitle: String,
+    val hiResSortDesc: String,
+    val languageSectionTitle: String,
+    val languageSectionDesc: String,
+    val updateSectionTitle: String,
+    val updateSectionDesc: String,
+    val currentVersionLabel: String,
+    val updateChannelLabel: String,
+    val channelStable: String,
+    val channelBeta: String,
+    val autoCheckUpdatesTitle: String,
+    val autoCheckUpdatesDesc: String,
+    val lastCheckedLabel: String,
+    val neverChecked: String,
+    val checkUpdatesButton: String,
+    val checkingUpdatesLabel: String,
+    val upToDateTitle: String,
+    val upToDateDesc: String,
+    val changelogButton: String,
+    val changelogTitle: String,
+    val changelogBody: String,
+    // Dramatic Tribute from Enbees
+    val enbeesTributeEyebrow: String,
+    val enbeesTributeHeadline: String,
+    val enbeesTributeParagraph1: String,
+    val enbeesTributeParagraph2: String,
+    val enbeesTributeClosing: String,
+    val enbeesSignature: String,
+    val enbeesPledgeBadge: String
+)
+
+val LocalAppStrings = staticCompositionLocalOf { indonesianStrings() }
+
+fun stringsFor(language: AppLanguage): AppStrings = when (language) {
+    AppLanguage.INDONESIAN -> indonesianStrings()
+    AppLanguage.ENGLISH -> englishStrings()
+    AppLanguage.JAPANESE -> japaneseStrings()
+    AppLanguage.KOREAN -> koreanStrings()
+    AppLanguage.SPANISH -> spanishStrings()
+    AppLanguage.GERMAN -> germanStrings()
+}

@@ -1,0 +1,500 @@
+package com.example.player
+
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
+import com.example.data.local.EqPresetEntity
+import com.example.data.local.EqualizerDao
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.UserAudioPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+data class EqBandUi(
+    val index: Int,
+    val centerFreqHz: Int,
+    val label: String,
+    val gainDb: Float
+)
+
+data class EqualizerUiState(
+    val isEnabled: Boolean = true,
+    val bitPerfectMode: Boolean = false,
+    val isAttachedToSession: Boolean = false,
+    val minDb: Float = -15f,
+    val maxDb: Float = 15f,
+    val bands: List<EqBandUi> = defaultBands(),
+    val bassBoostStrength: Int = 250,
+    val virtualizerStrength: Int = 180,
+    val preAmpDb: Float = 0f,
+    val activePresetName: String = "Warm Walnut"
+) {
+    companion object {
+        fun defaultBands(): List<EqBandUi> = listOf(
+            EqBandUi(0, 60, "60 Hz", 1.5f),
+            EqBandUi(1, 230, "230 Hz", 0.8f),
+            EqBandUi(2, 910, "910 Hz", 0.0f),
+            EqBandUi(3, 3600, "3.6 kHz", 1.2f),
+            EqBandUi(4, 14000, "14 kHz", 2.0f)
+        )
+    }
+}
+
+class EqualizerManager(
+    private val equalizerDao: EqualizerDao,
+    private val preferencesRepository: PreferencesRepository,
+    private val scope: CoroutineScope
+) {
+    private val _state = MutableStateFlow(EqualizerUiState())
+    val state: StateFlow<EqualizerUiState> = _state.asStateFlow()
+
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var currentSessionId: Int = 0
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            ensureDefaultPresetsPresent()
+            val prefs = preferencesRepository.preferencesFlow.first()
+            applyPreferencesToState(prefs)
+        }
+        scope.launch {
+            AudioEngineBridge.audioSessionId.collect { sessionId ->
+                if (sessionId > 0 && sessionId != currentSessionId) {
+                    attachToSession(sessionId)
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureDefaultPresetsPresent() {
+        val existingNames = equalizerDao.getAllPresetNames().toSet()
+        val defaults = listOf(
+            // 2 Dedicated Auto-Saving Custom Slots
+            EqPresetEntity(
+                name = "Custom 1",
+                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0",
+                bassBoostStrength = 0,
+                virtualizerStrength = 0,
+                preAmpDb = 0f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Custom 2",
+                bandLevelsDbCsv = "1.5,0.5,0.0,1.0,2.0",
+                bassBoostStrength = 150,
+                virtualizerStrength = 120,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            // Common Genre Presets
+            EqPresetEntity(
+                name = "Pop",
+                bandLevelsDbCsv = "-1.0,2.0,4.0,2.0,-0.5",
+                bassBoostStrength = 160,
+                virtualizerStrength = 120,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Rock",
+                bandLevelsDbCsv = "4.0,2.5,-1.0,2.5,4.0",
+                bassBoostStrength = 280,
+                virtualizerStrength = 180,
+                preAmpDb = 1.0f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Jazz",
+                bandLevelsDbCsv = "2.5,1.0,1.5,2.0,3.0",
+                bassBoostStrength = 120,
+                virtualizerStrength = 240,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Klasik",
+                bandLevelsDbCsv = "3.0,1.5,-0.5,2.0,3.5",
+                bassBoostStrength = 80,
+                virtualizerStrength = 280,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Akustik",
+                bandLevelsDbCsv = "2.5,1.5,2.5,2.0,1.5",
+                bassBoostStrength = 100,
+                virtualizerStrength = 200,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "EDM / Dance",
+                bandLevelsDbCsv = "4.5,3.0,0.0,2.0,3.8",
+                bassBoostStrength = 480,
+                virtualizerStrength = 250,
+                preAmpDb = 1.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "R&B / Soul",
+                bandLevelsDbCsv = "3.5,2.5,1.0,1.5,2.0",
+                bassBoostStrength = 320,
+                virtualizerStrength = 160,
+                preAmpDb = 1.0f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Hip-Hop",
+                bandLevelsDbCsv = "5.0,3.5,0.5,1.0,2.5",
+                bassBoostStrength = 550,
+                virtualizerStrength = 150,
+                preAmpDb = 1.5f,
+                isBuiltIn = true
+            ),
+            // Audiophile Presets
+            EqPresetEntity(
+                name = "Bit-Perfect (Flat)",
+                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0",
+                bassBoostStrength = 0,
+                virtualizerStrength = 0,
+                preAmpDb = 0f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Warm Walnut",
+                bandLevelsDbCsv = "2.5,1.5,0.5,1.2,2.2",
+                bassBoostStrength = 250,
+                virtualizerStrength = 180,
+                preAmpDb = 1.0f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Hi-Res Studio",
+                bandLevelsDbCsv = "1.0,0.0,0.5,2.2,3.4",
+                bassBoostStrength = 120,
+                virtualizerStrength = 120,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Vocal Intimate",
+                bandLevelsDbCsv = "-1.5,0.5,3.8,2.6,0.8",
+                bassBoostStrength = 80,
+                virtualizerStrength = 150,
+                preAmpDb = 0.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "V-Shape Hi-Fi",
+                bandLevelsDbCsv = "4.2,1.0,-1.5,2.2,4.5",
+                bassBoostStrength = 380,
+                virtualizerStrength = 260,
+                preAmpDb = 1.5f,
+                isBuiltIn = true
+            ),
+            EqPresetEntity(
+                name = "Deep Sub-Bass",
+                bandLevelsDbCsv = "5.8,3.5,0.0,0.5,1.5",
+                bassBoostStrength = 650,
+                virtualizerStrength = 200,
+                preAmpDb = 2.0f,
+                isBuiltIn = true
+            )
+        )
+        val missing = defaults.filterNot { it.name in existingNames }
+        if (missing.isNotEmpty()) {
+            equalizerDao.insertPresets(missing)
+        }
+    }
+
+    private fun applyPreferencesToState(prefs: UserAudioPreferences) {
+        val gains = prefs.customBandGainsCsv.split(",")
+            .mapNotNull { it.trim().toFloatOrNull() }
+        val updatedBands = _state.value.bands.mapIndexed { idx, band ->
+            band.copy(gainDb = gains.getOrElse(idx) { band.gainDb })
+        }
+        _state.value = _state.value.copy(
+            isEnabled = prefs.eqEnabled && !prefs.bitPerfectMode,
+            bitPerfectMode = prefs.bitPerfectMode,
+            bands = updatedBands,
+            bassBoostStrength = prefs.bassBoostStrength,
+            virtualizerStrength = prefs.virtualizerStrength,
+            preAmpDb = prefs.preAmpDb,
+            activePresetName = prefs.activePresetName
+        )
+        applyHardwareEffects()
+    }
+
+    @Synchronized
+    private fun attachToSession(sessionId: Int) {
+        releaseHardwareEffects()
+        currentSessionId = sessionId
+        runCatching {
+            val eq = Equalizer(0, sessionId)
+            equalizer = eq
+            val range = eq.bandLevelRange
+            val minDb = (range[0] / 100f).coerceAtLeast(-15f)
+            val maxDb = (range[1] / 100f).coerceAtMost(15f)
+            val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+            val currentGains = _state.value.bands.map { it.gainDb }
+
+            val hwBands = (0 until numBands).map { i ->
+                val freqHz = (eq.getCenterFreq(i.toShort()) / 1000).coerceAtLeast(20)
+                val label = if (freqHz >= 1000) {
+                    val khz = freqHz / 1000f
+                    if (khz % 1f == 0f) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
+                } else {
+                    "$freqHz Hz"
+                }
+                val gain = currentGains.getOrElse(i) { 0f }.coerceIn(minDb, maxDb)
+                EqBandUi(
+                    index = i,
+                    centerFreqHz = freqHz,
+                    label = label,
+                    gainDb = gain
+                )
+            }
+
+            bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
+            virtualizer = runCatching { Virtualizer(0, sessionId) }.getOrNull()
+            loudnessEnhancer = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+
+            _state.value = _state.value.copy(
+                isAttachedToSession = true,
+                minDb = minDb,
+                maxDb = maxDb,
+                bands = hwBands
+            )
+            applyHardwareEffects()
+        }.onFailure {
+            _state.value = _state.value.copy(isAttachedToSession = false)
+        }
+    }
+
+    private fun applyHardwareEffects() {
+        val current = _state.value
+        val active = current.isEnabled && !current.bitPerfectMode
+
+        runCatching {
+            equalizer?.let { eq ->
+                eq.enabled = active
+                if (active) {
+                    val range = eq.bandLevelRange
+                    current.bands.forEach { band ->
+                        if (band.index < eq.numberOfBands) {
+                            val milliBels = (band.gainDb * 100f).roundToInt()
+                                .coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                            eq.setBandLevel(band.index.toShort(), milliBels)
+                        }
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            bassBoost?.let { bb ->
+                bb.enabled = active && current.bassBoostStrength > 0
+                if (bb.strengthSupported && active) {
+                    bb.setStrength(current.bassBoostStrength.coerceIn(0, 1000).toShort())
+                }
+            }
+        }
+
+        runCatching {
+            virtualizer?.let { virt ->
+                virt.enabled = active && current.virtualizerStrength > 0
+                if (virt.strengthSupported && active) {
+                    virt.setStrength(current.virtualizerStrength.coerceIn(0, 1000).toShort())
+                }
+            }
+        }
+
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.enabled = active && current.preAmpDb > 0.1f
+                if (active) {
+                    le.setTargetGain((current.preAmpDb * 100f).roundToInt().coerceIn(0, 1200))
+                }
+            }
+        }
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(
+            isEnabled = enabled,
+            bitPerfectMode = if (enabled) false else _state.value.bitPerfectMode
+        )
+        applyHardwareEffects()
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setEqEnabled(enabled)
+            if (enabled) preferencesRepository.setBitPerfectMode(false)
+        }
+    }
+
+    fun setBitPerfectMode(enabled: Boolean) {
+        _state.value = _state.value.copy(
+            bitPerfectMode = enabled,
+            isEnabled = if (enabled) false else true
+        )
+        applyHardwareEffects()
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setBitPerfectMode(enabled)
+            if (!enabled) preferencesRepository.setEqEnabled(true)
+        }
+    }
+
+    private fun resolvedEditablePresetName(currentName: String): String {
+        return if (currentName == "Custom 1" || currentName == "Custom 2") currentName else "Custom 1"
+    }
+
+    fun updateBandGain(index: Int, gainDb: Float) {
+        val current = _state.value
+        val clamped = gainDb.coerceIn(current.minDb, current.maxDb)
+        val updated = current.bands.map {
+            if (it.index == index) it.copy(gainDb = clamped) else it
+        }
+        _state.value = current.copy(
+            bands = updated,
+            activePresetName = resolvedEditablePresetName(current.activePresetName),
+            bitPerfectMode = false,
+            isEnabled = true
+        )
+        applyHardwareEffects()
+        persistEqState()
+    }
+
+    fun setBassBoost(strength: Int) {
+        val clamped = strength.coerceIn(0, 1000)
+        val current = _state.value
+        _state.value = current.copy(
+            bassBoostStrength = clamped,
+            activePresetName = resolvedEditablePresetName(current.activePresetName),
+            bitPerfectMode = false,
+            isEnabled = true
+        )
+        applyHardwareEffects()
+        persistEqState()
+    }
+
+    fun setVirtualizer(strength: Int) {
+        val clamped = strength.coerceIn(0, 1000)
+        val current = _state.value
+        _state.value = current.copy(
+            virtualizerStrength = clamped,
+            activePresetName = resolvedEditablePresetName(current.activePresetName),
+            bitPerfectMode = false,
+            isEnabled = true
+        )
+        applyHardwareEffects()
+        persistEqState()
+    }
+
+    fun setPreAmp(db: Float) {
+        val clamped = db.coerceIn(0f, 12f)
+        val current = _state.value
+        _state.value = current.copy(
+            preAmpDb = clamped,
+            activePresetName = resolvedEditablePresetName(current.activePresetName),
+            bitPerfectMode = false,
+            isEnabled = true
+        )
+        applyHardwareEffects()
+        persistEqState()
+    }
+
+    fun applyPreset(preset: EqPresetEntity) {
+        val gains = preset.bandLevelsDbCsv.split(",")
+            .mapNotNull { it.trim().toFloatOrNull() }
+        val current = _state.value
+        val updatedBands = current.bands.mapIndexed { idx, band ->
+            val g = gains.getOrElse(idx) { 0f }.coerceIn(current.minDb, current.maxDb)
+            band.copy(gainDb = g)
+        }
+        _state.value = current.copy(
+            bands = updatedBands,
+            bassBoostStrength = preset.bassBoostStrength,
+            virtualizerStrength = preset.virtualizerStrength,
+            preAmpDb = preset.preAmpDb,
+            activePresetName = preset.name,
+            bitPerfectMode = false,
+            isEnabled = true
+        )
+        applyHardwareEffects()
+        persistEqState()
+    }
+
+    fun saveCurrentAsPreset(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val current = _state.value
+        val csv = current.bands.joinToString(",") { String.format("%.1f", it.gainDb) }
+        scope.launch(Dispatchers.IO) {
+            equalizerDao.insertPreset(
+                EqPresetEntity(
+                    name = trimmed,
+                    bandLevelsDbCsv = csv,
+                    bassBoostStrength = current.bassBoostStrength,
+                    virtualizerStrength = current.virtualizerStrength,
+                    preAmpDb = current.preAmpDb,
+                    isBuiltIn = false
+                )
+            )
+            _state.value = _state.value.copy(activePresetName = trimmed)
+            persistEqState()
+        }
+    }
+
+    fun deleteCustomPreset(id: Long) {
+        scope.launch(Dispatchers.IO) {
+            equalizerDao.deleteCustomPreset(id)
+        }
+    }
+
+    private fun persistEqState() {
+        val current = _state.value
+        val csv = current.bands.joinToString(",") { String.format("%.1f", it.gainDb) }
+        scope.launch(Dispatchers.IO) {
+            if (current.activePresetName == "Custom 1" || current.activePresetName == "Custom 2") {
+                equalizerDao.updatePresetByName(
+                    name = current.activePresetName,
+                    csv = csv,
+                    bass = current.bassBoostStrength,
+                    virt = current.virtualizerStrength,
+                    preAmp = current.preAmpDb
+                )
+            }
+            preferencesRepository.saveEqState(
+                presetName = current.activePresetName,
+                bandGainsCsv = csv,
+                bassBoost = current.bassBoostStrength,
+                virtualizer = current.virtualizerStrength,
+                preAmpDb = current.preAmpDb
+            )
+        }
+    }
+
+    private fun releaseHardwareEffects() {
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        equalizer = null
+        bassBoost = null
+        virtualizer = null
+        loudnessEnhancer = null
+    }
+
+    fun release() {
+        releaseHardwareEffects()
+    }
+}
