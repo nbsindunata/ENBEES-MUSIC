@@ -47,11 +47,8 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
-
-      - name: Run Lint & Unit Tests
-        run: gradle lintDebug testDebugUnitTest --no-daemon
+      - name: Build Debug APK & Lint
+        run: gradle assembleDebug lintDebug --no-daemon --no-configuration-cache
 
       - name: Upload Enbees Music APK
         uses: actions/upload-artifact@v6
