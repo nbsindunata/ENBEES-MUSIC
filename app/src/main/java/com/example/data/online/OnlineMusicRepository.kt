@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -58,9 +59,14 @@ data class OnlineSearchResultBundle(
 class OnlineMusicRepository {
 
     private val client: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 14
+        }
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(9, TimeUnit.SECONDS)
+            .dispatcher(dispatcher)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .addInterceptor { chain ->
@@ -71,6 +77,13 @@ class OnlineMusicRepository {
                 }
                 chain.proceed(builder.build())
             }
+            .build()
+    }
+
+    private val fastClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2800, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -109,27 +122,27 @@ class OnlineMusicRepository {
         val cleanQuery = query.trim()
         coroutineScope {
             val audiusTask = async {
-                withTimeoutOrNull(7500L) { runCatching { fetchAudius(cleanQuery) }.getOrNull() }
-            }
-            val youtubeTask = async {
-                withTimeoutOrNull(7500L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }
-            }
-            val soundCloudTask = async {
-                withTimeoutOrNull(7500L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() }
-            }
-            val archiveTask = async {
-                withTimeoutOrNull(8500L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() }
+                withTimeoutOrNull(2600L) { runCatching { fetchAudius(cleanQuery) }.getOrNull() }
             }
             val hearthisTask = async {
-                withTimeoutOrNull(6500L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() }
+                withTimeoutOrNull(2400L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() }
+            }
+            val soundCloudTask = async {
+                withTimeoutOrNull(3000L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() }
+            }
+            val youtubeTask = async {
+                withTimeoutOrNull(3200L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }
+            }
+            val archiveTask = async {
+                withTimeoutOrNull(2300L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() }
             }
 
             val bundles = listOfNotNull(
+                audiusTask.await(),
                 youtubeTask.await(),
                 soundCloudTask.await(),
-                archiveTask.await(),
-                audiusTask.await(),
-                hearthisTask.await()
+                hearthisTask.await(),
+                archiveTask.await()
             )
 
             if (bundles.isEmpty()) {
@@ -138,8 +151,12 @@ class OnlineMusicRepository {
                 )
             }
 
+            // Show ONLY tracks that already have a verified direct HTTP(S) audio URL ready for 1-tap playback
             val mergedTracks = interleaveLists(bundles.map { it.tracks })
+                .filter { it.uriString.startsWith("http", ignoreCase = true) }
                 .distinctBy { it.uriString }
+                .distinctBy { "${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}" }
+
             val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
                 .distinctBy { "${it.platform.name}:${it.id}" }
 
@@ -158,7 +175,7 @@ class OnlineMusicRepository {
     ): Result<Pair<TrackEntity, List<TrackEntity>>> = withContext(Dispatchers.IO) {
         val resolvedSelected = resolveSingleTrack(selectedTrack)
             ?: return@withContext Result.failure(
-                IllegalStateException("Audio dari ${OnlinePlatform.fromTrack(selectedTrack)?.displayName ?: "platform ini"} sedang tidak tersedia. Coba pilih hasil lain.")
+                IllegalStateException("Audio sedang tidak tersedia. Coba pilih lagu lain.")
             )
 
         val limitedQueue = if (queue.size > 12) {
@@ -213,18 +230,41 @@ class OnlineMusicRepository {
     suspend fun loadPlaylistTracks(playlist: OnlinePlaylistSuggestion): Result<List<TrackEntity>> =
         withContext(Dispatchers.IO) {
             if (playlist.preloadedTracks.isNotEmpty()) {
-                return@withContext Result.success(playlist.preloadedTracks)
+                return@withContext Result.success(
+                    playlist.preloadedTracks.filter { it.uriString.startsWith("http", ignoreCase = true) }
+                )
             }
             runCatching {
-                when (playlist.platform) {
+                val rawTracks = when (playlist.platform) {
                     OnlinePlatform.AUDIUS -> loadAudiusPlaylistTracks(playlist.id)
                     OnlinePlatform.YOUTUBE -> loadYouTubePlaylistTracks(playlist.id)
                     OnlinePlatform.SOUNDCLOUD -> loadSoundCloudPlaylistTracks(playlist.id)
                     OnlinePlatform.ARCHIVE -> loadArchiveItemTracks(playlist.id, playlist.title, "", playlist.artworkUrl)
                     OnlinePlatform.HEARTHIS -> emptyList()
                 }
+                resolveAndFilterPlayableTracks(rawTracks, maxVerifyCount = 12, perTrackTimeoutMs = 2200L)
             }
         }
+
+    private suspend fun resolveAndFilterPlayableTracks(
+        candidates: List<TrackEntity>,
+        maxVerifyCount: Int,
+        perTrackTimeoutMs: Long
+    ): List<TrackEntity> = coroutineScope {
+        if (candidates.isEmpty()) return@coroutineScope emptyList()
+        candidates.take(maxVerifyCount).map { track ->
+            async {
+                withTimeoutOrNull(perTrackTimeoutMs) {
+                    if (track.uriString.startsWith("http", ignoreCase = true)) {
+                        val finalUrl = resolveReachableStreamUrl(track.uriString) ?: return@withTimeoutOrNull null
+                        track.copy(uriString = finalUrl)
+                    } else {
+                        resolveSingleTrack(track)
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
 
     private suspend fun resolveSingleTrack(track: TrackEntity): TrackEntity? {
         val uri = track.uriString
@@ -268,30 +308,31 @@ class OnlineMusicRepository {
     private suspend fun fetchAudius(query: String): OnlineSearchResultBundle = coroutineScope {
         val tracksDeferred = async {
             val url = if (query.isBlank()) {
-                "https://api.audius.co/v1/tracks/trending?app_name=EnbeesMusic&limit=15"
+                "https://api.audius.co/v1/tracks/trending?app_name=EnbeesMusic&limit=12"
             } else {
                 "https://api.audius.co/v1/tracks/search?query=${encode(query)}&app_name=EnbeesMusic"
             }
-            val body = httpGet(url) ?: return@async emptyList()
+            val body = httpGet(url, fast = true) ?: return@async emptyList()
             val arr = JSONObject(body).optJSONArray("data") ?: return@async emptyList()
-            buildList {
-                for (i in 0 until arr.length().coerceAtMost(15)) {
+            val raw = buildList {
+                for (i in 0 until arr.length().coerceAtMost(10)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     parseAudiusTrack(obj)?.let { add(it) }
                 }
             }
+            resolveAndFilterPlayableTracks(raw, maxVerifyCount = 8, perTrackTimeoutMs = 1500L)
         }
 
         val playlistsDeferred = async {
             val url = if (query.isBlank()) {
-                "https://api.audius.co/v1/playlists/trending?app_name=EnbeesMusic&limit=8"
+                "https://api.audius.co/v1/playlists/trending?app_name=EnbeesMusic&limit=6"
             } else {
                 "https://api.audius.co/v1/playlists/search?query=${encode(query)}&app_name=EnbeesMusic"
             }
-            val body = httpGet(url) ?: return@async emptyList()
+            val body = httpGet(url, fast = true) ?: return@async emptyList()
             val arr = JSONObject(body).optJSONArray("data") ?: return@async emptyList()
             buildList {
-                for (i in 0 until arr.length().coerceAtMost(8)) {
+                for (i in 0 until arr.length().coerceAtMost(6)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").trim()
                     val name = obj.optString("playlist_name").trim()
@@ -299,7 +340,7 @@ class OnlineMusicRepository {
                     val user = obj.optJSONObject("user")
                     val creator = user?.optString("name")?.takeIf { it.isNotBlank() }
                         ?: user?.optString("handle")?.takeIf { it.isNotBlank() }
-                        ?: "Audius"
+                        ?: "Koleksi Pilihan"
                     val artwork = obj.optJSONObject("artwork")
                     val artUrl = artwork?.optString("480x480")?.takeIf { it.isNotBlank() }
                         ?: artwork?.optString("1000x1000")?.takeIf { it.isNotBlank() }
@@ -347,9 +388,9 @@ class OnlineMusicRepository {
         val user = obj.optJSONObject("user")
         val title = obj.optString("title").trim().ifBlank { "Untitled Track" }
         val artist = user?.optString("name")?.trim().orEmpty().ifBlank {
-            user?.optString("handle")?.trim().orEmpty().ifBlank { "Audius Artist" }
+            user?.optString("handle")?.trim().orEmpty().ifBlank { "Artis Online" }
         }
-        val album = obj.optString("genre").trim().ifBlank { "Audius" }
+        val album = obj.optString("genre").trim().ifBlank { "Musik Online" }
         val durationMs = (obj.optDouble("duration", 0.0).coerceAtLeast(0.0) * 1000.0).toLong()
         return buildOnlineTrack(
             uriString = streamUrl,
@@ -405,8 +446,19 @@ class OnlineMusicRepository {
                 }
             }
         }
-        return raceFirstNonNull(timeoutMs = 6800L, producers = producers)
-            ?: OnlineSearchResultBundle(emptyList(), emptyList())
+        val rawBundle = raceFirstNonNull(timeoutMs = 1700L, producers = producers)
+            ?: return OnlineSearchResultBundle(emptyList(), emptyList())
+
+        // Pre-resolve & verify top 5 candidates in parallel so unplayable tracks are filtered out
+        val verifiedTracks = resolveAndFilterPlayableTracks(
+            candidates = rawBundle.tracks,
+            maxVerifyCount = 5,
+            perTrackTimeoutMs = 2000L
+        )
+        return OnlineSearchResultBundle(
+            tracks = verifiedTracks,
+            playlists = if (verifiedTracks.isNotEmpty()) rawBundle.playlists else emptyList()
+        )
     }
 
     private fun fetchYouTubeViaInnerTube(query: String): OnlineSearchResultBundle {
@@ -482,7 +534,7 @@ class OnlineMusicRepository {
         val title = extractInnerTubeText(vr.optJSONObject("title")).ifBlank { return null }
         val artist = extractInnerTubeText(vr.optJSONObject("ownerText"))
             .ifBlank { extractInnerTubeText(vr.optJSONObject("longBylineText")) }
-            .ifBlank { "YouTube" }
+            .ifBlank { "Artis Online" }
         val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val thumb = thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))?.optString("url")
             ?.takeIf { it.startsWith("http") }
@@ -491,7 +543,7 @@ class OnlineMusicRepository {
             uriString = "enbees://youtube/$videoId",
             title = title,
             artist = artist,
-            album = "YouTube",
+            album = "Musik Online",
             durationMs = durationMs,
             artworkUrl = thumb,
             platform = OnlinePlatform.YOUTUBE,
@@ -507,7 +559,7 @@ class OnlineMusicRepository {
         val title = extractInnerTubeText(pr.optJSONObject("title")).ifBlank { return null }
         val creator = extractInnerTubeText(pr.optJSONObject("shortBylineText"))
             .ifBlank { extractInnerTubeText(pr.optJSONObject("longBylineText")) }
-            .ifBlank { "YouTube" }
+            .ifBlank { "Koleksi Pilihan" }
         val count = pr.optString("videoCount").toIntOrNull()
             ?: extractInnerTubeText(pr.optJSONObject("videoCountText"))
                 .filter { it.isDigit() }.toIntOrNull()
@@ -545,49 +597,23 @@ class OnlineMusicRepository {
         val playlists = mutableListOf<OnlinePlaylistSuggestion>()
 
         if (query.isBlank()) {
-            val trendJson = httpGet("$baseUrl/trending?region=ID")
+            val trendJson = httpGet("$baseUrl/trending?region=ID", fast = true)
             if (trendJson != null && trendJson.trimStart().startsWith("[")) {
                 val arr = JSONArray(trendJson)
-                for (i in 0 until arr.length().coerceAtMost(12)) {
+                for (i in 0 until arr.length().coerceAtMost(8)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     parsePipedStreamItem(obj)?.let { tracks.add(it) }
                 }
             }
         } else {
-            val songJson = httpGet("$baseUrl/search?q=${encode(query)}&filter=music_songs")
-                ?: httpGet("$baseUrl/search?q=${encode(query)}&filter=videos")
+            val songJson = httpGet("$baseUrl/search?q=${encode(query)}&filter=music_songs", fast = true)
+                ?: httpGet("$baseUrl/search?q=${encode(query)}&filter=videos", fast = true)
             if (songJson != null) {
                 val items = JSONObject(songJson).optJSONArray("items")
                 if (items != null) {
-                    for (i in 0 until items.length().coerceAtMost(12)) {
+                    for (i in 0 until items.length().coerceAtMost(8)) {
                         val obj = items.optJSONObject(i) ?: continue
                         parsePipedStreamItem(obj)?.let { tracks.add(it) }
-                    }
-                }
-            }
-            val plJson = httpGet("$baseUrl/search?q=${encode(query)}&filter=playlists")
-            if (plJson != null) {
-                val items = JSONObject(plJson).optJSONArray("items")
-                if (items != null) {
-                    for (i in 0 until items.length().coerceAtMost(6)) {
-                        val obj = items.optJSONObject(i) ?: continue
-                        val rawUrl = obj.optString("url")
-                        val plId = rawUrl.substringAfter("list=", "").substringBefore("&")
-                        val name = obj.optString("name").ifBlank { obj.optString("title") }.trim()
-                        if (plId.isBlank() || name.isBlank()) continue
-                        val creator = obj.optString("uploaderName").trim().ifBlank { "YouTube" }
-                        val thumb = obj.optString("thumbnail").trim()
-                        val count = obj.optInt("videos", 0)
-                        playlists.add(
-                            OnlinePlaylistSuggestion(
-                                id = plId,
-                                title = name,
-                                creator = creator,
-                                artworkUrl = thumb,
-                                trackCount = count,
-                                platform = OnlinePlatform.YOUTUBE
-                            )
-                        )
                     }
                 }
             }
@@ -606,14 +632,14 @@ class OnlineMusicRepository {
         val durationSec = obj.optDouble("duration", 0.0)
         if (durationSec <= 0.0) return null // Skip livestreams
         val title = obj.optString("title").trim().ifBlank { return null }
-        val artist = obj.optString("uploaderName").trim().ifBlank { "YouTube" }
+        val artist = obj.optString("uploaderName").trim().ifBlank { "Artis Online" }
         val thumb = obj.optString("thumbnail").trim()
             .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
         return buildOnlineTrack(
             uriString = "enbees://youtube/$videoId",
             title = title,
             artist = artist,
-            album = "YouTube",
+            album = "Musik Online",
             durationMs = (durationSec * 1000.0).toLong(),
             artworkUrl = thumb,
             platform = OnlinePlatform.YOUTUBE,
@@ -628,42 +654,20 @@ class OnlineMusicRepository {
         val playlists = mutableListOf<OnlinePlaylistSuggestion>()
 
         if (query.isBlank()) {
-            val body = httpGet("$baseUrl/api/v1/popular") ?: return OnlineSearchResultBundle(emptyList(), emptyList())
+            val body = httpGet("$baseUrl/api/v1/popular", fast = true)
+                ?: return OnlineSearchResultBundle(emptyList(), emptyList())
             val arr = JSONArray(body)
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+            for (i in 0 until arr.length().coerceAtMost(8)) {
                 val obj = arr.optJSONObject(i) ?: continue
                 parseInvidiousVideo(obj)?.let { tracks.add(it) }
             }
         } else {
-            val body = httpGet("$baseUrl/api/v1/search?q=${encode(query)}&type=video")
+            val body = httpGet("$baseUrl/api/v1/search?q=${encode(query)}&type=video", fast = true)
             if (body != null && body.trimStart().startsWith("[")) {
                 val arr = JSONArray(body)
-                for (i in 0 until arr.length().coerceAtMost(12)) {
+                for (i in 0 until arr.length().coerceAtMost(8)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     parseInvidiousVideo(obj)?.let { tracks.add(it) }
-                }
-            }
-            val plBody = httpGet("$baseUrl/api/v1/search?q=${encode(query)}&type=playlist")
-            if (plBody != null && plBody.trimStart().startsWith("[")) {
-                val arr = JSONArray(plBody)
-                for (i in 0 until arr.length().coerceAtMost(6)) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val plId = obj.optString("playlistId").trim()
-                    val title = obj.optString("title").trim()
-                    if (plId.isBlank() || title.isBlank()) continue
-                    val creator = obj.optString("author").trim().ifBlank { "YouTube" }
-                    val thumb = obj.optString("playlistThumbnail").trim()
-                    val count = obj.optInt("videoCount", 0)
-                    playlists.add(
-                        OnlinePlaylistSuggestion(
-                            id = plId,
-                            title = title,
-                            creator = creator,
-                            artworkUrl = thumb,
-                            trackCount = count,
-                            platform = OnlinePlatform.YOUTUBE
-                        )
-                    )
                 }
             }
         }
@@ -676,7 +680,7 @@ class OnlineMusicRepository {
         val durationSec = obj.optDouble("lengthSeconds", 0.0)
         if (durationSec <= 0.0) return null
         val title = obj.optString("title").trim().ifBlank { return null }
-        val artist = obj.optString("author").trim().ifBlank { "YouTube" }
+        val artist = obj.optString("author").trim().ifBlank { "Artis Online" }
         val thumbs = obj.optJSONArray("videoThumbnails")
         val thumbUrl = thumbs?.optJSONObject(0)?.optString("url")
             ?.takeIf { it.startsWith("http") }
@@ -685,7 +689,7 @@ class OnlineMusicRepository {
             uriString = "enbees://youtube/$videoId",
             title = title,
             artist = artist,
-            album = "YouTube",
+            album = "Musik Online",
             durationMs = (durationSec * 1000.0).toLong(),
             artworkUrl = thumbUrl,
             platform = OnlinePlatform.YOUTUBE,
@@ -741,7 +745,7 @@ class OnlineMusicRepository {
         val deviceMake: String? = null,
         val deviceModel: String? = null,
         val androidSdkVersion: Int? = null,
-        val verifyReachable: Boolean = false
+        val verifyReachable: Boolean = true
     )
 
     private fun getOrFetchYouTubeVisitorData(): String? {
@@ -970,27 +974,33 @@ class OnlineMusicRepository {
         bestUrl
     }.getOrNull()
 
-    private fun isStreamUrlReachable(url: String): Boolean = runCatching {
+    private fun isStreamUrlReachable(url: String): Boolean = resolveReachableStreamUrl(url) != null
+
+    private fun resolveReachableStreamUrl(url: String): String? = runCatching {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", PLAYBACK_HTTP_USER_AGENT)
-            .header("Range", "bytes=0-1023")
+            .header("Range", "bytes=0-1")
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
-            resp.code in 200..299
+        fastClient.newCall(req).execute().use { resp ->
+            if (resp.code in 200..299) {
+                resp.request.url.toString()
+            } else {
+                null
+            }
         }
-    }.getOrDefault(false)
+    }.getOrNull()
 
     private suspend fun loadYouTubePlaylistTracks(playlistId: String): List<TrackEntity> {
         val producers = buildList<suspend () -> List<TrackEntity>?> {
             pipedInstances.forEach { base ->
                 add {
                     val tracks = runCatching {
-                        val body = httpGet("$base/playlists/$playlistId") ?: return@runCatching emptyList()
+                        val body = httpGet("$base/playlists/$playlistId", fast = true) ?: return@runCatching emptyList()
                         val arr = JSONObject(body).optJSONArray("relatedStreams") ?: return@runCatching emptyList()
                         buildList<TrackEntity> {
-                            for (i in 0 until arr.length().coerceAtMost(25)) {
+                            for (i in 0 until arr.length().coerceAtMost(15)) {
                                 val obj = arr.optJSONObject(i) ?: continue
                                 parsePipedStreamItem(obj)?.let { add(it) }
                             }
@@ -1002,10 +1012,10 @@ class OnlineMusicRepository {
             invidiousInstances.forEach { base ->
                 add {
                     val tracks = runCatching {
-                        val body = httpGet("$base/api/v1/playlists/$playlistId") ?: return@runCatching emptyList()
+                        val body = httpGet("$base/api/v1/playlists/$playlistId", fast = true) ?: return@runCatching emptyList()
                         val arr = JSONObject(body).optJSONArray("videos") ?: return@runCatching emptyList()
                         buildList<TrackEntity> {
-                            for (i in 0 until arr.length().coerceAtMost(25)) {
+                            for (i in 0 until arr.length().coerceAtMost(15)) {
                                 val obj = arr.optJSONObject(i) ?: continue
                                 parseInvidiousVideo(obj)?.let { add(it) }
                             }
@@ -1015,28 +1025,33 @@ class OnlineMusicRepository {
                 }
             }
         }
-        return raceFirstNonNull(timeoutMs = 6000L, producers = producers).orEmpty()
+        return raceFirstNonNull(timeoutMs = 3500L, producers = producers).orEmpty()
     }
 
     // =========================================================================
-    // 3. SOUNDCLOUD (Dynamic client_id Auto-Discovery + v2 Progressive MP3)
+    // 3. SOUNDCLOUD (Dynamic client_id Auto-Discovery + Verified Progressive MP3)
     // =========================================================================
 
-    private fun getOrFetchSoundCloudClientId(): String? {
+    private suspend fun getOrFetchSoundCloudClientId(): String? {
         cachedSoundCloudClientId?.let { return it }
-        val homeHtml = httpGet("https://soundcloud.com/discover") ?: return null
+        val homeHtml = httpGet("https://soundcloud.com/discover", fast = true) ?: return null
         val scriptRegex = Regex("""https://a-v2\.sndcdn\.com/assets/[^"'\s]+\.js""")
         val scripts = scriptRegex.findAll(homeHtml).map { it.value }.toList().takeLast(4).reversed()
         val clientIdRegex = Regex("""client_id\s*[:=]\s*["']([a-zA-Z0-9]{24,40})["']""")
-        for (scriptUrl in scripts) {
-            val js = httpGet(scriptUrl) ?: continue
-            val match = clientIdRegex.find(js)?.groupValues?.getOrNull(1)
-            if (!match.isNullOrBlank()) {
-                cachedSoundCloudClientId = match
-                return match
+        val found = raceFirstNonNull(
+            timeoutMs = 1800L,
+            producers = scripts.map { scriptUrl ->
+                suspend {
+                    httpGet(scriptUrl, fast = true)?.let { js ->
+                        clientIdRegex.find(js)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+                    }
+                }
             }
+        )
+        if (!found.isNullOrBlank()) {
+            cachedSoundCloudClientId = found
         }
-        return null
+        return cachedSoundCloudClientId
     }
 
     private suspend fun fetchSoundCloud(query: String): OnlineSearchResultBundle = coroutineScope {
@@ -1045,25 +1060,26 @@ class OnlineMusicRepository {
 
         val tracksDeferred = async {
             val url = if (query.isBlank()) {
-                "https://api-v2.soundcloud.com/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&client_id=$clientId&limit=12"
+                "https://api-v2.soundcloud.com/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&client_id=$clientId&limit=10"
             } else {
-                "https://api-v2.soundcloud.com/search/tracks?q=${encode(query)}&client_id=$clientId&limit=12"
+                "https://api-v2.soundcloud.com/search/tracks?q=${encode(query)}&client_id=$clientId&limit=10"
             }
-            val body = httpGet(url) ?: return@async emptyList()
+            val body = httpGet(url, fast = true) ?: return@async emptyList()
             val arr = JSONObject(body).optJSONArray("collection") ?: return@async emptyList()
-            buildList {
+            val raw = buildList {
                 for (i in 0 until arr.length()) {
-                    val raw = arr.optJSONObject(i) ?: continue
-                    val trackObj = raw.optJSONObject("track") ?: raw
+                    val rawObj = arr.optJSONObject(i) ?: continue
+                    val trackObj = rawObj.optJSONObject("track") ?: rawObj
                     parseSoundCloudTrack(trackObj)?.let { add(it) }
                 }
             }
+            resolveAndFilterPlayableTracks(raw, maxVerifyCount = 6, perTrackTimeoutMs = 1700L)
         }
 
         val playlistsDeferred = async {
             if (query.isBlank()) return@async emptyList()
-            val url = "https://api-v2.soundcloud.com/search/playlists?q=${encode(query)}&client_id=$clientId&limit=6"
-            val body = httpGet(url) ?: return@async emptyList()
+            val url = "https://api-v2.soundcloud.com/search/playlists?q=${encode(query)}&client_id=$clientId&limit=5"
+            val body = httpGet(url, fast = true) ?: return@async emptyList()
             val arr = JSONObject(body).optJSONArray("collection") ?: return@async emptyList()
             buildList {
                 for (i in 0 until arr.length()) {
@@ -1072,7 +1088,7 @@ class OnlineMusicRepository {
                     val title = obj.optString("title").trim()
                     if (id <= 0L || title.isBlank()) continue
                     val user = obj.optJSONObject("user")
-                    val creator = user?.optString("username")?.trim().orEmpty().ifBlank { "SoundCloud" }
+                    val creator = user?.optString("username")?.trim().orEmpty().ifBlank { "Koleksi Pilihan" }
                     val art = (obj.optString("artwork_url").takeIf { it.isNotBlank() }
                         ?: user?.optString("avatar_url").orEmpty())
                         .replace("-large.", "-t500x500.")
@@ -1118,7 +1134,7 @@ class OnlineMusicRepository {
 
         val title = obj.optString("title").trim().ifBlank { "Untitled Track" }
         val user = obj.optJSONObject("user")
-        val artist = user?.optString("username")?.trim().orEmpty().ifBlank { "SoundCloud" }
+        val artist = user?.optString("username")?.trim().orEmpty().ifBlank { "Artis Online" }
         val art = (obj.optString("artwork_url").takeIf { it.isNotBlank() }
             ?: user?.optString("avatar_url").orEmpty())
             .replace("-large.", "-t500x500.")
@@ -1127,7 +1143,7 @@ class OnlineMusicRepository {
             uriString = "enbees://soundcloud/$trackIdStr",
             title = title,
             artist = artist,
-            album = obj.optString("genre").trim().ifBlank { "SoundCloud" },
+            album = obj.optString("genre").trim().ifBlank { "Musik Online" },
             durationMs = durationMs,
             artworkUrl = art,
             platform = OnlinePlatform.SOUNDCLOUD,
@@ -1137,11 +1153,11 @@ class OnlineMusicRepository {
         )
     }
 
-    private fun resolveSoundCloudStreamUrl(trackId: String): String? {
+    private suspend fun resolveSoundCloudStreamUrl(trackId: String): String? {
         val clientId = getOrFetchSoundCloudClientId() ?: return null
         var transcodingUrl = soundCloudTranscodingCache[trackId]
         if (transcodingUrl.isNullOrBlank()) {
-            val trackBody = httpGet("https://api-v2.soundcloud.com/tracks/$trackId?client_id=$clientId")
+            val trackBody = httpGet("https://api-v2.soundcloud.com/tracks/$trackId?client_id=$clientId", fast = true)
                 ?: return null
             val obj = JSONObject(trackBody)
             val transcodings = obj.optJSONObject("media")?.optJSONArray("transcodings") ?: return null
@@ -1155,11 +1171,12 @@ class OnlineMusicRepository {
         }
         if (transcodingUrl.isNullOrBlank()) return null
         val sep = if (transcodingUrl.contains("?")) "&" else "?"
-        val streamBody = httpGet("$transcodingUrl${sep}client_id=$clientId") ?: return null
-        return JSONObject(streamBody).optString("url").takeIf { it.startsWith("http") }
+        val streamBody = httpGet("$transcodingUrl${sep}client_id=$clientId", fast = true) ?: return null
+        val directUrl = JSONObject(streamBody).optString("url").takeIf { it.startsWith("http") } ?: return null
+        return resolveReachableStreamUrl(directUrl)
     }
 
-    private fun loadSoundCloudPlaylistTracks(playlistId: String): List<TrackEntity> {
+    private suspend fun loadSoundCloudPlaylistTracks(playlistId: String): List<TrackEntity> {
         val clientId = getOrFetchSoundCloudClientId() ?: return emptyList()
         val body = httpGet("https://api-v2.soundcloud.com/playlists/$playlistId?client_id=$clientId")
             ?: return emptyList()
@@ -1202,23 +1219,25 @@ class OnlineMusicRepository {
             "(title:($safe) OR creator:($safe) OR subject:($safe)) AND mediatype:(audio)"
         }
         val url = "https://archive.org/advancedsearch.php?q=${encode(luceneQuery)}" +
-            "&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=10&page=1&output=json"
-        val body = httpGet(url) ?: return@coroutineScope OnlineSearchResultBundle(emptyList(), emptyList())
+            "&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=4&page=1&output=json"
+        val body = httpGet(url, fast = true) ?: return@coroutineScope OnlineSearchResultBundle(emptyList(), emptyList())
         val docs = JSONObject(body).optJSONObject("response")?.optJSONArray("docs")
             ?: return@coroutineScope OnlineSearchResultBundle(emptyList(), emptyList())
 
-        val itemResults = (0 until docs.length().coerceAtMost(8)).map { idx ->
+        val itemResults = (0 until docs.length().coerceAtMost(3)).map { idx ->
             async {
                 val doc = docs.optJSONObject(idx) ?: return@async null
                 val identifier = doc.optString("identifier").trim()
                 if (identifier.isBlank()) return@async null
                 val itemTitle = parseArchiveStringField(doc, "title").ifBlank { identifier }
-                val itemCreator = parseArchiveStringField(doc, "creator").ifBlank { "Internet Archive" }
+                val itemCreator = parseArchiveStringField(doc, "creator").ifBlank { "Koleksi Pilihan" }
                 val artUrl = "https://archive.org/services/img/$identifier"
-                val tracks = withTimeoutOrNull(4500L) {
+                val tracks = withTimeoutOrNull(1400L) {
                     loadArchiveItemTracks(identifier, itemTitle, itemCreator, artUrl)
                 }.orEmpty()
                 if (tracks.isEmpty()) return@async null
+                val firstPlayable = resolveReachableStreamUrl(tracks.first().uriString) ?: return@async null
+                val verifiedFirst = tracks.first().copy(uriString = firstPlayable)
                 val playlist = if (tracks.size >= 2) {
                     OnlinePlaylistSuggestion(
                         id = identifier,
@@ -1227,10 +1246,10 @@ class OnlineMusicRepository {
                         artworkUrl = artUrl,
                         trackCount = tracks.size,
                         platform = OnlinePlatform.ARCHIVE,
-                        preloadedTracks = tracks
+                        preloadedTracks = listOf(verifiedFirst) + tracks.drop(1)
                     )
                 } else null
-                tracks.first() to playlist
+                verifiedFirst to playlist
             }
         }.awaitAll().filterNotNull()
 
@@ -1254,7 +1273,7 @@ class OnlineMusicRepository {
         fallbackCreator: String,
         artworkUrl: String
     ): List<TrackEntity> {
-        val body = httpGet("https://archive.org/metadata/$identifier/files") ?: return emptyList()
+        val body = httpGet("https://archive.org/metadata/$identifier/files", fast = true) ?: return emptyList()
         val files = JSONObject(body).optJSONArray("result")
             ?: JSONObject(body).optJSONArray("files")
             ?: return emptyList()
@@ -1281,7 +1300,7 @@ class OnlineMusicRepository {
                 .ifBlank { fallbackTitle }
             val trackArtist = f.optString("artist").trim()
                 .ifBlank { f.optString("creator").trim() }
-                .ifBlank { fallbackCreator.ifBlank { "Internet Archive" } }
+                .ifBlank { fallbackCreator.ifBlank { "Artis Online" } }
             val durationMs = parseDurationMs(f.opt("length"))
             val isFlac = lower.endsWith(".flac")
             candidates.add(
@@ -1304,33 +1323,33 @@ class OnlineMusicRepository {
             .sortedByDescending { it.first }
             .map { it.second }
             .distinctBy { it.title.lowercase() }
-            .take(20)
+            .take(15)
     }
 
     // =========================================================================
     // 5. HEARTHIS.AT (Open Full-Track Audio & DJ Catalog)
     // =========================================================================
 
-    private fun fetchHearthis(query: String): OnlineSearchResultBundle {
+    private suspend fun fetchHearthis(query: String): OnlineSearchResultBundle {
         val url = if (query.isBlank()) {
-            "https://api-v2.hearthis.at/?type=popular&count=12"
+            "https://api-v2.hearthis.at/?type=popular&count=8"
         } else {
-            "https://api-v2.hearthis.at/search/?q=${encode(query)}&type=tracks&count=12"
+            "https://api-v2.hearthis.at/search/?q=${encode(query)}&type=tracks&count=8"
         }
-        val body = httpGet(url) ?: return OnlineSearchResultBundle(emptyList(), emptyList())
+        val body = httpGet(url, fast = true) ?: return OnlineSearchResultBundle(emptyList(), emptyList())
         if (!body.trimStart().startsWith("[")) {
             return OnlineSearchResultBundle(emptyList(), emptyList())
         }
         val arr = JSONArray(body)
-        val tracks = buildList {
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+        val raw = buildList {
+            for (i in 0 until arr.length().coerceAtMost(8)) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val streamUrl = obj.optString("stream_url").trim()
                     .replace("http://", "https://")
                 if (!streamUrl.startsWith("https://")) continue
                 val title = obj.optString("title").trim().ifBlank { continue }
                 val user = obj.optJSONObject("user")
-                val artist = user?.optString("username")?.trim().orEmpty().ifBlank { "Hearthis Artist" }
+                val artist = user?.optString("username")?.trim().orEmpty().ifBlank { "Artis Online" }
                 val artUrl = obj.optString("artwork_url").trim()
                     .replace("http://", "https://")
                 val durationSec = obj.optString("duration").toDoubleOrNull()
@@ -1340,7 +1359,7 @@ class OnlineMusicRepository {
                         uriString = streamUrl,
                         title = title,
                         artist = artist,
-                        album = obj.optString("genre").trim().ifBlank { "Hearthis" },
+                        album = obj.optString("genre").trim().ifBlank { "Musik Online" },
                         durationMs = (durationSec.coerceAtLeast(0.0) * 1000.0).toLong(),
                         artworkUrl = artUrl,
                         platform = OnlinePlatform.HEARTHIS,
@@ -1351,7 +1370,8 @@ class OnlineMusicRepository {
                 )
             }
         }
-        return OnlineSearchResultBundle(tracks, emptyList())
+        val verified = resolveAndFilterPlayableTracks(raw, maxVerifyCount = 6, perTrackTimeoutMs = 1500L)
+        return OnlineSearchResultBundle(verified, emptyList())
     }
 
     // =========================================================================
@@ -1445,10 +1465,11 @@ class OnlineMusicRepository {
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    private fun httpGet(url: String): String? {
+    private fun httpGet(url: String, fast: Boolean = false): String? {
         val req = Request.Builder().url(url).get().build()
+        val httpClient = if (fast) fastClient else client
         return runCatching {
-            client.newCall(req).execute().use { resp ->
+            httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 resp.body?.string()
             }
@@ -1458,15 +1479,17 @@ class OnlineMusicRepository {
     private fun httpPostJson(
         url: String,
         jsonBody: String,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String> = emptyMap(),
+        fast: Boolean = true
     ): String? {
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val reqBuilder = Request.Builder()
             .url(url)
             .post(jsonBody.toRequestBody(mediaType))
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val httpClient = if (fast) fastClient else client
         return runCatching {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 resp.body?.string()
             }

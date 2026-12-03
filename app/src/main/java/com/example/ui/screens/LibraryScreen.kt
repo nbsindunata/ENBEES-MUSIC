@@ -87,7 +87,6 @@ import com.example.data.local.TrackEntity
 import com.example.data.online.OnlinePlaylistSuggestion
 import com.example.ui.LibraryFilterTab
 import com.example.ui.LibrarySortOption
-import com.example.ui.components.PlatformAppIconBadge
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
@@ -1115,14 +1114,6 @@ private fun OnlinePlaylistSuggestionCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-
-                PlatformAppIconBadge(
-                    platform = playlist.platform,
-                    size = 24.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(7.dp)
-                )
             }
 
             Column(
@@ -1230,8 +1221,6 @@ private fun OnlinePlaylistBottomSheetContent(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            PlatformAppIconBadge(platform = playlist.platform, size = 30.dp)
         }
 
         if (tracks.isNotEmpty()) {

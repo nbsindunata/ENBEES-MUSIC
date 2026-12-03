@@ -26,6 +26,7 @@ import com.example.player.PlaybackUiState
 import com.example.ui.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -161,6 +162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isAutoFetchingLyrics: StateFlow<Boolean> = _isAutoFetchingLyrics.asStateFlow()
 
     private val autoFetchedTrackUris = mutableSetOf<String>()
+    private var onlineSearchJob: Job? = null
 
     private val _snoozedThresholdMs = MutableStateFlow(0L)
     private val _showReminderDialog = MutableStateFlow(false)
@@ -467,7 +469,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun searchOnlineMusic(queryOverride: String? = null) {
         val query = (queryOverride ?: _onlineQuery.value).trim()
-        viewModelScope.launch {
+        onlineSearchJob?.cancel()
+        onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineError.value = null
             val res = onlineMusicRepository.searchUnified(query)

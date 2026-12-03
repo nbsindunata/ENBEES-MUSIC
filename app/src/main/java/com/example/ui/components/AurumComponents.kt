@@ -72,7 +72,6 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
-import com.example.data.online.OnlinePlatform
 import com.example.data.scanner.AlbumArtResolver
 import com.example.ui.formatDurationClock
 import com.example.ui.formatListeningDurationReadable
@@ -288,9 +287,6 @@ fun TrackRowItem(
             }
 
             if (isOnlineStream) {
-                val onlinePlatform = remember(track.folderName) {
-                    OnlinePlatform.fromTrack(track)
-                }
                 Spacer(modifier = Modifier.width(10.dp))
                 if (isResolvingStream) {
                     androidx.compose.material3.CircularProgressIndicator(
@@ -298,12 +294,25 @@ fun TrackRowItem(
                         strokeWidth = 2.dp,
                         color = accents.goldAccent
                     )
-                } else if (onlinePlatform != null) {
-                    PlatformAppIconBadge(
-                        platform = onlinePlatform,
-                        size = 28.dp,
-                        modifier = Modifier.testTag("platform_icon_${onlinePlatform.name.lowercase()}")
-                    )
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = accents.goldAccent.copy(alpha = if (isCurrentTrack) 0.25f else 0.14f),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isCurrentTrack && isPlaying) {
+                                    Icons.Filled.Pause
+                                } else {
+                                    Icons.Filled.PlayArrow
+                                },
+                                contentDescription = strings.play,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             } else {
                 IconButton(
