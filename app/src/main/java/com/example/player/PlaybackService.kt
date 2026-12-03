@@ -17,6 +17,9 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 
+const val PLAYBACK_HTTP_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
@@ -35,7 +38,7 @@ class PlaybackService : MediaSessionService() {
             .setEnableDecoderFallback(true)
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("EnbeesMusic/1.0 (Android Music Player)")
+            .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
