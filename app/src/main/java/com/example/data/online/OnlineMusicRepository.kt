@@ -1393,15 +1393,6 @@ class OnlineMusicRepository(
     // 8. YOUTUBE (ANDROID/VR InnerTube + Verified Client Headers + Mirrors)
     // =========================================================================
 
-    private data class ResolvedStreamInfo(
-        val url: String,
-        val userAgent: String,
-        val formatLabel: String,
-        val mimeType: String,
-        val bitrateKbps: Int,
-        val sampleRateHz: Int
-    )
-
     private suspend fun fetchYouTube(query: String): OnlineSearchResultBundle {
         // Primary native path: NewPipeExtractor (ServiceList.YouTube.getSearchExtractor)
         val rawBundle = withTimeoutOrNull(3500L) {

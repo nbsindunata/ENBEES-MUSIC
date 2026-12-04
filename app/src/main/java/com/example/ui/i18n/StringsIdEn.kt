@@ -143,7 +143,17 @@ fun indonesianStrings(): AppStrings = AppStrings(
     upToDateDesc = "Mesin Hi-Res Audio, dekoder FLAC/WAV, dan sistem lirik berjalan pada rilis stabil terkini.",
     changelogButton = "Catatan Rilis",
     changelogTitle = "Catatan Rilis Enbees Music",
-    changelogBody = "• Pembaruan identitas resmi menjadi Enbees Music\n• Sistem multi-bahasa instan (6 bahasa) di Pengaturan\n• Preset EQ umum lengkap + 2 slot Custom simpan otomatis\n• Popup pemutar penuh instan saat lagu dipilih\n• Ekstraksi sampul album & metadata Vorbis/WAV berketelitian tinggi",
+    changelogBody = "• Arsitektur Audio Audiophile Murni: Didukung Media3 ExoPlayer dengan pemutaran Bit-Perfect Direct Bypass, dekoder native FLAC 24-bit/192kHz, WAV, ALAC, AIFF, MP3, AAC, OPUS, dan OGG Vorbis.\n" +
+        "• Buffer Berkecepatan Tinggi & Caching 256 MB: Koneksi streaming OkHttp HTTP/2 paralel tanpa penghemat data, jeda awal kilat ~200ms saat Play ditekan, dan pengunduhan latar belakang hingga 5 menit.\n" +
+        "• Streaming Online Multi-Platform Terpadu: Pencarian dan pemutaran serentak dari 8 sumber global (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, dan Hearthis.at).\n" +
+        "• Sistem Sesi Login YouTube: Integrasi sesi akun Google/YouTube dengan browser aman anti-crash serta opsi impor Cookie/cookies.txt untuk melewati pembatasan anti-bot dan memutar seluruh katalog YouTube.\n" +
+        "• Algoritma Pencarian Cerdas: Hasil teratas memprioritaskan kecocokan judul dan artis, diikuti perbandingan kualitas audio tertinggi & paling jernih untuk lagu yang sama lintas platform.\n" +
+        "• Lirik Lagu Tersinkronisasi (.LRC): Pencarian lirik otomatis dari LRCLIB saat lagu diputar, impor file .lrc lokal dari memori perangkat, serta editor lirik manual terintegrasi.\n" +
+        "• Equalizer Parametrik 10-Band: Dilengkapi preset genre musik lengkap, 2 slot Custom dengan penyimpanan otomatis, Bass Boost, Virtualizer surround stage, dan Pre-Amp gain.\n" +
+        "• 10 Tema Visual Eksklusif: Espresso & Champagne, Rosewood Quartz, Velvet Burgundy, Ivory Champagne, Obsidian Forge, Midnight Sapphire, Crimson Onyx, Chronograph Olive, dll.\n" +
+        "• Sistem Multi-Bahasa Instan (6 Bahasa): Beralih seketika antara Bahasa Indonesia, English, 日本語, 한국어, Español, dan Deutsch tanpa menghentikan pemutaran musik.\n" +
+        "• Smart Playlists & Manajemen Pustaka: Kategori cerdas otomatis (Lagu Paling Sering Diputar, Hi-Res & Lossless, Favorit, Terakhir Ditambahkan), pembuatan playlist kustom, dan ekstraksi tag metadata detail.\n" +
+        "• Statistik Durasi & Pengingat Kesehatan Telinga: Pelacakan waktu dengar harian serta fitur Listening Break Reminder untuk menjaga kesehatan pendengaran.",
     enbeesTributeEyebrow = "DEDIKASI DARI ENBEES",
     enbeesTributeHeadline = "Kemurnian Nada Tanpa Kompromi.",
     enbeesTributeParagraph1 = "Kami tidak sekadar memutar suara; setiap detail dipahat ulang hingga ke helaan napas terakhir, demi menjaga keutuhan mahakarya di telinga Anda.",
@@ -296,7 +306,17 @@ fun englishStrings(): AppStrings = AppStrings(
     upToDateDesc = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build.",
     changelogButton = "Release Notes",
     changelogTitle = "Enbees Music Release Notes",
-    changelogBody = "• Rebranded officially to Enbees Music\n• Instant multi-language system (6 languages) in Settings\n• 10 curated signature visual themes\n• General EQ presets + 2 auto-saving Custom slots\n• Immediate full-screen player popup when selecting tracks\n• High-precision Vorbis/WAV metadata & embedded cover art engine",
+    changelogBody = "• Pure Audiophile Audio Architecture: Media3 ExoPlayer engine with Bit-Perfect Direct Bypass, native 24-bit/192kHz FLAC, WAV, ALAC, AIFF, MP3, AAC, OPUS, and OGG Vorbis decoding.\n" +
+        "• High-Throughput Buffering & 256 MB Cache: Parallel OkHttp HTTP/2 pipeline with zero data-saving throttle, ~200ms instantaneous start, and aggressive 5-minute background pre-buffering.\n" +
+        "• Unified Multi-Platform Online Streaming: Seamless search and playback across 8 platforms (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, and Hearthis.at).\n" +
+        "• YouTube Login Session System: Crash-proof Google/YouTube sign-in and manual Cookie/cookies.txt import with automatic SAPISIDHASH headers to bypass anti-bot verification.\n" +
+        "• Smart Search Relevance & Quality Hierarchy: Matches title and artist at the top, grouping multi-platform copies strictly ordered by highest clarity & bitrate.\n" +
+        "• Synchronized Lyrics (.LRC): Auto-fetch synced lyrics from LRCLIB, local .lrc file import via SAF, and built-in manual lyric editor.\n" +
+        "• 10-Band Graphic Equalizer: Complete genre presets, 2 auto-saving Custom slots, Bass Boost, Virtualizer spatial stage, and Pre-Amp gain control.\n" +
+        "• 10 Signature Visual Themes: Espresso & Champagne, Rosewood Quartz, Velvet Burgundy, Ivory Champagne, Obsidian Forge, Midnight Sapphire, Crimson Onyx, Chronograph Olive, and more.\n" +
+        "• Instant Multi-Language System (6 Languages): Real-time switching between English, Indonesian, Japanese, Korean, Spanish, and German without interrupting audio playback.\n" +
+        "• Smart Playlists & Library Management: Automated smart lists (Longest Played, Hi-Res & Lossless, Favorites, Recently Added), custom user playlists, and high-precision metadata extraction.\n" +
+        "• Listening Insights & Ear Fatigue Reminder: Daily listening duration analytics and periodic Listening Break Reminders for ear health preservation.",
     enbeesTributeEyebrow = "A DEDICATION FROM ENBEES",
     enbeesTributeHeadline = "Sonic Purity Without Compromise.",
     enbeesTributeParagraph1 = "We do not merely play back sound; every micro-detail is resculpted down to the final breath, preserving each masterpiece intact for your ears.",

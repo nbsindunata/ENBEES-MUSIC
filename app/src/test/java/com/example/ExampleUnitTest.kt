@@ -475,5 +475,40 @@ class ExampleUnitTest {
             sorted
         )
     }
+
+    @Test
+    fun youTubeCipherOperations_andApiHostMatching_workDeterministically() {
+        assertTrue(com.example.data.online.YouTubeAuthHelper.isYouTubeApiHost("https://youtubei.googleapis.com/youtubei/v1/player"))
+        assertTrue(com.example.data.online.YouTubeAuthHelper.isYouTubeApiHost("https://www.youtube.com/watch?v=abc"))
+        assertTrue(!com.example.data.online.YouTubeAuthHelper.isYouTubeApiHost("https://example.com/api"))
+
+        val mockPlayerJs = """
+            var ab=function(a){a=a.split("");cd.sw(a,3);cd.sp(a,2);cd.rv(a);return a.join("")};
+            var cd={
+                rv:function(a){a.reverse()},
+                sp:function(a,b){a.splice(0,b)},
+                sw:function(a,b){var c=a[0];a[0]=a[b%a.length];a[b%a.length]=c}
+            };
+        """.trimIndent()
+
+        val ops = com.example.data.online.YouTubeAuthHelper.parseCipherOperations(mockPlayerJs)
+        assertEquals(3, ops.size)
+        assertEquals(com.example.data.online.YouTubeAuthHelper.CipherOpType.SWAP, ops[0].type)
+        assertEquals(3, ops[0].param)
+        assertEquals(com.example.data.online.YouTubeAuthHelper.CipherOpType.SPLICE, ops[1].type)
+        assertEquals(2, ops[1].param)
+        assertEquals(com.example.data.online.YouTubeAuthHelper.CipherOpType.REVERSE, ops[2].type)
+
+        val solved = com.example.data.online.YouTubeAuthHelper.applyCipherOperations("abcdefgh", ops)
+        // 1. swap(3): 'a' and 'd' -> "dbcaefgh"
+        // 2. splice(2): drop first 2 -> "caefgh"
+        // 3. reverse: "hgfeac"
+        assertEquals("hgfeac", solved)
+
+        val parsedParams = com.example.data.online.YouTubeAuthHelper.parseFormEncodedParams("s=my_signature&sp=sig&url=https%3A%2F%2Fgooglevideo.com%2Fvideoplayback")
+        assertEquals("my_signature", parsedParams["s"])
+        assertEquals("sig", parsedParams["sp"])
+        assertEquals("https://googlevideo.com/videoplayback", parsedParams["url"])
+    }
 }
 
