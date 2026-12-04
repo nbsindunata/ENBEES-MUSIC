@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -232,6 +234,47 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val errorCode = error.errorCode
+                val errorMsg = error.message.orEmpty()
+                Log.e("PlaybackService", "onPlayerError caught: code=$errorCode, msg=$errorMsg", error)
+
+                val currentMediaItem = player.currentMediaItem
+                val currentUri = currentMediaItem?.requestMetadata?.mediaUri?.toString()
+                    ?: currentMediaItem?.mediaId.orEmpty()
+
+                // 1. Automatic fallback to backup stream (e.g. alternative .m4a / .opus codec stream)
+                val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
+                if (!nextBackupUrl.isNullOrBlank()) {
+                    Log.i("PlaybackService", "Memutar stream audio cadangan: $nextBackupUrl (sebelumnya: $currentUri)")
+                    val currentIndex = player.currentMediaItemIndex
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    val resumePlay = player.playWhenReady
+                    val isHls = nextBackupUrl.contains(".m3u8", ignoreCase = true)
+
+                    val newMediaItem = currentMediaItem?.buildUpon()
+                        ?.setMediaId(currentUri)
+                        ?.setUri(Uri.parse(nextBackupUrl))
+                        ?.apply {
+                            if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                        }
+                        ?.build()
+
+                    if (newMediaItem != null) {
+                        try {
+                            player.replaceMediaItem(currentIndex, newMediaItem)
+                            player.seekTo(currentIndex, resumePos)
+                            player.prepare()
+                            if (resumePlay) {
+                                player.play()
+                            }
+                            return
+                        } catch (t: Throwable) {
+                            Log.e("PlaybackService", "Gagal beralih ke stream cadangan: ${t.message}", t)
+                        }
+                    }
+                }
+
+                // 2. Decoder error / reclaimed resources recovery
                 val isCodecReclaimedOrDecodeError =
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
@@ -247,11 +290,15 @@ class PlaybackService : MediaSessionService() {
                         recoveryCountForCurrentMedia++
                         val resumePos = player.currentPosition.coerceAtLeast(0L)
                         val resumePlay = player.playWhenReady
-                        player.stop()
-                        player.seekTo(resumePos)
-                        player.prepare()
-                        if (resumePlay) {
-                            player.play()
+                        try {
+                            player.stop()
+                            player.seekTo(resumePos)
+                            player.prepare()
+                            if (resumePlay) {
+                                player.play()
+                            }
+                        } catch (t: Throwable) {
+                            Log.e("PlaybackService", "Gagal memulihkan decoder: ${t.message}", t)
                         }
                     }
                 }

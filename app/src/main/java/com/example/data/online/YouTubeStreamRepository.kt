@@ -41,7 +41,8 @@ data class ExtractedYouTubeAudio(
     val formatLabel: String,
     val mimeType: String,
     val bitrateKbps: Int,
-    val sampleRateHz: Int
+    val sampleRateHz: Int,
+    val backupStreamUrls: List<String> = emptyList()
 )
 
 /**
@@ -60,12 +61,17 @@ class YouTubeStreamRepository(
         if (initialized.get()) return
         synchronized(initLock) {
             if (!initialized.get()) {
-                NewPipe.init(
-                    downloader,
-                    Localization("id", "ID"),
-                    ContentCountry("ID")
-                )
-                initialized.set(true)
+                try {
+                    NewPipe.init(
+                        downloader,
+                        Localization("id", "ID"),
+                        ContentCountry("ID")
+                    )
+                    initialized.set(true)
+                } catch (t: Throwable) {
+                    android.util.Log.e("YouTubeStreamRepo", "NewPipe.init singleton guard caught: ${t.message}", t)
+                    initialized.set(true)
+                }
             }
         }
     }
@@ -120,12 +126,28 @@ class YouTubeStreamRepository(
                 val streamExtractor = ServiceList.YouTube.getStreamExtractor(watchUrl)
                 streamExtractor.fetchPage()
 
-                val audioStreams = streamExtractor.audioStreams.orEmpty()
-                val best = selectHighestBitrateAudioStream(audioStreams)
+                val audioStreams = streamExtractor.audioStreams
+                if (audioStreams.isNullOrEmpty()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Daftar audioStreams YouTube kosong atau tidak tersedia untuk lagu ini.")
+                    )
+                }
+
+                val validAudioStreams = audioStreams.filter { stream ->
+                    val url = stream.content?.trim().orEmpty()
+                    url.isNotBlank() && url.startsWith("http", ignoreCase = true)
+                }
+
+                if (validAudioStreams.isEmpty()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("URL stream audio YouTube kosong atau tidak valid.")
+                    )
+                }
+
+                val rankedStreams = selectRankedAudioStreams(validAudioStreams)
+                val best = rankedStreams.firstOrNull()
                     ?: return@withContext Result.failure(
-                        IllegalStateException(
-                            "Stream audio YouTube belum tersedia untuk lagu ini. Coba pilih hasil lain."
-                        )
+                        IllegalStateException("Stream audio YouTube belum tersedia untuk lagu ini. Coba pilih hasil lain.")
                     )
 
                 val streamUrl = best.content.trim()
@@ -140,6 +162,26 @@ class YouTubeStreamRepository(
                     origin = if (!cookies.isNullOrBlank()) "https://www.youtube.com" else null,
                     cookie = cookies
                 )
+
+                // Register backup audio streams (.m4a or .opus alternative codec)
+                val backupUrls = mutableListOf<String>()
+                for (backup in rankedStreams.drop(1)) {
+                    val bUrl = backup.content?.trim().orEmpty()
+                    if (bUrl.isNotBlank() && bUrl != streamUrl) {
+                        val bUa = inferUserAgentForExtractedStream(bUrl)
+                        StreamHeadersRegistry.registerHeaders(
+                            url = bUrl,
+                            userAgent = bUa,
+                            referer = if (!cookies.isNullOrBlank()) "https://www.youtube.com/" else null,
+                            origin = if (!cookies.isNullOrBlank()) "https://www.youtube.com" else null,
+                            cookie = cookies
+                        )
+                        backupUrls.add(bUrl)
+                    }
+                }
+                if (backupUrls.isNotEmpty()) {
+                    com.example.player.BackupStreamRegistry.registerBackupStreams(streamUrl, backupUrls)
+                }
 
                 val mediaFormat = best.format
                 val isOpus = mediaFormat == MediaFormat.WEBMA_OPUS ||
@@ -171,12 +213,14 @@ class YouTubeStreamRepository(
                             else -> "audio/mp4"
                         },
                         bitrateKbps = kbps,
-                        sampleRateHz = if (isOpus) 48000 else 44100
+                        sampleRateHz = if (isOpus) 48000 else 44100,
+                        backupStreamUrls = backupUrls
                     )
                 )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                android.util.Log.e("YouTubeStreamRepo", "extractBestAudioStream error: ${t.message}", t)
                 Result.failure(IllegalStateException(toFriendlyErrorMessage(t, isSearch = false), t))
             }
         }
@@ -405,7 +449,7 @@ class YouTubeStreamRepository(
             return null
         }
 
-        fun selectHighestBitrateAudioStream(audioStreams: List<AudioStream>): AudioStream? {
+        fun selectRankedAudioStreams(audioStreams: List<AudioStream>): List<AudioStream> {
             val progressive = audioStreams
                 .filter { stream ->
                     val url = stream.content?.trim().orEmpty()
@@ -414,22 +458,53 @@ class YouTubeStreamRepository(
                         url.startsWith("http", ignoreCase = true) &&
                         !url.contains(".m3u8", ignoreCase = true)
                 }
-                .maxWithOrNull(
-                    compareBy<AudioStream> { streamBitrateKbps(it) }
-                        .thenBy { streamCodecCompatibilityPriority(it.format) }
+                .sortedWith(
+                    compareByDescending<AudioStream> { streamBitrateKbps(it) }
+                        .thenByDescending { streamCodecCompatibilityPriority(it.format) }
                 )
-            if (progressive != null) return progressive
 
-            return audioStreams
+            val hls = audioStreams
                 .filter { stream ->
                     val url = stream.content?.trim().orEmpty()
                     (stream.deliveryMethod == DeliveryMethod.HLS || url.contains(".m3u8", ignoreCase = true)) &&
                         url.startsWith("http", ignoreCase = true)
                 }
-                .maxWithOrNull(
-                    compareBy<AudioStream> { streamBitrateKbps(it) }
-                        .thenBy { streamCodecCompatibilityPriority(it.format) }
+                .sortedWith(
+                    compareByDescending<AudioStream> { streamBitrateKbps(it) }
+                        .thenByDescending { streamCodecCompatibilityPriority(it.format) }
                 )
+
+            val allSorted = progressive + hls
+            if (allSorted.isEmpty()) return emptyList()
+
+            val primary = allSorted.first()
+            val isPrimaryM4a = primary.format == MediaFormat.M4A || primary.format == MediaFormat.MPEG_4
+
+            // Alternate codec preference: if primary is .m4a, prefer .opus backup; if primary is .opus, prefer .m4a backup
+            val alternativeCodecStream = allSorted.firstOrNull { candidate ->
+                if (candidate.content == primary.content) return@firstOrNull false
+                val isCandidateM4a = candidate.format == MediaFormat.M4A || candidate.format == MediaFormat.MPEG_4
+                val isCandidateOpus = candidate.format == MediaFormat.WEBMA_OPUS ||
+                    candidate.format == MediaFormat.OPUS ||
+                    candidate.format == MediaFormat.WEBMA
+                if (isPrimaryM4a) isCandidateOpus else isCandidateM4a
+            }
+
+            val remaining = allSorted.filter {
+                it.content != primary.content && it.content != alternativeCodecStream?.content
+            }
+
+            return buildList {
+                add(primary)
+                if (alternativeCodecStream != null) {
+                    add(alternativeCodecStream)
+                }
+                addAll(remaining)
+            }
+        }
+
+        fun selectHighestBitrateAudioStream(audioStreams: List<AudioStream>): AudioStream? {
+            return selectRankedAudioStreams(audioStreams).firstOrNull()
         }
 
         private fun streamBitrateKbps(stream: AudioStream): Int {

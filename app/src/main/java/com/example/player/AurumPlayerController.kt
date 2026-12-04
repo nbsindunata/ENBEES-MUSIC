@@ -3,6 +3,9 @@ package com.example.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -109,8 +112,13 @@ class AurumPlayerController(
 
         @OptIn(UnstableApi::class)
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) {
-                // PlaybackService automatically re-prepares reclaimed MediaCodec instances
+            val isCodecReclaimed = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+            val currentUri = _state.value.currentTrack?.uriString.orEmpty()
+            val hasBackup = BackupStreamRegistry.hasBackup(currentUri)
+            Log.e("AurumPlayerController", "onPlayerError caught: code=${error.errorCode}, message=${error.message}, hasBackup=$hasBackup", error)
+
+            // If PlaybackService is attempting automatic recovery or fallback to secondary stream, don't interrupt with error message
+            if (isCodecReclaimed || hasBackup) {
                 return
             }
             _state.value = _state.value.copy(
@@ -144,25 +152,38 @@ class AurumPlayerController(
     }
 
     fun playQueue(tracks: List<TrackEntity>, startIndex: Int = 0) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post {
+                playQueue(tracks, startIndex)
+            }
+            return
+        }
         if (tracks.isEmpty()) return
-        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        queueTracks = tracks
-        val targetTrack = tracks[safeIndex]
-        _state.value = _state.value.copy(
-            queue = tracks,
-            currentTrack = targetTrack,
-            currentIndex = safeIndex,
-            durationMs = targetTrack.durationMs,
-            positionMs = 0L,
-            errorMessage = null
-        )
+        try {
+            val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+            queueTracks = tracks
+            val targetTrack = tracks[safeIndex]
+            _state.value = _state.value.copy(
+                queue = tracks,
+                currentTrack = targetTrack,
+                currentIndex = safeIndex,
+                durationMs = targetTrack.durationMs,
+                positionMs = 0L,
+                errorMessage = null
+            )
 
-        val c = controller
-        if (c != null) {
-            val mediaItems = tracks.map { it.toMediaItem() }
-            c.setMediaItems(mediaItems, safeIndex, 0L)
-            c.prepare()
-            c.play()
+            val c = controller
+            if (c != null) {
+                val mediaItems = tracks.map { it.toMediaItem() }
+                c.setMediaItems(mediaItems, safeIndex, 0L)
+                c.prepare()
+                c.play()
+            }
+        } catch (t: Throwable) {
+            Log.e("AurumPlayerController", "Gagal memulai pemutaran di ExoPlayer: ${t.message}", t)
+            _state.value = _state.value.copy(
+                errorMessage = "Gagal memulai audio: ${t.localizedMessage ?: "Kesalahan pemutar"}"
+            )
         }
     }
 

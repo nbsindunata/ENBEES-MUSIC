@@ -2,6 +2,8 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AurumDatabase
@@ -28,6 +30,7 @@ import com.example.ui.theme.AppThemeOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -585,46 +588,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onReadyToPlay: () -> Unit
     ) {
         if (_resolvingOnlineTrackUri.value != null) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Main) {
             val needsResolution = !track.uriString.startsWith("http", ignoreCase = true) ||
                 track.uriString.contains("youtube.com/watch", ignoreCase = true)
             if (needsResolution) {
                 _resolvingOnlineTrackUri.value = track.uriString
             }
             try {
-                val result = onlineMusicRepository.resolvePlayableQueue(track, queue)
-                result.onSuccess { (resolvedTrack, resolvedQueue) ->
-                    playTrack(resolvedTrack, resolvedQueue)
-                    onReadyToPlay()
-                    preResolveQueueJob?.cancel()
-                    preResolveQueueJob = viewModelScope.launch {
-                        onlineMusicRepository.preResolveUpcomingTracks(
-                            selectedTrack = track,
-                            queue = queue
-                        ) { nextResolved ->
-                            playerController.appendResolvedTrackIfMissing(nextResolved)
-                        }
+                // Background stream extraction safely isolated on Dispatchers.IO
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        onlineMusicRepository.resolvePlayableQueue(track, queue)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Log.e("MainViewModel", "Gagal ekstraksi antrean online: ${t.message}", t)
+                        Result.failure(t)
                     }
-                }.onFailure { err ->
-                    val msg = err.localizedMessage
-                        ?: "Gagal memutar audio online. Silakan pilih lagu lain."
-                    _statusBanner.value = msg
-                    val isYouTubeTrack = track.uriString.startsWith("enbees://youtube/", ignoreCase = true) ||
-                        track.folderName.equals("ONLINE:YOUTUBE", ignoreCase = true)
-                    if (isYouTubeTrack &&
-                        !preferences.value.isYouTubeSignedIn &&
-                        (msg.contains("login", ignoreCase = true) ||
-                            msg.contains("bot", ignoreCase = true) ||
-                            msg.contains("verifikasi", ignoreCase = true))
-                    ) {
-                        _showYouTubeLoginDialog.value = true
+                }
+
+                // Explicitly switch back to Dispatchers.Main before accessing Media3 ExoPlayer
+                withContext(Dispatchers.Main) {
+                    result.onSuccess { (resolvedTrack, resolvedQueue) ->
+                        try {
+                            playTrack(resolvedTrack, resolvedQueue)
+                            onReadyToPlay()
+                            preResolveQueueJob?.cancel()
+                            preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
+                                try {
+                                    onlineMusicRepository.preResolveUpcomingTracks(
+                                        selectedTrack = track,
+                                        queue = queue
+                                    ) { nextResolved ->
+                                        withContext(Dispatchers.Main) {
+                                            playerController.appendResolvedTrackIfMissing(nextResolved)
+                                        }
+                                    }
+                                } catch (e: Throwable) {
+                                    Log.w("MainViewModel", "Pre-resolve antrean lagu berikutnya gagal: ${e.message}")
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            Log.e("MainViewModel", "Gagal memutar di ExoPlayer: ${t.message}", t)
+                            val errorMsg = "Gagal memulai pemutar audio: ${t.localizedMessage ?: "Kesalahan pemutar"}"
+                            _statusBanner.value = errorMsg
+                            Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { err ->
+                        Log.e("MainViewModel", "Ekstraksi stream audio online gagal: ${err.message}", err)
+                        val msg = err.localizedMessage
+                            ?: "Gagal memutar audio online. Silakan pilih lagu lain."
+                        _statusBanner.value = msg
+                        Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+                        val isYouTubeTrack = track.uriString.startsWith("enbees://youtube/", ignoreCase = true) ||
+                            track.folderName.equals("ONLINE:YOUTUBE", ignoreCase = true)
+                        if (isYouTubeTrack &&
+                            !preferences.value.isYouTubeSignedIn &&
+                            (msg.contains("login", ignoreCase = true) ||
+                                msg.contains("bot", ignoreCase = true) ||
+                                msg.contains("verifikasi", ignoreCase = true))
+                        ) {
+                            _showYouTubeLoginDialog.value = true
+                        }
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                _statusBanner.value = t.localizedMessage
-                    ?: "Terjadi kendala jaringan saat memuat stream audio."
+                Log.e("MainViewModel", "Kesalahan tidak terduga pada playOnlineTrack: ${t.message}", t)
+                val msg = t.localizedMessage ?: "Terjadi kendala jaringan saat memuat stream audio."
+                _statusBanner.value = msg
+                Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
             } finally {
                 _resolvingOnlineTrackUri.value = null
             }
@@ -661,10 +695,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: TrackEntity, queue: List<TrackEntity> = filteredTracks.value) {
-        val list = if (queue.any { it.uriString == track.uriString }) queue else listOf(track)
-        val idx = list.indexOfFirst { it.uriString == track.uriString }.coerceAtLeast(0)
-        _lyricsStatus.value = LyricsUiStatus.Idle
-        playerController.playQueue(list, idx)
+        try {
+            val list = if (queue.any { it.uriString == track.uriString }) queue else listOf(track)
+            val idx = list.indexOfFirst { it.uriString == track.uriString }.coerceAtLeast(0)
+            _lyricsStatus.value = LyricsUiStatus.Idle
+            playerController.playQueue(list, idx)
+        } catch (t: Throwable) {
+            Log.e("MainViewModel", "Gagal memulai playTrack: ${t.message}", t)
+            val errorMsg = "Gagal memutar audio: ${t.localizedMessage ?: "Format tidak didukung"}"
+            _statusBanner.value = errorMsg
+            Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun playSmartPlaylist(type: SmartPlaylistType) {

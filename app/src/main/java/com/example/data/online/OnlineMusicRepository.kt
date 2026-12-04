@@ -1871,6 +1871,12 @@ class OnlineMusicRepository(
                     origin = if (!activeCookies.isNullOrBlank()) "https://www.youtube.com" else null,
                     cookie = activeCookies
                 )
+                if (extracted.backupStreamUrls.isNotEmpty()) {
+                    com.example.player.BackupStreamRegistry.registerBackupStreams(
+                        primaryUri = extracted.streamUrl,
+                        backupUrls = extracted.backupStreamUrls
+                    )
+                }
                 return Result.success(
                     baseTrack.copy(
                         uriString = extracted.streamUrl,

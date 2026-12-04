@@ -1151,7 +1151,9 @@ private fun OnlineMusicPane(
                                 onPlayClick = {
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
-                                    onPlayTrack(track, tracks)
+                                    runCatching {
+                                        onPlayTrack(track, tracks)
+                                    }
                                 },
                                 onToggleFavorite = {},
                                 onAddToPlaylist = {},
@@ -1450,7 +1452,11 @@ private fun OnlinePlaylistBottomSheetContent(
                         track = track,
                         isPlaying = isPlaying,
                         isCurrentTrack = track.uriString == currentTrackUri,
-                        onPlayClick = { onPlayTrack(track) },
+                        onPlayClick = {
+                            runCatching {
+                                onPlayTrack(track)
+                            }
+                        },
                         onToggleFavorite = {},
                         onAddToPlaylist = {},
                         onShowDetails = {},

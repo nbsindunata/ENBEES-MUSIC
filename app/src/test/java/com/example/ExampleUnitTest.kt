@@ -11,6 +11,7 @@ import com.example.ui.i18n.indonesianStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -509,6 +510,29 @@ class ExampleUnitTest {
         assertEquals("my_signature", parsedParams["s"])
         assertEquals("sig", parsedParams["sp"])
         assertEquals("https://googlevideo.com/videoplayback", parsedParams["url"])
+    }
+
+    @Test
+    fun backupStreamRegistry_registersAndPopsFallbackStreams() {
+        val primary = "https://googlevideo.com/videoplayback?itag=140&primary=true"
+        val backupM4a = "https://googlevideo.com/videoplayback?itag=139&backup=m4a"
+        val backupOpus = "https://googlevideo.com/videoplayback?itag=251&backup=opus"
+
+        com.example.player.BackupStreamRegistry.clearAll()
+        assertFalse(com.example.player.BackupStreamRegistry.hasBackup(primary))
+
+        // Register valid backups with empty and duplicate filtering
+        com.example.player.BackupStreamRegistry.registerBackupStreams(
+            primaryUri = primary,
+            backupUrls = listOf("", backupOpus, "   ", backupM4a, backupOpus, primary)
+        )
+
+        assertTrue(com.example.player.BackupStreamRegistry.hasBackup(primary))
+        assertEquals(backupOpus, com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
+        assertTrue(com.example.player.BackupStreamRegistry.hasBackup(primary))
+        assertEquals(backupM4a, com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
+        assertFalse(com.example.player.BackupStreamRegistry.hasBackup(primary))
+        assertNull(com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
     }
 }
 

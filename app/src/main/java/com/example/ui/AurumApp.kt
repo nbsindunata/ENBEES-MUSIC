@@ -3,6 +3,8 @@ package com.example.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -430,9 +432,14 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     onOnlineQueryChange = viewModel::updateOnlineQuery,
                                     onSearchOnline = { viewModel.searchOnlineMusic() },
                                     onPlayOnlineTrack = { track, queue ->
-                                        viewModel.playOnlineTrack(track, queue) {
-                                            viewModel.closeOnlinePlaylist()
-                                            showNowPlaying = true
+                                        try {
+                                            viewModel.playOnlineTrack(track, queue) {
+                                                viewModel.closeOnlinePlaylist()
+                                                showNowPlaying = true
+                                            }
+                                        } catch (t: Throwable) {
+                                            Log.e("AurumApp", "Gagal memanggil playOnlineTrack: ${t.message}", t)
+                                            Toast.makeText(context, "Gagal memutar lagu: ${t.localizedMessage ?: "Terjadi kesalahan"}", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
