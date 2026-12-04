@@ -5,9 +5,16 @@ import android.net.Uri
 import com.example.data.local.LyricsDao
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlineMusicRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 sealed interface LyricsFetchResult {
     data class Success(val lyrics: LyricsEntity) : LyricsFetchResult
@@ -20,6 +27,18 @@ class LyricsRepository(
     private val lyricsDao: LyricsDao,
     private val apiService: LrcLibApiService = LrcLibApiService.create()
 ) {
+    private val fallbackClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val syntheticAlbumNames = setOf(
+        "koleksi tunggal", "impor lokal", "musik online", "audius", "soundcloud",
+        "internet archive", "hearthis", "ccmixter", "youtube", "jiosaavn", "bandcamp", "unknown album"
+    )
+
     fun observeLyrics(trackUri: String): Flow<LyricsEntity?> =
         lyricsDao.observeLyricsForTrack(trackUri)
 
@@ -28,28 +47,41 @@ class LyricsRepository(
         existing != null && (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())
     }
 
-    suspend fun autoFetchOnlineForTrack(track: TrackEntity): LyricsEntity? = withContext(Dispatchers.IO) {
+    suspend fun autoFetchOnlineForTrack(
+        track: TrackEntity,
+        preferredArtist: String? = null,
+        preferredTitle: String? = null
+    ): LyricsEntity? = withContext(Dispatchers.IO) {
         val existing = lyricsDao.getLyricsForTrack(track.uriString)
         if (existing != null && (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())) {
             return@withContext existing
         }
 
-        val cleanTitle = track.title
-            .replace(Regex("""\s*\([^)]*\)"""), "")
-            .replace(Regex("""\s*\[[^]]*]"""), "")
-            .trim()
-            .ifBlank { track.title }
+        val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
+            track.folderName.startsWith("ONLINE:", ignoreCase = true)
 
-        val cleanArtist = if (track.artist == "Artis Tidak Diketahui") "" else track.artist
-        val trackDurSec = (track.durationMs / 1000.0)
+        val candidatePairs = buildList {
+            if (!preferredTitle.isNullOrBlank()) {
+                add(preferredArtist.orEmpty().trim() to preferredTitle.trim())
+            }
+            addAll(OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist))
+        }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
 
-        // 1. Try exact match via /api/get when artist is known
-        if (cleanArtist.isNotBlank()) {
+        val validAlbum = if (isOnlineTrack || track.album.trim().lowercase() in syntheticAlbumNames) {
+            null
+        } else {
+            track.album.trim().takeIf { it.isNotBlank() }
+        }
+        val trackDurSec = track.durationMs / 1000.0
+
+        // 1. Exact /api/get attempts for known (artist, title) pairs
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candArtist.isBlank() || candTitle.isBlank()) continue
             val exact = runCatching {
                 apiService.getLyrics(
-                    trackName = cleanTitle,
-                    artistName = cleanArtist,
-                    albumName = track.album.takeIf { it != "Koleksi Tunggal" && it != "Impor Lokal" },
+                    trackName = candTitle,
+                    artistName = candArtist,
+                    albumName = validAlbum,
                     durationSeconds = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
                 )
             }.getOrNull()
@@ -66,77 +98,120 @@ class LyricsRepository(
             }
         }
 
-        // 2. Quiet fallback to /api/search picking the closest verified match
-        val query = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
-        if (query.isBlank()) return@withContext null
+        // 2. Fuzzy /api/search across candidate queries (artist + title, then title-only)
+        val queries = candidatePairs
+            .map { (a, t) -> listOf(a, t).filter { it.isNotBlank() }.joinToString(" ").trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
 
-        val bestCandidate = runCatching {
-            val results = apiService.searchLyrics(query)
-                .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
+        for (query in queries) {
+            val bestCandidate = runCatching {
+                val results = apiService.searchLyrics(query)
+                    .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
+                if (results.isEmpty()) return@runCatching null
 
-            if (results.isEmpty()) return@runCatching null
+                val refTitleTokens = OnlineMusicRepository.tokenizeForMatch(
+                    preferredTitle ?: OnlineMusicRepository.cleanRawTrackTitle(track.title)
+                )
+                val refArtists = candidatePairs.map { it.first }.filter { it.isNotBlank() }
 
-            val matchingArtist = if (cleanArtist.isNotBlank()) {
-                results.filter {
-                    it.artistName?.contains(cleanArtist, ignoreCase = true) == true ||
-                        cleanArtist.contains(it.artistName.orEmpty(), ignoreCase = true)
-                }
-            } else {
-                emptyList()
-            }
+                results
+                    .mapNotNull { cand ->
+                        val candTitle = cand.trackName.orEmpty()
+                        val titleSim = if (refTitleTokens.isNotEmpty()) {
+                            OnlineMusicRepository.tokenOverlapScore(
+                                refTitleTokens,
+                                OnlineMusicRepository.tokenizeForMatch(candTitle)
+                            )
+                        } else 0.5
+                        if (titleSim < 0.45) return@mapNotNull null
 
-            val pool = matchingArtist.ifEmpty { results }
-            val durationVerified = if (trackDurSec > 0) {
-                pool.filter { cand ->
-                    val d = cand.duration ?: return@filter false
-                    kotlin.math.abs(d - trackDurSec) <= 20.0
-                }
-            } else {
-                pool
-            }
+                        val candArtist = cand.artistName.orEmpty()
+                        val artistMatch = refArtists.any { a ->
+                            candArtist.contains(a, ignoreCase = true) || a.contains(candArtist, ignoreCase = true)
+                        }
+                        val durScore = cand.duration?.let { d ->
+                            if (trackDurSec > 0) {
+                                val diff = abs(d - trackDurSec)
+                                when {
+                                    diff <= 8.0 -> 2.0
+                                    diff <= 25.0 -> 1.0
+                                    diff <= 60.0 -> 0.2
+                                    else -> -0.5
+                                }
+                            } else 0.0
+                        } ?: 0.0
 
-            val finalPool = when {
-                durationVerified.isNotEmpty() -> durationVerified
-                matchingArtist.isNotEmpty() -> matchingArtist
-                trackDurSec <= 0 -> pool
-                else -> emptyList()
-            }
-
-            finalPool.sortedWith(
-                compareByDescending<LrcLibTrackDto> { !it.syncedLyrics.isNullOrBlank() }
-                    .thenBy { cand ->
-                        val d = cand.duration
-                        if (d != null && trackDurSec > 0) kotlin.math.abs(d - trackDurSec) else 9999.0
+                        val score = (titleSim * 3.0) +
+                            (if (artistMatch) 2.5 else 0.0) +
+                            (if (!cand.syncedLyrics.isNullOrBlank()) 1.2 else 0.0) +
+                            durScore
+                        score to cand
                     }
-            ).firstOrNull()
-        }.getOrNull() ?: return@withContext null
+                    .maxByOrNull { it.first }
+                    ?.second
+            }.getOrNull()
 
-        val entity = LyricsEntity(
-            trackUri = track.uriString,
-            plainLyrics = bestCandidate.plainLyrics.orEmpty(),
-            syncedLyrics = bestCandidate.syncedLyrics.orEmpty(),
-            source = "LRCLIB Auto"
-        )
-        lyricsDao.saveLyrics(entity)
-        entity
+            if (bestCandidate != null) {
+                val entity = LyricsEntity(
+                    trackUri = track.uriString,
+                    plainLyrics = bestCandidate.plainLyrics.orEmpty(),
+                    syncedLyrics = bestCandidate.syncedLyrics.orEmpty(),
+                    source = "LRCLIB Auto"
+                )
+                lyricsDao.saveLyrics(entity)
+                return@withContext entity
+            }
+        }
+
+        // 3. Fallback: lyrics.ovh plain lyrics for online or local tracks with artist + title
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candArtist.isBlank() || candTitle.isBlank()) continue
+            val plain = fetchLyricsOvh(candArtist, candTitle)
+            if (!plain.isNullOrBlank()) {
+                val entity = LyricsEntity(
+                    trackUri = track.uriString,
+                    plainLyrics = plain.trim(),
+                    syncedLyrics = "",
+                    source = "Lyrics.ovh Auto"
+                )
+                lyricsDao.saveLyrics(entity)
+                return@withContext entity
+            }
+        }
+
+        null
     }
 
-    suspend fun fetchOnlineForTrack(track: TrackEntity): LyricsFetchResult = withContext(Dispatchers.IO) {
-        val cleanTitle = track.title
-            .replace(Regex("""\s*\([^)]*\)"""), "")
-            .replace(Regex("""\s*\[[^]]*]"""), "")
-            .trim()
-            .ifBlank { track.title }
+    suspend fun fetchOnlineForTrack(
+        track: TrackEntity,
+        preferredArtist: String? = null,
+        preferredTitle: String? = null
+    ): LyricsFetchResult = withContext(Dispatchers.IO) {
+        val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
+            track.folderName.startsWith("ONLINE:", ignoreCase = true)
 
-        val cleanArtist = if (track.artist == "Artis Tidak Diketahui") "" else track.artist
+        val candidatePairs = buildList {
+            if (!preferredTitle.isNullOrBlank()) {
+                add(preferredArtist.orEmpty().trim() to preferredTitle.trim())
+            }
+            addAll(OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist))
+        }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
+
+        val validAlbum = if (isOnlineTrack || track.album.trim().lowercase() in syntheticAlbumNames) {
+            null
+        } else {
+            track.album.trim().takeIf { it.isNotBlank() }
+        }
 
         // 1. Try exact match via /api/get when artist is known
-        if (cleanArtist.isNotBlank()) {
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candArtist.isBlank() || candTitle.isBlank()) continue
             val exact = runCatching {
                 apiService.getLyrics(
-                    trackName = cleanTitle,
-                    artistName = cleanArtist,
-                    albumName = track.album.takeIf { it != "Koleksi Tunggal" && it != "Impor Lokal" },
+                    trackName = candTitle,
+                    artistName = candArtist,
+                    albumName = validAlbum,
                     durationSeconds = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
                 )
             }.getOrNull()
@@ -153,9 +228,56 @@ class LyricsRepository(
             }
         }
 
-        // 2. Fallback to /api/search
-        val query = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ")
-        return@withContext searchOnlineLyrics(query)
+        // 2. Fallback to /api/search trying artist+title then title-only
+        val queries = candidatePairs
+            .map { (a, t) -> listOf(a, t).filter { it.isNotBlank() }.joinToString(" ").trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        for (query in queries) {
+            val results = runCatching {
+                apiService.searchLyrics(query)
+                    .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
+            }.getOrNull().orEmpty()
+            if (results.isNotEmpty()) {
+                return@withContext LyricsFetchResult.Candidates(results.take(10))
+            }
+        }
+
+        // 3. Fallback: lyrics.ovh
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candArtist.isBlank() || candTitle.isBlank()) continue
+            val plain = fetchLyricsOvh(candArtist, candTitle)
+            if (!plain.isNullOrBlank()) {
+                val entity = LyricsEntity(
+                    trackUri = track.uriString,
+                    plainLyrics = plain.trim(),
+                    syncedLyrics = "",
+                    source = "Lyrics.ovh Online"
+                )
+                lyricsDao.saveLyrics(entity)
+                return@withContext LyricsFetchResult.Success(entity)
+            }
+        }
+
+        LyricsFetchResult.Error("Lirik tidak ditemukan di database online. Coba cari manual atau tempel teks lirik.")
+    }
+
+    private fun fetchLyricsOvh(artist: String, title: String): String? {
+        val encArtist = URLEncoder.encode(artist.trim(), "UTF-8").replace("+", "%20")
+        val encTitle = URLEncoder.encode(title.trim(), "UTF-8").replace("+", "%20")
+        val req = Request.Builder()
+            .url("https://api.lyrics.ovh/v1/$encArtist/$encTitle")
+            .header("User-Agent", "EnbeesMusic/1.0")
+            .get()
+            .build()
+        return runCatching {
+            fallbackClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                JSONObject(body).optString("lyrics").trim().takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
     }
 
     suspend fun searchOnlineLyrics(query: String): LyricsFetchResult = withContext(Dispatchers.IO) {

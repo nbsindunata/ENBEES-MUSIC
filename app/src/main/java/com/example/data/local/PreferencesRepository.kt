@@ -17,6 +17,7 @@ private val Context.aurumDataStore: DataStore<Preferences> by preferencesDataSto
 
 data class UserAudioPreferences(
     val darkTheme: Boolean = true,
+    val selectedThemeId: String = "ESPRESSO_GOLD",
     val eqEnabled: Boolean = true,
     val bitPerfectMode: Boolean = false,
     val activePresetName: String = "Warm Walnut",
@@ -32,13 +33,19 @@ data class UserAudioPreferences(
     val appLanguageCode: String = "id",
     val updateChannel: String = "stable",
     val autoCheckUpdates: Boolean = true,
-    val lastUpdateCheckMs: Long = 0L
-)
+    val lastUpdateCheckMs: Long = 0L,
+    val youtubeCookies: String = "",
+    val youtubeAccountLabel: String = ""
+) {
+    val isYouTubeSignedIn: Boolean
+        get() = com.example.data.online.YouTubeAuthHelper.hasValidYouTubeAuthCookies(youtubeCookies)
+}
 
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val SELECTED_THEME_ID = stringPreferencesKey("selected_theme_id")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val BIT_PERFECT_MODE = booleanPreferencesKey("bit_perfect_mode")
         val ACTIVE_PRESET_NAME = stringPreferencesKey("active_preset_name")
@@ -55,14 +62,20 @@ class PreferencesRepository(private val context: Context) {
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val YOUTUBE_COOKIES = stringPreferencesKey("youtube_cookies")
+        val YOUTUBE_ACCOUNT_LABEL = stringPreferencesKey("youtube_account_label")
     }
 
     val preferencesFlow: Flow<UserAudioPreferences> = context.aurumDataStore.data.map { prefs ->
         val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
         val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
             ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
+        val isDarkFallback = prefs[Keys.DARK_THEME] ?: true
+        val savedTheme = prefs[Keys.SELECTED_THEME_ID]
+            ?: if (isDarkFallback) "ESPRESSO_GOLD" else "IVORY_CHAMPAGNE"
         UserAudioPreferences(
-            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
+            selectedThemeId = savedTheme,
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
             bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
             activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
@@ -78,12 +91,29 @@ class PreferencesRepository(private val context: Context) {
             appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "id",
             updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            youtubeCookies = prefs[Keys.YOUTUBE_COOKIES].orEmpty(),
+            youtubeAccountLabel = prefs[Keys.YOUTUBE_ACCOUNT_LABEL].orEmpty()
         )
     }
 
     suspend fun setDarkTheme(dark: Boolean) {
-        context.aurumDataStore.edit { it[Keys.DARK_THEME] = dark }
+        context.aurumDataStore.edit { prefs ->
+            val current = com.example.ui.theme.AppThemeOption.fromKey(
+                prefs[Keys.SELECTED_THEME_ID],
+                prefs[Keys.DARK_THEME] ?: true
+            )
+            val next = if (current.isDark == dark) current else current.toggledCounterpart()
+            prefs[Keys.SELECTED_THEME_ID] = next.name
+            prefs[Keys.DARK_THEME] = next.isDark
+        }
+    }
+
+    suspend fun setSelectedTheme(theme: com.example.ui.theme.AppThemeOption) {
+        context.aurumDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_THEME_ID] = theme.name
+            prefs[Keys.DARK_THEME] = theme.isDark
+        }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {
@@ -153,5 +183,20 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLastUpdateCheckMs(timestampMs: Long) {
         context.aurumDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    suspend fun saveYouTubeSession(cookies: String, accountLabel: String) {
+        val normalized = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(cookies)
+        context.aurumDataStore.edit {
+            it[Keys.YOUTUBE_COOKIES] = normalized
+            it[Keys.YOUTUBE_ACCOUNT_LABEL] = accountLabel.trim().ifBlank { "Sesi YouTube Aktif" }
+        }
+    }
+
+    suspend fun clearYouTubeSession() {
+        context.aurumDataStore.edit {
+            it.remove(Keys.YOUTUBE_COOKIES)
+            it.remove(Keys.YOUTUBE_ACCOUNT_LABEL)
+        }
     }
 }

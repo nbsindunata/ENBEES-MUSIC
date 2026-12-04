@@ -1,24 +1,162 @@
 package com.example.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 const val PLAYBACK_HTTP_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+object StreamHeadersRegistry {
+    private val userAgentByUrl = ConcurrentHashMap<String, String>()
+    private val refererByUrl = ConcurrentHashMap<String, String>()
+    private val originByUrl = ConcurrentHashMap<String, String>()
+    private val cookieByUrl = ConcurrentHashMap<String, String>()
+    private val userAgentByHost = ConcurrentHashMap<String, String>()
+    private val cookieByHost = ConcurrentHashMap<String, String>()
+
+    fun registerHeaders(
+        url: String,
+        userAgent: String? = null,
+        referer: String? = null,
+        origin: String? = null,
+        cookie: String? = null
+    ) {
+        if (url.isBlank()) return
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        if (!userAgent.isNullOrBlank()) {
+            userAgentByUrl[url] = userAgent
+            if (host.isNotBlank()) userAgentByHost[host] = userAgent
+        }
+        if (!referer.isNullOrBlank()) {
+            refererByUrl[url] = referer
+        }
+        if (!origin.isNullOrBlank()) {
+            originByUrl[url] = origin
+        }
+        if (!cookie.isNullOrBlank()) {
+            cookieByUrl[url] = cookie
+            if (host.isNotBlank()) cookieByHost[host] = cookie
+        }
+    }
+
+    fun getUserAgent(url: String?): String {
+        if (url.isNullOrBlank()) return PLAYBACK_HTTP_USER_AGENT
+        userAgentByUrl[url]?.let { return it }
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return userAgentByHost[host] ?: PLAYBACK_HTTP_USER_AGENT
+    }
+
+    fun getReferer(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return refererByUrl[url]
+    }
+
+    fun getOrigin(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return originByUrl[url]
+    }
+
+    fun getCookie(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        cookieByUrl[url]?.let { return it }
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return cookieByHost[host]
+    }
+}
+
+@UnstableApi
+private object AudioStreamCacheHolder {
+    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB full-speed media cache
+    @Volatile
+    private var instance: SimpleCache? = null
+
+    fun getOrCreate(context: Context): SimpleCache {
+        return instance ?: synchronized(this) {
+            instance ?: run {
+                val cacheDir = File(context.applicationContext.cacheDir, "aurum_stream_cache")
+                if (!cacheDir.exists()) cacheDir.mkdirs()
+                SimpleCache(
+                    cacheDir,
+                    LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+                    StandaloneDatabaseProvider(context.applicationContext)
+                ).also { instance = it }
+            }
+        }
+    }
+}
+
+private object HighThroughputStreamingHttpClient {
+    val instance: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 128
+            maxRequestsPerHost = 32
+        }
+        OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val url = original.url.toString()
+                val ua = StreamHeadersRegistry.getUserAgent(url)
+                val referer = StreamHeadersRegistry.getReferer(url)
+                val origin = StreamHeadersRegistry.getOrigin(url)
+                val cookie = StreamHeadersRegistry.getCookie(url)
+
+                val builder = original.newBuilder()
+                    .header("User-Agent", ua)
+                    .header("Connection", "keep-alive")
+                if (!referer.isNullOrBlank() && original.header("Referer") == null) {
+                    builder.header("Referer", referer)
+                }
+                if (!origin.isNullOrBlank() && original.header("Origin") == null) {
+                    builder.header("Origin", origin)
+                }
+                if (!cookie.isNullOrBlank() && original.header("Cookie") == null) {
+                    builder.header("Cookie", cookie)
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+    }
+}
 
 class PlaybackService : MediaSessionService() {
 
@@ -37,18 +175,46 @@ class PlaybackService : MediaSessionService() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
 
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+        // Instant start + full-speed background download of the whole song (zero bandwidth throttling)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                20_000,   // minBufferMs: keep 20s ahead buffered
+                300_000,  // maxBufferMs: aggressively buffer up to 5 minutes (full track) in background
+                200,      // bufferForPlaybackMs: start sound almost immediately (~200ms) on Play
+                600       // bufferForPlaybackAfterRebufferMs: fast recovery
+            )
+            .setTargetBufferBytes(96 * 1024 * 1024) // 96 MB generous RAM buffer budget
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(60_000, true) // 60s back-buffer for instant backward seeks
+            .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(
-            DefaultDataSource.Factory(this, httpDataSourceFactory)
-        )
+        val bandwidthMeter = DefaultBandwidthMeter.Builder(this)
+            .setInitialBitrateEstimate(50_000_000L) // Start assuming full broadband instead of throttled bitrate
+            .build()
+
+        val okHttpDataSourceFactory = OkHttpDataSource.Factory(HighThroughputStreamingHttpClient.instance)
+            .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
+
+        val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(this, okHttpDataSourceFactory)
+        val cachedUpstreamFactory: DataSource.Factory = runCatching {
+            val streamCache = AudioStreamCacheHolder.getOrCreate(this)
+            CacheDataSource.Factory()
+                .setCache(streamCache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setCacheWriteDataSinkFactory(
+                    CacheDataSink.Factory()
+                        .setCache(streamCache)
+                        .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
+                )
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }.getOrElse { upstreamFactory }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(cachedUpstreamFactory)
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .setBandwidthMeter(bandwidthMeter)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()

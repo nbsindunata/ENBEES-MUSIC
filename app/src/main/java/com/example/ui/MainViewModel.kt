@@ -24,9 +24,12 @@ import com.example.player.EqualizerManager
 import com.example.player.EqualizerUiState
 import com.example.player.PlaybackUiState
 import com.example.ui.i18n.AppLanguage
+import com.example.ui.theme.AppThemeOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,7 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val preferencesRepository = PreferencesRepository(application)
     private val scanner = MusicLibraryScanner(application, trackDao)
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
-    private val onlineMusicRepository = OnlineMusicRepository()
+    private val onlineMusicRepository = OnlineMusicRepository(application)
     val playerController = AurumPlayerController(application, trackDao, dailyListeningDao, viewModelScope)
     val equalizerManager = EqualizerManager(equalizerDao, preferencesRepository, viewModelScope)
 
@@ -163,6 +167,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val autoFetchedTrackUris = mutableSetOf<String>()
     private var onlineSearchJob: Job? = null
+    private var preResolveQueueJob: Job? = null
 
     private val _snoozedThresholdMs = MutableStateFlow(0L)
     private val _showReminderDialog = MutableStateFlow(false)
@@ -170,6 +175,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _updateCheckStatus = MutableStateFlow<UpdateCheckStatus>(UpdateCheckStatus.Idle)
     val updateCheckStatus: StateFlow<UpdateCheckStatus> = _updateCheckStatus.asStateFlow()
+
+    private val _showYouTubeLoginDialog = MutableStateFlow(false)
+    val showYouTubeLoginDialog: StateFlow<Boolean> = _showYouTubeLoginDialog.asStateFlow()
 
     val preferences: StateFlow<UserAudioPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserAudioPreferences())
@@ -256,6 +264,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerController.connect()
         observeListeningReminder()
         observeAutoFetchLyrics()
+        observeYouTubeSession()
+    }
+
+    private fun observeYouTubeSession() {
+        viewModelScope.launch {
+            preferences
+                .map { it.youtubeCookies }
+                .distinctUntilChanged()
+                .collectLatest { cookies ->
+                    onlineMusicRepository.sessionYouTubeCookies = cookies.ifBlank { null }
+                }
+        }
     }
 
     private fun observeAutoFetchLyrics() {
@@ -266,26 +286,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ) { track, autoEnabled ->
                 track to autoEnabled
             }.collectLatest { (track, autoEnabled) ->
-                if (track == null || !autoEnabled) {
+                if (track == null) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
-                if (autoFetchedTrackUris.contains(track.uriString)) {
+                val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
+                    track.folderName.startsWith("ONLINE:", ignoreCase = true)
+
+                if (!isOnlineTrack && !autoEnabled) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
-                delay(450L)
-                if (lyricsRepository.hasSavedLyrics(track.uriString)) {
-                    autoFetchedTrackUris.add(track.uriString)
+
+                if (!isOnlineTrack && autoFetchedTrackUris.contains(track.uriString)) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
-                autoFetchedTrackUris.add(track.uriString)
-                _isAutoFetchingLyrics.value = true
-                try {
-                    lyricsRepository.autoFetchOnlineForTrack(track)
-                } finally {
-                    _isAutoFetchingLyrics.value = false
+
+                delay(if (isOnlineTrack) 120L else 400L)
+
+                if (isOnlineTrack) {
+                    val alreadyHasLyrics = lyricsRepository.hasSavedLyrics(track.uriString)
+                    if (!alreadyHasLyrics) {
+                        _isAutoFetchingLyrics.value = true
+                    }
+                    try {
+                        coroutineScope {
+                            val enrichmentDeferred = async {
+                                withTimeoutOrNull(2200L) {
+                                    onlineMusicRepository.enrichOnlineTrackMetadata(track)
+                                }
+                            }
+                            val enrichment = enrichmentDeferred.await()
+                            val workingTrack = if (enrichment != null) {
+                                val genericArtists = setOf(
+                                    "artis online", "artis ccmixter", "artis tidak diketahui", "koleksi pilihan", "bandcamp artist"
+                                )
+                                val syntheticAlbums = setOf(
+                                    "musik online", "audius", "soundcloud", "hearthis", "ccmixter", "internet archive", "jiosaavn", "bandcamp", "youtube"
+                                )
+                                val updated = track.copy(
+                                    filePath = enrichment.artworkUrl ?: track.filePath,
+                                    artist = if (track.artist.trim().lowercase() in genericArtists && !enrichment.officialArtist.isNullOrBlank()) {
+                                        enrichment.officialArtist
+                                    } else track.artist,
+                                    album = if (track.album.trim().lowercase() in syntheticAlbums && !enrichment.officialAlbum.isNullOrBlank()) {
+                                        enrichment.officialAlbum
+                                    } else track.album
+                                )
+                                if (updated != track) {
+                                    playerController.updateTrackInQueue(updated)
+                                }
+                                updated
+                            } else {
+                                track
+                            }
+
+                            if (!alreadyHasLyrics) {
+                                val fetched = lyricsRepository.autoFetchOnlineForTrack(
+                                    track = workingTrack,
+                                    preferredArtist = enrichment?.officialArtist,
+                                    preferredTitle = enrichment?.officialTitle
+                                )
+                                if (fetched != null) {
+                                    autoFetchedTrackUris.add(track.uriString)
+                                }
+                            }
+                        }
+                    } finally {
+                        _isAutoFetchingLyrics.value = false
+                    }
+                } else {
+                    if (lyricsRepository.hasSavedLyrics(track.uriString)) {
+                        autoFetchedTrackUris.add(track.uriString)
+                        _isAutoFetchingLyrics.value = false
+                        return@collectLatest
+                    }
+                    _isAutoFetchingLyrics.value = true
+                    try {
+                        val fetched = lyricsRepository.autoFetchOnlineForTrack(track)
+                        if (fetched != null) {
+                            autoFetchedTrackUris.add(track.uriString)
+                        }
+                    } finally {
+                        _isAutoFetchingLyrics.value = false
+                    }
                 }
             }
         }
@@ -473,13 +558,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineError.value = null
-            val res = onlineMusicRepository.searchUnified(query)
-            _isSearchingOnline.value = false
-            res.onSuccess { bundle ->
-                _onlineTracks.value = bundle.tracks
-                _onlinePlaylists.value = bundle.playlists
-            }.onFailure { err ->
-                _onlineError.value = err.localizedMessage ?: "Gagal memuat musik online"
+            try {
+                val res = onlineMusicRepository.searchUnified(query)
+                res.onSuccess { bundle ->
+                    _onlineTracks.value = bundle.tracks
+                    _onlinePlaylists.value = bundle.playlists
+                    if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty()) {
+                        _onlineError.value = "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
+                    }
+                }.onFailure { err ->
+                    _onlineError.value = err.localizedMessage ?: "Gagal memuat musik online. Periksa koneksi internet Anda."
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _onlineError.value = t.localizedMessage ?: "Terjadi kendala jaringan saat mencari musik online."
+            } finally {
+                _isSearchingOnline.value = false
             }
         }
     }
@@ -491,17 +586,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_resolvingOnlineTrackUri.value != null) return
         viewModelScope.launch {
-            val needsResolution = !track.uriString.startsWith("http", ignoreCase = true)
+            val needsResolution = !track.uriString.startsWith("http", ignoreCase = true) ||
+                track.uriString.contains("youtube.com/watch", ignoreCase = true)
             if (needsResolution) {
                 _resolvingOnlineTrackUri.value = track.uriString
             }
-            val result = onlineMusicRepository.resolvePlayableQueue(track, queue)
-            _resolvingOnlineTrackUri.value = null
-            result.onSuccess { (resolvedTrack, resolvedQueue) ->
-                playTrack(resolvedTrack, resolvedQueue)
-                onReadyToPlay()
-            }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Gagal memutar audio online"
+            try {
+                val result = onlineMusicRepository.resolvePlayableQueue(track, queue)
+                result.onSuccess { (resolvedTrack, resolvedQueue) ->
+                    playTrack(resolvedTrack, resolvedQueue)
+                    onReadyToPlay()
+                    preResolveQueueJob?.cancel()
+                    preResolveQueueJob = viewModelScope.launch {
+                        onlineMusicRepository.preResolveUpcomingTracks(
+                            selectedTrack = track,
+                            queue = queue
+                        ) { nextResolved ->
+                            playerController.appendResolvedTrackIfMissing(nextResolved)
+                        }
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage
+                        ?: "Gagal memutar audio online. Silakan pilih lagu lain."
+                    _statusBanner.value = msg
+                    val isYouTubeTrack = track.uriString.startsWith("enbees://youtube/", ignoreCase = true) ||
+                        track.folderName.equals("ONLINE:YOUTUBE", ignoreCase = true)
+                    if (isYouTubeTrack &&
+                        !preferences.value.isYouTubeSignedIn &&
+                        (msg.contains("login", ignoreCase = true) ||
+                            msg.contains("bot", ignoreCase = true) ||
+                            msg.contains("verifikasi", ignoreCase = true))
+                    ) {
+                        _showYouTubeLoginDialog.value = true
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusBanner.value = t.localizedMessage
+                    ?: "Terjadi kendala jaringan saat memuat stream audio."
+            } finally {
+                _resolvingOnlineTrackUri.value = null
             }
         }
     }
@@ -658,7 +783,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun fetchOnlineLyrics(track: TrackEntity) {
         viewModelScope.launch {
             _lyricsStatus.value = LyricsUiStatus.Loading
-            when (val res = lyricsRepository.fetchOnlineForTrack(track)) {
+            val isOnline = track.uriString.startsWith("http", ignoreCase = true) ||
+                track.folderName.startsWith("ONLINE:", ignoreCase = true)
+            val enrichment = if (isOnline) {
+                withTimeoutOrNull(2000L) { onlineMusicRepository.enrichOnlineTrackMetadata(track) }
+            } else null
+            if (enrichment != null && !enrichment.artworkUrl.isNullOrBlank()) {
+                playerController.updateTrackInQueue(track.copy(filePath = enrichment.artworkUrl))
+            }
+            when (
+                val res = lyricsRepository.fetchOnlineForTrack(
+                    track = track,
+                    preferredArtist = enrichment?.officialArtist,
+                    preferredTitle = enrichment?.officialTitle
+                )
+            ) {
                 is LyricsFetchResult.Success -> {
                     _lyricsStatus.value = LyricsUiStatus.Message("Lirik online tersimpan untuk pemutaran offline")
                 }
@@ -749,6 +888,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferencesRepository.setDarkTheme(dark) }
     }
 
+    fun setSelectedTheme(theme: AppThemeOption) {
+        viewModelScope.launch { preferencesRepository.setSelectedTheme(theme) }
+    }
+
     fun setPrioritizeHiResSort(prioritize: Boolean) {
         viewModelScope.launch { preferencesRepository.setPrioritizeHiResSort(prioritize) }
     }
@@ -788,6 +931,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             preferencesRepository.setLastUpdateCheckMs(now)
             _updateCheckStatus.value = UpdateCheckStatus.UpToDate(now)
+        }
+    }
+
+    fun openYouTubeLoginDialog() {
+        _showYouTubeLoginDialog.value = true
+    }
+
+    fun dismissYouTubeLoginDialog() {
+        _showYouTubeLoginDialog.value = false
+    }
+
+    fun saveYouTubeSession(cookies: String, accountLabel: String) {
+        val normalized = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(cookies)
+        onlineMusicRepository.sessionYouTubeCookies = normalized.ifBlank { null }
+        viewModelScope.launch {
+            preferencesRepository.saveYouTubeSession(normalized, accountLabel)
+            _statusBanner.value = "Sesi YouTube tersimpan — siap memutar langsung dari YouTube"
+        }
+    }
+
+    fun clearYouTubeSession() {
+        onlineMusicRepository.sessionYouTubeCookies = null
+        viewModelScope.launch {
+            preferencesRepository.clearYouTubeSession()
+            _statusBanner.value = "Sesi login YouTube dihapus"
         }
     }
 

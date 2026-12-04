@@ -68,6 +68,7 @@ import com.example.ui.components.ConfirmRemoveTrackDialog
 import com.example.ui.components.EditTrackTagsDialog
 import com.example.ui.components.ListeningReminderDialog
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.YouTubeLoginDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
@@ -77,6 +78,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AurumAudioTheme
 import com.example.ui.theme.LocalAurumAccents
 
@@ -102,10 +104,13 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
     val currentLanguage = remember(preferences.appLanguageCode) {
         AppLanguage.fromCode(preferences.appLanguageCode)
     }
+    val activeTheme = remember(preferences.selectedThemeId, preferences.darkTheme) {
+        AppThemeOption.fromKey(preferences.selectedThemeId, preferences.darkTheme)
+    }
     val localizedStrings = remember(currentLanguage) { stringsFor(currentLanguage) }
 
     CompositionLocalProvider(LocalAppStrings provides localizedStrings) {
-    AurumAudioTheme(darkTheme = preferences.darkTheme) {
+    AurumAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
         val strings = LocalAppStrings.current
         val navController = rememberNavController()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -145,6 +150,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
         val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
         val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
+        val showYouTubeLoginDialog by viewModel.showYouTubeLoginDialog.collectAsStateWithLifecycle()
 
         var showNowPlaying by remember { mutableStateOf(false) }
         var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
@@ -202,12 +208,22 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         LaunchedEffect(statusBanner) {
             val msg = statusBanner
             if (msg != null) {
+                val isUndo = msg.contains("dihapus dari daftar")
+                val isYouTubeSessionPrompt = msg.contains("Sesi YouTube", ignoreCase = true) ||
+                    msg.contains("Login YouTube", ignoreCase = true)
                 val res = snackbarHostState.showSnackbar(
                     message = msg,
-                    actionLabel = if (msg.contains("dihapus dari daftar")) strings.undo else null
+                    actionLabel = when {
+                        isUndo -> strings.undo
+                        isYouTubeSessionPrompt -> "Kelola Sesi"
+                        else -> null
+                    }
                 )
                 if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    viewModel.undoLastRemovedTrack()
+                    when {
+                        isUndo -> viewModel.undoLastRemovedTrack()
+                        isYouTubeSessionPrompt -> viewModel.openYouTubeLoginDialog()
+                    }
                 }
                 viewModel.clearStatusBanner()
             }
@@ -238,7 +254,19 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                 modifier = Modifier.fillMaxSize(),
                 contentWindowInsets = WindowInsets.safeDrawing,
                 containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                snackbarHost = {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        androidx.compose.material3.Snackbar(
+                            snackbarData = data,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            actionColor = accents.goldAccent,
+                            dismissActionContentColor = accents.goldSoft
+                        )
+                    }
+                },
                 bottomBar = {
                     if (!useNavigationRail && !showNowPlaying) {
                         Column {
@@ -353,13 +381,11 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     selectedTab = selectedLibraryTab,
                                     sortOption = currentSortOption,
                                     prioritizeHiResSort = preferences.prioritizeHiResSort,
-                                    darkTheme = preferences.darkTheme,
                                     sessionListenedMs = playbackState.sessionListenedMs,
                                     onSearchQueryChange = viewModel::updateSearchQuery,
                                     onSelectTab = viewModel::selectLibraryTab,
                                     onSelectSortOption = viewModel::setLibrarySortOption,
                                     onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
-                                    onToggleTheme = viewModel::setDarkTheme,
                                     onRequestAudioPermission = {
                                         val toRequest = buildList {
                                             add(audioPermission)
@@ -399,6 +425,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     isLoadingPlaylistTracks = isLoadingPlaylistTracks,
                                     isSearchingOnline = isSearchingOnline,
                                     onlineError = onlineError,
+                                    isYouTubeSignedIn = preferences.isYouTubeSignedIn,
                                     onSetOnlineMode = viewModel::setOnlineMode,
                                     onOnlineQueryChange = viewModel::updateOnlineQuery,
                                     onSearchOnline = { viewModel.searchOnlineMusic() },
@@ -409,7 +436,8 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                         }
                                     },
                                     onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
-                                    onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist
+                                    onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist,
+                                    onOpenYouTubeLogin = viewModel::openYouTubeLoginDialog
                                 )
                             }
 
@@ -465,14 +493,17 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                             composable(AurumRoutes.SETTINGS) {
                                 SettingsScreen(
                                     preferences = preferences,
+                                    activeTheme = activeTheme,
                                     updateCheckStatus = updateCheckStatus,
+                                    onSelectTheme = viewModel::setSelectedTheme,
                                     onSelectLanguage = viewModel::setAppLanguage,
-                                    onToggleDarkTheme = viewModel::setDarkTheme,
                                     onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
                                     onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
                                     onSelectUpdateChannel = viewModel::setUpdateChannel,
                                     onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
-                                    onCheckForUpdates = viewModel::checkForUpdates
+                                    onCheckForUpdates = viewModel::checkForUpdates,
+                                    onOpenYouTubeLogin = viewModel::openYouTubeLoginDialog,
+                                    onClearYouTubeSession = viewModel::clearYouTubeSession
                                 )
                             }
                         }
@@ -582,6 +613,16 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                     trackForRemoveDialog = null
                 },
                 onDismiss = { trackForRemoveDialog = null }
+            )
+        }
+
+        if (showYouTubeLoginDialog) {
+            YouTubeLoginDialog(
+                isSignedIn = preferences.isYouTubeSignedIn,
+                currentAccountLabel = preferences.youtubeAccountLabel,
+                onSaveSession = viewModel::saveYouTubeSession,
+                onClearSession = viewModel::clearYouTubeSession,
+                onDismiss = viewModel::dismissYouTubeLoginDialog
             )
         }
     }

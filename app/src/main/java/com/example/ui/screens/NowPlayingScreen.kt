@@ -72,6 +72,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,6 +84,7 @@ import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LrcParser
+import com.example.data.online.OnlineMusicRepository
 import com.example.player.EqualizerUiState
 import com.example.player.PlaybackUiState
 import com.example.ui.LyricsUiStatus
@@ -118,6 +121,13 @@ fun NowPlayingScreen(
     onSetSleepTimer: (Int?) -> Unit
 ) {
     BackHandler { onClose() }
+
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
 
     val track = playbackState.currentTrack ?: return
     val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
@@ -273,15 +283,28 @@ fun NowPlayingScreen(
                                     Surface(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .clickable { showLyricsPane = true },
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            .clickable { showLyricsPane = true }
+                                            .testTag("lyrics_available_chip"),
+                                        color = accents.hiResGoldBg,
+                                        border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.6f))
                                     ) {
-                                        Text(
-                                            text = strings.lyricsAvailable,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accents.goldAccent,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lyrics,
+                                                contentDescription = null,
+                                                tint = accents.goldAccent,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = strings.lyricsAvailable,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accents.goldSoft
+                                            )
+                                        }
                                     }
                                 } else {
                                     Surface(
@@ -568,7 +591,17 @@ fun NowPlayingScreen(
     }
 
     if (showOnlineSearchDialog) {
-        var query by remember { mutableStateOf("${track.artist} ${track.title}".replace("Artis Tidak Diketahui", "").trim()) }
+        val defaultPair = remember(track.uriString, track.title, track.artist) {
+            OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist).firstOrNull()
+        }
+        val initialQuery = remember(defaultPair, track.title, track.artist) {
+            if (defaultPair != null) {
+                listOf(defaultPair.first, defaultPair.second).filter { it.isNotBlank() }.joinToString(" ").trim()
+            } else {
+                OnlineMusicRepository.cleanRawTrackTitle(track.title)
+            }
+        }
+        var query by remember(track.uriString, initialQuery) { mutableStateOf(initialQuery) }
         AlertDialog(
             onDismissRequest = { showOnlineSearchDialog = false },
             title = { Text("Cari Lirik Online", style = MaterialTheme.typography.headlineSmall) },

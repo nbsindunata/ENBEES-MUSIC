@@ -195,3 +195,70 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
     AppLanguage.SPANISH -> spanishStrings()
     AppLanguage.GERMAN -> germanStrings()
 }
+
+data class ThemeDisplayInfo(
+    val title: String,
+    val subtitle: String,
+    val isDarkLabel: String
+)
+
+fun themeDisplayInfo(
+    theme: com.example.ui.theme.AppThemeOption,
+    language: AppLanguage
+): ThemeDisplayInfo {
+    val isEn = language != AppLanguage.INDONESIAN
+    val darkTag = if (isEn) "Dark" else "Gelap"
+    val lightTag = if (isEn) "Light" else "Terang"
+    return when (theme) {
+        com.example.ui.theme.AppThemeOption.ESPRESSO_GOLD -> ThemeDisplayInfo(
+            title = "Espresso & Champagne",
+            subtitle = if (isEn) "Deep walnut with warm #D4AF37 gold accents" else "Coklat espresso pekat dengan aksen emas hangat",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.ROSEWOOD_QUARTZ -> ThemeDisplayInfo(
+            title = "Rosewood Quartz",
+            subtitle = if (isEn) "Airy porcelain blush with soft rose sheen" else "Porcelain cerah dengan sentuhan mawar lembut",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.VELVET_BURGUNDY -> ThemeDisplayInfo(
+            title = "Velvet Burgundy",
+            subtitle = if (isEn) "Deep plum velvet & poised rose-gold glow" else "Beludru anggur malam berpadu kilau emas mawar",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.IVORY_CHAMPAGNE -> ThemeDisplayInfo(
+            title = "Ivory Champagne",
+            subtitle = if (isEn) "Warm parchment & executive antique brass" else "Kertas gading rapi dengan perunggu klasik",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.OBSIDIAN_FORGE -> ThemeDisplayInfo(
+            title = "Obsidian Forge",
+            subtitle = if (isEn) "Raw matte carbon steel with forged copper" else "Baja karbon matte dengan bara tembaga tegas",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.MIDNIGHT_SAPPHIRE -> ThemeDisplayInfo(
+            title = "Midnight Sapphire",
+            subtitle = if (isEn) "Tailored deep navy & brushed champagne brass" else "Biru safir malam dengan aksen emas terukur",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.CRIMSON_ONYX -> ThemeDisplayInfo(
+            title = "Crimson Onyx",
+            subtitle = if (isEn) "Pure volcanic black & sharp ruby contrast" else "Oniks hitam pekat dengan kontras rubi berani",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.CHRONOGRAPH_OLIVE -> ThemeDisplayInfo(
+            title = "Chronograph Olive",
+            subtitle = if (isEn) "Heritage olive slate & precision brass dial" else "Zaitun klasik presisi dengan kuningan halus",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.PEARL_SAGE -> ThemeDisplayInfo(
+            title = "Pearl Sage",
+            subtitle = if (isEn) "Tranquil alabaster with fine botanical sage" else "Alabaster tenang berpadu hijau sage halus",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.IMPERIAL_JADE -> ThemeDisplayInfo(
+            title = "Imperial Jade",
+            subtitle = if (isEn) "Deep emerald night & luminous jade highlight" else "Zamrud malam mendalam dengan bias emas giok",
+            isDarkLabel = darkTag
+        )
+    }
+}

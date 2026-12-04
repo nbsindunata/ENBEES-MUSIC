@@ -2,7 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Signature Luxury Espresso & Champagne Gold Palette (Dark)
+// 1. Espresso & Champagne (Dark Classic Default)
 val EspressoBackground = Color(0xFF120D0A)
 val WalnutSurface = Color(0xFF1B1410)
 val WalnutSurfaceLow = Color(0xFF211813)
@@ -11,9 +11,10 @@ val MahoganyContainerHigh = Color(0xFF33261D)
 val MahoganyContainerHighest = Color(0xFF3F3025)
 
 val ChampagneGold = Color(0xFFD4AF37)
+val WarmGoldMid = Color(0xFFE5C158)
 val DeepEspressoOnGold = Color(0xFF1B1208)
 val AntiqueGoldContainer = Color(0xFF4A3818)
-val WarmGoldHighlight = Color(0xFFF6DF93)
+val WarmGoldHighlight = Color(0xFFE5C158)
 
 val CaramelCopper = Color(0xFFC89B6E)
 val DarkCocoaOnSecondary = Color(0xFF24170D)
@@ -25,13 +26,14 @@ val DarkBronzeOnTertiary = Color(0xFF251A05)
 val HiResBadgeContainer = Color(0xFF3D2E10)
 
 val IvoryOnSurface = Color(0xFFF5EDE4)
+val SoftIvoryBody = Color(0xFFE0DDD5)
 val MutedSandOnVariant = Color(0xFFC4B3A3)
 val SubtleWalnutOutline = Color(0xFF4D3C30)
 val HairlineWalnutOutline = Color(0xFF34271E)
 val WarmCrimsonError = Color(0xFFE07A68)
 val DarkCrimsonContainer = Color(0xFF4C2019)
 
-// Warm Parchment & Antique Gold Palette (Light)
+// 4. Ivory Champagne (Warm Light)
 val ParchmentBackground = Color(0xFFFAF6F0)
 val CreamSurface = Color(0xFFF3ECE2)
 val CreamSurfaceLow = Color(0xFFEEE5D8)

@@ -72,6 +72,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlinePlatform
 import com.example.data.scanner.AlbumArtResolver
 import com.example.ui.formatDurationClock
 import com.example.ui.formatListeningDurationReadable
@@ -271,28 +272,46 @@ fun TrackRowItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FormatSpecBadge(track = track)
-                    if (!isOnlineStream) {
+                    val specText = buildString {
+                        if (track.isLossless && track.bitDepth > 0) {
+                            append("${track.bitDepth}bit/${formatSampleRateKhz(track.sampleRateHz)}")
+                            if (track.bitrateKbps > 0) {
+                                append(" • ${track.bitrateKbps} kbps")
+                            }
+                        } else if (track.bitrateKbps > 0) {
+                            append("${track.bitrateKbps} kbps")
+                            if (track.sampleRateHz > 0) {
+                                append(" • ${formatSampleRateKhz(track.sampleRateHz)}")
+                            }
+                        } else if (track.sampleRateHz > 0) {
+                            append(formatSampleRateKhz(track.sampleRateHz))
+                        }
+                    }
+                    if (specText.isNotEmpty()) {
                         Text(
-                            text = if (track.isLossless && track.bitDepth > 0) {
-                                "${track.bitDepth}bit/${formatSampleRateKhz(track.sampleRateHz)}"
-                            } else {
-                                "${track.bitrateKbps} kbps"
-                            },
+                            text = specText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
             if (isOnlineStream) {
+                val onlinePlatform = remember(track.folderName) { OnlinePlatform.fromTrack(track) }
                 Spacer(modifier = Modifier.width(10.dp))
                 if (isResolvingStream) {
                     androidx.compose.material3.CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp,
                         color = accents.goldAccent
+                    )
+                } else if (onlinePlatform != null) {
+                    PlatformAppIconBadge(
+                        platform = onlinePlatform,
+                        size = 28.dp
                     )
                 } else {
                     Surface(

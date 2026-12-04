@@ -2,22 +2,99 @@ package com.example
 
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcParser
+import com.example.data.online.OnlineMusicRepository
 import com.example.data.online.OnlinePlatform
+import com.example.data.online.YouTubeStreamRepository
 import com.example.ui.LibrarySortOption
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.indonesianStrings
+import com.example.ui.i18n.themeDisplayInfo
+import com.example.ui.theme.AppThemeOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.io.IOException
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 
 class ExampleUnitTest {
     @Test
+    fun youTubeStreamRepository_initializesNewPipeAndParsesUrlsAndErrors() {
+        val repo = YouTubeStreamRepository()
+        repo.ensureInitialized()
+        assertTrue(NewPipe.getDownloader() != null)
+        assertEquals("YouTube", ServiceList.YouTube.serviceInfo.name)
+
+        assertEquals(
+            "dQw4w9WgXcQ",
+            YouTubeStreamRepository.extractVideoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123")
+        )
+        assertEquals(
+            "dQw4w9WgXcQ",
+            YouTubeStreamRepository.extractVideoIdFromUrl("https://youtu.be/dQw4w9WgXcQ?si=abc")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            YouTubeStreamRepository.toYouTubeWatchUrl("enbees://youtube/dQw4w9WgXcQ")
+        )
+
+        val androidUa = YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=ANDROID")
+        assertTrue(androidUa.contains("com.google.android.youtube"))
+
+        val recaptchaMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+            ReCaptchaException("captcha", "https://youtube.com"),
+            isSearch = false
+        )
+        assertTrue(recaptchaMsg.contains("CAPTCHA", ignoreCase = true))
+
+        val ageMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+            AgeRestrictedContentException("18+"),
+            isSearch = false
+        )
+        assertTrue(ageMsg.contains("usia", ignoreCase = true))
+
+        val ioMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+            IOException("timeout"),
+            isSearch = true
+        )
+        assertTrue(ioMsg.contains("koneksi", ignoreCase = true))
+    }
+
+    @Test
     fun onlinePlatform_fromTrack_identifiesSourceCorrectly() {
+        val ccMixterTrack = TrackEntity(
+            uriString = "https://ccmixter.org/content/artist/song.flac",
+            title = "Test Song",
+            artist = "Artist",
+            album = "ccMixter",
+            folderName = "ONLINE:CCMIXTER"
+        )
         val ytTrack = TrackEntity(
             uriString = "enbees://youtube/abc123",
             title = "Test Song",
             artist = "Artist",
             album = "YouTube",
             folderName = "ONLINE:YOUTUBE"
+        )
+        val saavnTrack = TrackEntity(
+            uriString = "https://aac.saavncdn.com/test_320.mp4",
+            title = "Test Song",
+            artist = "Artist",
+            album = "JioSaavn",
+            folderName = "ONLINE:JIOSAAVN"
+        )
+        val bandcampTrack = TrackEntity(
+            uriString = "enbees://bandcamp/https%3A%2F%2Fartist.bandcamp.com%2Ftrack%2Fdemo",
+            title = "Test Song",
+            artist = "Artist",
+            album = "Bandcamp",
+            folderName = "ONLINE:BANDCAMP"
         )
         val localTrack = TrackEntity(
             uriString = "content://media/external/audio/media/1",
@@ -27,8 +104,90 @@ class ExampleUnitTest {
             folderName = "Music"
         )
 
+        assertEquals(OnlinePlatform.CCMIXTER, OnlinePlatform.fromTrack(ccMixterTrack))
         assertEquals(OnlinePlatform.YOUTUBE, OnlinePlatform.fromTrack(ytTrack))
+        assertEquals(OnlinePlatform.JIOSAAVN, OnlinePlatform.fromTrack(saavnTrack))
+        assertEquals(OnlinePlatform.BANDCAMP, OnlinePlatform.fromTrack(bandcampTrack))
         assertNull(OnlinePlatform.fromTrack(localTrack))
+    }
+
+    @Test
+    fun sortByHighestAudioQuality_ordersHiResThenLosslessThenBitrateDesc() {
+        val mp3Low = TrackEntity(
+            uriString = "https://example.com/128.mp3",
+            title = "Track MP3 128",
+            artist = "Artist",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            formatLabel = "MP3",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 128
+        )
+        val aac320 = TrackEntity(
+            uriString = "https://aac.saavncdn.com/song_320.mp4",
+            title = "Track AAC 320",
+            artist = "Artist",
+            album = "JioSaavn",
+            folderName = "ONLINE:JIOSAAVN",
+            formatLabel = "AAC",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 320
+        )
+        val flac16 = TrackEntity(
+            uriString = "https://archive.org/download/item/song.flac",
+            title = "Track FLAC 16",
+            artist = "Artist",
+            album = "Archive",
+            folderName = "ONLINE:ARCHIVE",
+            formatLabel = "FLAC",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 1000,
+            isLossless = true,
+            isHiRes = false
+        )
+        val flacHiRes = TrackEntity(
+            uriString = "https://archive.org/download/item/song24.flac",
+            title = "Track HiRes 24",
+            artist = "Artist",
+            album = "Archive",
+            folderName = "ONLINE:ARCHIVE",
+            formatLabel = "FLAC",
+            sampleRateHz = 96000,
+            bitDepth = 24,
+            bitrateKbps = 3200,
+            isLossless = true,
+            isHiRes = true
+        )
+
+        val sorted = OnlineMusicRepository.sortByHighestAudioQuality(listOf(mp3Low, aac320, flac16, flacHiRes))
+        assertEquals(listOf(flacHiRes, flac16, aac320, mp3Low), sorted)
+    }
+
+    @Test
+    fun decryptJioSaavnUrl_decryptsAndUpgradesTo320Kbps() {
+        val plainUrl = "http://aac.saavncdn.com/123/sample_track_96.mp4"
+        val keySpec = SecretKeySpec("38346591".toByteArray(Charsets.UTF_8), "DES")
+        val cipher = Cipher.getInstance("DES/ECB/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec)
+        val encryptedB64 = Base64.getEncoder().encodeToString(cipher.doFinal(plainUrl.toByteArray(Charsets.UTF_8)))
+
+        val decrypted320 = OnlineMusicRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = true)
+        assertEquals("https://aac.saavncdn.com/123/sample_track_320.mp4", decrypted320)
+
+        val decrypted160 = OnlineMusicRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = false)
+        assertEquals("https://aac.saavncdn.com/123/sample_track_160.mp4", decrypted160)
+    }
+
+    @Test
+    fun buildCleanSearchCandidates_parsesArtistDashTitleAndStripsTags() {
+        val candidates = OnlineMusicRepository.buildCleanSearchCandidates(
+            rawTitle = "01 - Coldplay - Yellow (Official Audio) [HD].flac",
+            rawArtist = "Artis Online"
+        )
+        assertTrue(candidates.any { it.first.equals("Coldplay", ignoreCase = true) && it.second.equals("Yellow", ignoreCase = true) })
     }
 
     @Test
@@ -45,4 +204,276 @@ class ExampleUnitTest {
         assertEquals(LibrarySortOption.TITLE_ASC, LibrarySortOption.fromKey("TITLE_ASC"))
         assertTrue(LibrarySortOption.fromKey("unknown") == LibrarySortOption.QUALITY_DESC)
     }
+
+    @Test
+    fun appThemeOption_hasTenDistinctThemesAndSafeFallbacks() {
+        assertEquals(10, AppThemeOption.entries.size)
+        assertEquals(AppThemeOption.ESPRESSO_GOLD, AppThemeOption.fromKey("unknown", darkFallback = true))
+        assertEquals(AppThemeOption.IVORY_CHAMPAGNE, AppThemeOption.fromKey("unknown", darkFallback = false))
+        assertEquals(AppThemeOption.MIDNIGHT_SAPPHIRE, AppThemeOption.fromKey("midnight_sapphire"))
+        assertEquals(AppThemeOption.ROSEWOOD_QUARTZ, AppThemeOption.VELVET_BURGUNDY.toggledCounterpart())
+        assertEquals(AppThemeOption.VELVET_BURGUNDY, AppThemeOption.ROSEWOOD_QUARTZ.toggledCounterpart())
+    }
+
+    @Test
+    fun themeDisplayInfo_allTenThemesHaveElegantNamesWithoutPersonaLabels() {
+        val forbiddenWords = listOf("wanita", "pria", "kasar", "frontal", "karir", "muda", "tua", "mapan")
+        for (lang in listOf(AppLanguage.INDONESIAN, AppLanguage.ENGLISH)) {
+            val titles = mutableSetOf<String>()
+            for (theme in AppThemeOption.entries) {
+                val info = themeDisplayInfo(theme, lang)
+                assertTrue(info.title.isNotBlank())
+                assertTrue(info.subtitle.isNotBlank())
+                assertTrue(info.isDarkLabel.isNotBlank())
+                titles.add(info.title)
+                val lowerTitle = info.title.lowercase()
+                for (word in forbiddenWords) {
+                    assertTrue("Theme title '${info.title}' must not contain '$word'", !lowerTitle.contains(word))
+                }
+            }
+            assertEquals(10, titles.size)
+        }
+    }
+
+    @Test
+    fun indonesianDedicationStrings_matchExactRequiredCopy() {
+        val s = indonesianStrings()
+        assertEquals("DEDIKASI DARI ENBEES", s.enbeesTributeEyebrow)
+        assertEquals("Kemurnian Nada Tanpa Kompromi.", s.enbeesTributeHeadline)
+        assertEquals(
+            "Kami tidak sekadar memutar suara; setiap detail dipahat ulang hingga ke helaan napas terakhir, demi menjaga keutuhan mahakarya di telinga Anda.",
+            s.enbeesTributeParagraph1
+        )
+        assertEquals("Pejamkan mata. Biarkan dunia mereda, dan rasakan kemurniannya.", s.enbeesTributeClosing)
+        assertEquals("— Enbees | Kehormatan Pada Detail Suara", s.enbeesPledgeBadge)
+    }
+
+    @Test
+    fun youTubeStreamRepository_mapsBotVerificationContentErrorAccurately() {
+        val botError = org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException(
+            "Got error: \"Sign in to confirm that you're not a bot\""
+        )
+        val botMsg = YouTubeStreamRepository.toFriendlyErrorMessage(botError, isSearch = false)
+        assertTrue(botMsg.contains("bot", ignoreCase = true))
+
+        val deletedError = org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException(
+            "This video is unavailable"
+        )
+        val deletedMsg = YouTubeStreamRepository.toFriendlyErrorMessage(deletedError, isSearch = false)
+        assertTrue(deletedMsg.contains("dihapus", ignoreCase = true))
+    }
+
+    @Test
+    fun cleanRawTrackTitle_stripsPipeOfficialAndOstSuffixes() {
+        assertEquals(
+            "Rossa - Ayat Ayat Cinta",
+            OnlineMusicRepository.cleanRawTrackTitle("Rossa - Ayat Ayat Cinta | Official Music Video")
+        )
+        assertEquals(
+            "Rossa - Aku Baik Saja",
+            OnlineMusicRepository.cleanRawTrackTitle("Rossa - Aku Baik Saja OST. Takdir Cinta")
+        )
+    }
+
+    @Test
+    fun scoreCrossPlatformMatch_prefersExactOriginalAndRejectsRemix() {
+        val repo = OnlineMusicRepository()
+        val ytRef = TrackEntity(
+            uriString = "enbees://youtube/a_QUsz48A-o",
+            title = "Rossa - Aku Baik Saja OST. Takdir Cinta",
+            artist = "Rossa Official",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 266_000L
+        )
+        val scOriginal = TrackEntity(
+            uriString = "https://cf-hls-media.sndcdn.com/playlist/sample.m3u8",
+            title = "Aku Baik Saja",
+            artist = "Rossa",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            durationMs = 265_000L,
+            bitrateKbps = 128
+        )
+        val scRemix = TrackEntity(
+            uriString = "https://cf-media.sndcdn.com/remix.mp3",
+            title = "Aku Baik Saja (Breakbeat Slowed Remix)",
+            artist = "DJ Sample",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            durationMs = 265_000L,
+            bitrateKbps = 128
+        )
+        val scCompilation = TrackEntity(
+            uriString = "https://cf-media.sndcdn.com/mix.mp3",
+            title = "Rossa Full Album Nonstop Aku Baik Saja",
+            artist = "Rossa",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            durationMs = 1_800_000L,
+            bitrateKbps = 128
+        )
+
+        val originalScore = repo.scoreCrossPlatformMatch(ytRef, scOriginal)
+        val remixScore = repo.scoreCrossPlatformMatch(ytRef, scRemix)
+        val compilationScore = repo.scoreCrossPlatformMatch(ytRef, scCompilation)
+
+        assertTrue("Expected positive match score for original track, got $originalScore", originalScore > 2.5)
+        assertTrue("Expected remix to be rejected, got $remixScore", remixScore < 0.0)
+        assertTrue("Expected compilation mix to be rejected, got $compilationScore", compilationScore < 0.0)
+    }
+
+    @Test
+    fun youTubeWebViewExtractor_detectsUnsupportedEmulatorsAndSkipsHeavyAssets() {
+        assertTrue(
+            com.example.data.online.YouTubeWebViewExtractor.isUnsupportedRendererEnvironment(
+                fingerprint = "google/sdk_gphone64_x86_64/emu64x:15/AP31/123:userdebug/dev-keys",
+                model = "sdk_gphone64_x86_64",
+                manufacturer = "Google",
+                brand = "google",
+                device = "emu64x",
+                product = "sdk_gphone64_x86_64",
+                hardware = "ranchu"
+            )
+        )
+        assertTrue(
+            com.example.data.online.YouTubeWebViewExtractor.isUnsupportedRendererEnvironment(
+                fingerprint = "google/aosp_cf_x86_64_phone/vsoc_x86_64:14/AP2A/123:userdebug/test-keys",
+                model = "Cuttlefish x86_64 phone",
+                manufacturer = "Google",
+                brand = "google",
+                device = "vsoc_x86_64",
+                product = "aosp_cf_x86_64_phone",
+                hardware = "cutf_cvm"
+            )
+        )
+        assertTrue(
+            !com.example.data.online.YouTubeWebViewExtractor.isUnsupportedRendererEnvironment(
+                fingerprint = "google/husky/husky:15/AP4A/123:user/release-keys",
+                model = "Pixel 8 Pro",
+                manufacturer = "Google",
+                brand = "google",
+                device = "husky",
+                product = "husky",
+                hardware = "husky"
+            )
+        )
+        assertTrue(
+            com.example.data.online.YouTubeWebViewExtractor.shouldSkipHeavyWebResource(
+                "https://i.ytimg.com/vi/abc123/hqdefault.jpg"
+            )
+        )
+        assertTrue(
+            !com.example.data.online.YouTubeWebViewExtractor.shouldSkipHeavyWebResource(
+                "https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=251"
+            )
+        )
+    }
+
+    @Test
+    fun youTubeAuthHelper_normalizesCookiesAndComputesSapisidHash() {
+        val rawHeader = "Cookie: VISITOR_INFO1_LIVE=xyz; SAPISID=my_sapi_secret/123; __Secure-3PAPISID=my_3p_secret/456; SID=abc"
+        val normalized = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(rawHeader)
+        assertTrue(com.example.data.online.YouTubeAuthHelper.hasValidYouTubeAuthCookies(normalized))
+        assertEquals("my_sapi_secret/123", com.example.data.online.YouTubeAuthHelper.extractCookieValue(normalized, "SAPISID"))
+
+        val auth = com.example.data.online.YouTubeAuthHelper.buildSapisidAuthorizationHeader(
+            rawCookies = normalized,
+            origin = "https://www.youtube.com",
+            timestampSec = 1700000000L
+        )
+        assertTrue(!auth.isNullOrBlank())
+        assertTrue(auth!!.contains("SAPISIDHASH 1700000000_"))
+        assertTrue(auth.contains("SAPISID3PHASH 1700000000_"))
+        assertTrue(Regex("""SAPISIDHASH 1700000000_[0-9a-f]{40}""").containsMatchIn(auth))
+
+        val netscape = """
+            # Netscape HTTP Cookie File
+            .youtube.com	TRUE	/	TRUE	1799999999	SAPISID	netscape_sapi_val
+            .youtube.com	TRUE	/	FALSE	1799999999	SID	netscape_sid_val
+            .example.com	TRUE	/	FALSE	1799999999	OTHER	ignore_me
+        """.trimIndent()
+        val netscapeNorm = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(netscape)
+        assertTrue(com.example.data.online.YouTubeAuthHelper.hasValidYouTubeAuthCookies(netscapeNorm))
+        assertEquals("netscape_sapi_val", com.example.data.online.YouTubeAuthHelper.extractCookieValue(netscapeNorm, "SAPISID"))
+        assertNull(com.example.data.online.YouTubeAuthHelper.extractCookieValue(netscapeNorm, "OTHER"))
+
+        assertTrue(com.example.data.online.YouTubeAuthHelper.isYouTubeHost("https://www.youtube.com/youtubei/v1/player"))
+        assertTrue(!com.example.data.online.YouTubeAuthHelper.isYouTubeHost("https://api-v2.soundcloud.com/tracks"))
+    }
+
+    @Test
+    fun sortBySearchRelevanceThenQuality_enforcesRelevanceFirstThenHighestQualityAcrossPlatforms() {
+        val unrelatedHiRes = TrackEntity(
+            uriString = "https://archive.org/download/symphony/symphony.flac",
+            title = "Symphony No 5 Allegro",
+            artist = "Philharmonic Orchestra",
+            album = "Internet Archive",
+            folderName = "ONLINE:ARCHIVE",
+            formatLabel = "FLAC",
+            sampleRateHz = 96000,
+            bitDepth = 24,
+            bitrateKbps = 3200,
+            isLossless = true,
+            isHiRes = true
+        )
+        val youtubeCopy = TrackEntity(
+            uriString = "enbees://youtube/abc123",
+            title = "Rossa - Ayat Ayat Cinta | Official Music Video",
+            artist = "Trinity Optima Production",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            formatLabel = "OPUS",
+            sampleRateHz = 48000,
+            bitDepth = 16,
+            bitrateKbps = 160
+        )
+        val soundCloudCopy = TrackEntity(
+            uriString = "enbees://soundcloud/sc999",
+            title = "Ayat Ayat Cinta",
+            artist = "Rossa",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            formatLabel = "AAC",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 256
+        )
+        val audiusFlacCopy = TrackEntity(
+            uriString = "https://audius.co/stream/rossa_ayat.flac",
+            title = "Ayat Ayat Cinta",
+            artist = "Rossa",
+            album = "Audius",
+            folderName = "ONLINE:AUDIUS",
+            formatLabel = "FLAC",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 1100,
+            isLossless = true
+        )
+        val remixCopy = TrackEntity(
+            uriString = "https://hearthis.at/dj/remix.mp3",
+            title = "Rossa - Ayat Ayat Cinta (Breakbeat Remix)",
+            artist = "DJ Demo",
+            album = "Hearthis",
+            folderName = "ONLINE:HEARTHIS",
+            formatLabel = "MP3",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 320
+        )
+
+        val sorted = OnlineMusicRepository.sortBySearchRelevanceThenQuality(
+            tracks = listOf(unrelatedHiRes, youtubeCopy, remixCopy, soundCloudCopy, audiusFlacCopy),
+            query = "Rossa Ayat Ayat Cinta"
+        )
+
+        // Same relevant song across platforms comes first sorted strictly by highest audio quality,
+        // followed by remix variant, and unrelated Hi-Res stays at the bottom.
+        assertEquals(
+            listOf(audiusFlacCopy, soundCloudCopy, youtubeCopy, remixCopy, unrelatedHiRes),
+            sorted
+        )
+    }
 }
+

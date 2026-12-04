@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,13 +32,14 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QueueMusic
@@ -74,8 +76,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +92,7 @@ import com.example.data.local.TrackEntity
 import com.example.data.online.OnlinePlaylistSuggestion
 import com.example.ui.LibraryFilterTab
 import com.example.ui.LibrarySortOption
+import com.example.ui.components.PlatformAppIconBadge
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
@@ -105,13 +111,11 @@ fun LibraryScreen(
     selectedTab: LibraryFilterTab,
     sortOption: LibrarySortOption,
     prioritizeHiResSort: Boolean,
-    darkTheme: Boolean,
     sessionListenedMs: Long,
     onSearchQueryChange: (String) -> Unit,
     onSelectTab: (LibraryFilterTab) -> Unit,
     onSelectSortOption: (LibrarySortOption) -> Unit,
     onTogglePrioritizeHiRes: (Boolean) -> Unit,
-    onToggleTheme: (Boolean) -> Unit,
     onRequestAudioPermission: () -> Unit,
     onSyncLibrary: () -> Unit,
     onImportAudioFiles: () -> Unit,
@@ -132,15 +136,19 @@ fun LibraryScreen(
     isLoadingPlaylistTracks: Boolean,
     isSearchingOnline: Boolean,
     onlineError: String?,
+    isYouTubeSignedIn: Boolean = false,
     onSetOnlineMode: (Boolean) -> Unit,
     onOnlineQueryChange: (String) -> Unit,
     onSearchOnline: () -> Unit,
     onPlayOnlineTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onOpenOnlinePlaylist: (OnlinePlaylistSuggestion) -> Unit,
-    onCloseOnlinePlaylist: () -> Unit
+    onCloseOnlinePlaylist: () -> Unit,
+    onOpenYouTubeLogin: () -> Unit = {}
 ) {
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var activeGroupFilter by remember { mutableStateOf<Pair<LibraryFilterTab, String>?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
@@ -250,19 +258,6 @@ fun LibraryScreen(
                         )
                     }
                 }
-
-                IconButton(
-                    onClick = { onToggleTheme(!darkTheme) },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("theme_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = "Ubah tema coklat gelap atau terang",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
             }
         }
 
@@ -356,11 +351,13 @@ fun LibraryScreen(
                 error = onlineError,
                 currentTrackUri = currentTrackUri,
                 isPlaying = isPlaying,
+                isYouTubeSignedIn = isYouTubeSignedIn,
                 onQueryChange = onOnlineQueryChange,
                 onSearch = onSearchOnline,
                 onPlayTrack = onPlayOnlineTrack,
                 onOpenPlaylist = onOpenOnlinePlaylist,
-                onClosePlaylist = onCloseOnlinePlaylist
+                onClosePlaylist = onCloseOnlinePlaylist,
+                onOpenYouTubeLogin = onOpenYouTubeLogin
             )
             return@Column
         }
@@ -400,6 +397,13 @@ fun LibraryScreen(
                     }
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                ),
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accents.goldAccent,
@@ -785,7 +789,11 @@ fun LibraryScreen(
                         track = track,
                         isPlaying = isPlaying,
                         isCurrentTrack = track.uriString == currentTrackUri,
-                        onPlayClick = { onPlayTrack(track, displayedTracks) },
+                        onPlayClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onPlayTrack(track, displayedTracks)
+                        },
                         onToggleFavorite = { onToggleFavorite(track) },
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onShowDetails = { onShowDetails(track) },
@@ -824,14 +832,23 @@ private fun OnlineMusicPane(
     error: String?,
     currentTrackUri: String?,
     isPlaying: Boolean,
+    isYouTubeSignedIn: Boolean,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onOpenPlaylist: (OnlinePlaylistSuggestion) -> Unit,
-    onClosePlaylist: () -> Unit
+    onClosePlaylist: () -> Unit,
+    onOpenYouTubeLogin: () -> Unit
 ) {
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboardAndSearch = {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        onSearch()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Unified Multi-Platform Search Bar
@@ -870,7 +887,7 @@ private fun OnlineMusicPane(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                keyboardActions = KeyboardActions(onSearch = { dismissKeyboardAndSearch() }),
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accents.goldAccent,
@@ -881,7 +898,7 @@ private fun OnlineMusicPane(
             )
 
             Button(
-                onClick = onSearch,
+                onClick = dismissKeyboardAndSearch,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                 modifier = Modifier
@@ -895,7 +912,96 @@ private fun OnlineMusicPane(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Compact YouTube Session Status Pill
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenYouTubeLogin)
+                .testTag("youtube_session_chip"),
+            shape = RoundedCornerShape(12.dp),
+            color = if (isYouTubeSignedIn) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = if (isYouTubeSignedIn) accents.goldAccent.copy(alpha = 0.55f) else accents.cardBorder
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isYouTubeSignedIn) Icons.Outlined.CheckCircle else Icons.Outlined.AccountCircle,
+                    contentDescription = null,
+                    tint = accents.goldAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isYouTubeSignedIn) {
+                        "Sesi YouTube aktif • Ketuk untuk kelola"
+                    } else {
+                        "Masuk sesi YouTube agar semua lagu YouTube dapat diputar"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isYouTubeSignedIn) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accents.goldAccent
+                ) {
+                    Text(
+                        text = if (isYouTubeSignedIn) "Aktif" else "Login",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        AnimatedVisibility(visible = resolvingTrackUri != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 10.dp)
+                    .testTag("resolving_stream_banner"),
+                shape = RoundedCornerShape(14.dp),
+                color = accents.hiResGoldBg,
+                border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accents.goldAccent
+                    )
+                    Text(
+                        text = "Menyiapkan stream audio berkualitas tinggi...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = accents.goldSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         if (isSearching) {
             Box(
@@ -904,7 +1010,17 @@ private fun OnlineMusicPane(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = accents.goldAccent)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = accents.goldAccent)
+                    Text(
+                        text = "Mencari lagu lintas platform...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else if (error != null) {
             Box(
@@ -916,8 +1032,14 @@ private fun OnlineMusicPane(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = accents.goldAccent,
+                        modifier = Modifier.size(40.dp)
+                    )
                     Text(
                         text = error,
                         style = MaterialTheme.typography.bodyMedium,
@@ -926,7 +1048,8 @@ private fun OnlineMusicPane(
                     )
                     Button(
                         onClick = onSearch,
-                        colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+                        colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                        modifier = Modifier.testTag("online_retry_button")
                     ) {
                         Text(strings.onlineRetry, color = MaterialTheme.colorScheme.onPrimary)
                     }
@@ -997,7 +1120,11 @@ private fun OnlineMusicPane(
                                 items(playlists, key = { "${it.platform.name}:${it.id}" }) { playlist ->
                                     OnlinePlaylistSuggestionCard(
                                         playlist = playlist,
-                                        onClick = { onOpenPlaylist(playlist) }
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            focusManager.clearFocus()
+                                            onOpenPlaylist(playlist)
+                                        }
                                     )
                                 }
                             }
@@ -1021,7 +1148,11 @@ private fun OnlineMusicPane(
                                 track = track,
                                 isPlaying = isPlaying,
                                 isCurrentTrack = track.uriString == currentTrackUri,
-                                onPlayClick = { onPlayTrack(track, tracks) },
+                                onPlayClick = {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                    onPlayTrack(track, tracks)
+                                },
                                 onToggleFavorite = {},
                                 onAddToPlaylist = {},
                                 onShowDetails = {},
@@ -1050,11 +1181,15 @@ private fun OnlineMusicPane(
                 currentTrackUri = currentTrackUri,
                 isPlaying = isPlaying,
                 onPlayAll = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
                     if (selectedPlaylistTracks.isNotEmpty()) {
                         onPlayTrack(selectedPlaylistTracks.first(), selectedPlaylistTracks)
                     }
                 },
                 onPlayTrack = { track ->
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
                     onPlayTrack(track, selectedPlaylistTracks)
                 }
             )
@@ -1114,6 +1249,14 @@ private fun OnlinePlaylistSuggestionCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                PlatformAppIconBadge(
+                    platform = playlist.platform,
+                    size = 24.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                )
             }
 
             Column(
@@ -1213,13 +1356,22 @@ private fun OnlinePlaylistBottomSheetContent(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = playlist.creator,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PlatformAppIconBadge(
+                        platform = playlist.platform,
+                        size = 20.dp
+                    )
+                    Text(
+                        text = playlist.creator,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -1239,6 +1391,27 @@ private fun OnlinePlaylistBottomSheetContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(strings.onlinePlayAll, color = MaterialTheme.colorScheme.onPrimary)
+            }
+        }
+
+        AnimatedVisibility(visible = resolvingTrackUri != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = accents.goldAccent
+                )
+                Text(
+                    text = "Menyiapkan stream audio...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accents.goldSoft
+                )
             }
         }
 

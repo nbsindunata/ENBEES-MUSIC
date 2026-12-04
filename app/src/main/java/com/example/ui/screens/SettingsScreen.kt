@@ -14,21 +14,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
@@ -39,6 +45,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -46,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,13 +70,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.local.UserAudioPreferences
 import com.example.ui.UpdateCheckStatus
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.themeDisplayInfo
+import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.BodySansFont
+import com.example.ui.theme.DisplaySerifFont
 import com.example.ui.theme.LocalAurumAccents
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,18 +92,28 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     preferences: UserAudioPreferences,
+    activeTheme: AppThemeOption,
     updateCheckStatus: UpdateCheckStatus,
+    onSelectTheme: (AppThemeOption) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
     onTogglePrioritizeHiRes: (Boolean) -> Unit,
     onToggleAutoFetchLyrics: (Boolean) -> Unit,
     onSelectUpdateChannel: (String) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
-    onCheckForUpdates: () -> Unit
+    onCheckForUpdates: () -> Unit,
+    onOpenYouTubeLogin: () -> Unit = {},
+    onClearYouTubeSession: () -> Unit = {}
 ) {
     val accents = LocalAurumAccents.current
     val strings = LocalAppStrings.current
     val currentLang = AppLanguage.fromCode(preferences.appLanguageCode)
+    val activeThemeInfo = remember(activeTheme, currentLang) {
+        themeDisplayInfo(activeTheme, currentLang)
+    }
+
+    var showThemePickerDialog by remember { mutableStateOf(false) }
+    var showLanguagePickerDialog by remember { mutableStateOf(false) }
+    var showFullDedicationDialog by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(preferences.autoCheckUpdates) {
@@ -146,7 +171,7 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance & Playback Priority
+        // Appearance, Theme Popup Selector & Playback Priority
         item {
             Surface(
                 modifier = Modifier
@@ -166,33 +191,50 @@ fun SettingsScreen(
                         color = accents.goldSoft
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    // Compact Theme Selector Row -> Opens 10-Theme Popup
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showThemePickerDialog = true }
+                            .testTag("settings_theme_selector"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DarkMode,
-                            contentDescription = null,
-                            tint = accents.goldAccent
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.darkThemeTitle, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                strings.darkThemeDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Palette,
+                                contentDescription = null,
+                                tint = accents.goldAccent
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.darkThemeTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${activeThemeInfo.title} • ${activeThemeInfo.isDarkLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accents.goldSoft,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            ThemeSwatchDots(theme = activeTheme)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = preferences.darkTheme,
-                            onCheckedChange = onToggleDarkTheme,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = accents.goldAccent
-                            ),
-                            modifier = Modifier.testTag("settings_dark_theme_switch")
-                        )
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -260,12 +302,83 @@ fun SettingsScreen(
             }
         }
 
-        // Language Selection List
+        // Compact Language Selector -> Opens Popup Dialog
         item {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable { showLanguagePickerDialog = true }
+                    .testTag("settings_language_selector"),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.75.dp, accents.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Language,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.languageSectionTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accents.goldSoft
+                        )
+                        Text(
+                            text = strings.languageSectionDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = accents.hiResGoldBg,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = currentLang.flagBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accents.goldAccent
+                            )
+                            Text(
+                                text = currentLang.nativeName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accents.goldSoft,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // YouTube Account Session Card
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .testTag("settings_youtube_session"),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(0.75.dp, accents.cardBorder)
@@ -275,92 +388,57 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Language,
+                            imageVector = Icons.Outlined.AccountCircle,
                             contentDescription = null,
                             tint = accents.goldAccent
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = strings.languageSectionTitle,
+                                text = "Sesi Login YouTube",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = accents.goldSoft
                             )
                             Text(
-                                text = strings.languageSectionDesc,
+                                text = if (preferences.isYouTubeSignedIn) {
+                                    "Terhubung: ${preferences.youtubeAccountLabel.ifBlank { "Sesi YouTube Aktif" }}"
+                                } else {
+                                    "Masuk dengan akun YouTube untuk melewati verifikasi anti-bot saat memutar lagu."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    AppLanguage.entries.forEachIndexed { idx, lang ->
-                        val isSelected = lang == currentLang
-                        Surface(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenYouTubeLogin,
+                            colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectLanguage(lang) }
-                                .testTag("language_option_${lang.code}"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                width = if (isSelected) 1.dp else 0.5.dp,
-                                color = if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.outlineVariant
-                            )
+                                .weight(1f)
+                                .testTag("settings_youtube_login_button")
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerHighest
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = lang.flagBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = lang.nativeName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = lang.regionLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = accents.goldAccent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (preferences.isYouTubeSignedIn) "Kelola Sesi" else "Masuk ke YouTube",
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
                         }
-                        if (idx < AppLanguage.entries.lastIndex) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                        if (preferences.isYouTubeSignedIn) {
+                            OutlinedButton(
+                                onClick = onClearYouTubeSession,
+                                border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("settings_youtube_logout_button")
+                            ) {
+                                Text("Keluar", color = accents.goldSoft)
+                            }
                         }
                     }
                 }
@@ -582,17 +660,290 @@ fun SettingsScreen(
             }
         }
 
-        // Open Editorial Space After Language List & Update System: Dramatic Dedication from "Enbees"
+        // Dedication / Opening Tribute Card (adapts to selected theme; tap for full-screen view)
         item {
             Spacer(modifier = Modifier.height(6.dp))
             EnbeesDramaticTributeCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 20.dp),
+                onOpenFullScreen = { showFullDedicationDialog = true }
             )
         }
 
         item { Spacer(modifier = Modifier.height(88.dp)) }
+    }
+
+    // 10-Theme Popup Picker Dialog
+    if (showThemePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemePickerDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Palette,
+                    contentDescription = null,
+                    tint = accents.goldAccent
+                )
+            },
+            title = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = strings.darkThemeTitle,
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text(
+                        text = strings.darkThemeDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(AppThemeOption.entries, key = { it.name }) { option ->
+                        val info = remember(option, currentLang) { themeDisplayInfo(option, currentLang) }
+                        val isSelected = option == activeTheme
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectTheme(option)
+                                    showThemePickerDialog = false
+                                }
+                                .testTag("theme_option_${option.name.lowercase()}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.dp else 0.5.dp,
+                                color = if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ThemeSwatchDots(theme = option)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = info.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = info.isDarkLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = info.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemePickerDialog = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
+    }
+
+    // 6-Language Popup Picker Dialog
+    if (showLanguagePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguagePickerDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Language,
+                    contentDescription = null,
+                    tint = accents.goldAccent
+                )
+            },
+            title = {
+                Text(
+                    text = strings.languageSectionTitle,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(AppLanguage.entries, key = { it.code }) { lang ->
+                        val isSelected = lang == currentLang
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectLanguage(lang)
+                                    showLanguagePickerDialog = false
+                                }
+                                .testTag("language_option_${lang.code}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.dp else 0.5.dp,
+                                color = if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerHighest
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lang.flagBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = lang.nativeName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = lang.regionLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguagePickerDialog = false }) {
+                    Text(strings.close)
+                }
+            }
+        )
+    }
+
+    // Full-Screen Dedication / Salam Pembuka View
+    if (showFullDedicationDialog) {
+        Dialog(
+            onDismissRequest = { showFullDedicationDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.background,
+                                MaterialTheme.colorScheme.surface,
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+            ) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accents.goldAccent.copy(alpha = 0.20f),
+                                accents.goldAccent.copy(alpha = 0.05f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.28f),
+                            radius = size.width * 0.95f
+                        )
+                    )
+                }
+
+                IconButton(
+                    onClick = { showFullDedicationDialog = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("dedication_fullscreen_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = strings.close,
+                        tint = accents.goldSoft
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 520.dp)
+                        .padding(horizontal = 28.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    EnbeesDedicationContent()
+                }
+            }
+        }
     }
 
     if (showChangelogDialog) {
@@ -628,13 +979,42 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun EnbeesDramaticTributeCard(modifier: Modifier = Modifier) {
+private fun ThemeSwatchDots(theme: AppThemeOption) {
+    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(theme.previewBg)
+        )
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(theme.previewPrimary)
+        )
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(theme.previewSecondary)
+        )
+    }
+}
+
+@Composable
+private fun EnbeesDramaticTributeCard(
+    modifier: Modifier = Modifier,
+    onOpenFullScreen: () -> Unit
+) {
     val accents = LocalAurumAccents.current
-    val strings = LocalAppStrings.current
     val goldGlow = accents.goldAccent
 
     Surface(
-        modifier = modifier.testTag("enbees_dramatic_tribute_card"),
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .clickable(onClick = onOpenFullScreen)
+            .testTag("enbees_dramatic_tribute_card"),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
@@ -650,7 +1030,7 @@ private fun EnbeesDramaticTributeCard(modifier: Modifier = Modifier) {
         tonalElevation = 4.dp
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Atmospheric radial champagne luminescence behind text
+            // Atmospheric theme-adapted luminescence behind text
             Canvas(modifier = Modifier.matchParentSize()) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -672,112 +1052,122 @@ private fun EnbeesDramaticTributeCard(modifier: Modifier = Modifier) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Emblem + Hairlines
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth(0.75f)
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = accents.goldAccent.copy(alpha = 0.45f)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(accents.hiResGoldBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = null,
-                            tint = accents.goldAccent,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = accents.goldAccent.copy(alpha = 0.45f)
-                    )
-                }
-
-                Text(
-                    text = strings.enbeesTributeEyebrow,
-                    style = MaterialTheme.typography.labelMedium,
-                    letterSpacing = 2.4.sp,
-                    color = accents.goldAccent,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = strings.enbeesTributeHeadline,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = accents.goldSoft,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = strings.enbeesTributeParagraph1,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                    textAlign = TextAlign.Center,
-                    lineHeight = 23.sp
-                )
-
-                Text(
-                    text = strings.enbeesTributeParagraph2,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 23.sp
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.fillMaxWidth(0.4f),
-                    color = accents.goldAccent.copy(alpha = 0.35f)
-                )
-
-                Text(
-                    text = strings.enbeesTributeClosing,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontStyle = FontStyle.Italic,
-                    color = accents.goldSoft,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = "— ${strings.enbeesSignature}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = accents.goldAccent,
-                    textAlign = TextAlign.Center
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = accents.hiResGoldBg,
-                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = accents.goldAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = strings.enbeesPledgeBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accents.goldSoft,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
+                EnbeesDedicationContent()
             }
+        }
+    }
+}
+
+@Composable
+private fun EnbeesDedicationContent() {
+    val accents = LocalAurumAccents.current
+    val strings = LocalAppStrings.current
+
+    // Emblem + Hairlines
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(0.75f)
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = accents.goldAccent.copy(alpha = 0.45f)
+        )
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(accents.hiResGoldBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.GraphicEq,
+                contentDescription = null,
+                tint = accents.goldAccent,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            color = accents.goldAccent.copy(alpha = 0.45f)
+        )
+    }
+
+    // 1. Label Atas: Plus Jakarta Sans 11sp Uppercase SemiBold letterSpacing 3.sp
+    Text(
+        text = strings.enbeesTributeEyebrow.uppercase(),
+        fontFamily = BodySansFont,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
+        letterSpacing = 3.sp,
+        color = accents.goldAccent,
+        textAlign = TextAlign.Center
+    )
+
+    // 2. Judul Utama: Cormorant Garamond SemiBold 28sp
+    Text(
+        text = strings.enbeesTributeHeadline,
+        fontFamily = DisplaySerifFont,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 28.sp,
+        lineHeight = 36.sp,
+        color = accents.goldSoft,
+        textAlign = TextAlign.Center
+    )
+
+    // 3. Paragraf Utama: Plus Jakarta Sans Regular 15sp lineHeight 24sp
+    Text(
+        text = strings.enbeesTributeParagraph1,
+        fontFamily = BodySansFont,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 24.sp,
+        color = accents.tributeBody,
+        textAlign = TextAlign.Center
+    )
+
+    HorizontalDivider(
+        modifier = Modifier.fillMaxWidth(0.4f),
+        color = accents.goldAccent.copy(alpha = 0.35f)
+    )
+
+    // 4. Kalimat Penutup: Cormorant Garamond Regular Italic 18sp
+    Text(
+        text = strings.enbeesTributeClosing,
+        fontFamily = DisplaySerifFont,
+        fontWeight = FontWeight.Normal,
+        fontStyle = FontStyle.Italic,
+        fontSize = 18.sp,
+        lineHeight = 26.sp,
+        color = accents.tributeBody,
+        textAlign = TextAlign.Center
+    )
+
+    // 5. Tanda Tangan / Badge Bawah
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accents.hiResGoldBg,
+        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = accents.goldAccent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = strings.enbeesPledgeBadge,
+                fontFamily = BodySansFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = accents.goldSoft,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

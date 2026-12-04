@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -260,6 +261,14 @@ class AurumPlayerController(
         )
     }
 
+    fun appendResolvedTrackIfMissing(resolved: TrackEntity) {
+        if (!resolved.uriString.startsWith("http", ignoreCase = true)) return
+        if (queueTracks.any { it.uriString == resolved.uriString }) return
+        queueTracks = queueTracks + resolved
+        _state.value = _state.value.copy(queue = queueTracks)
+        controller?.addMediaItem(resolved.toMediaItem())
+    }
+
     fun removeTrackFromQueue(uriString: String) {
         val idx = queueTracks.indexOfFirst { it.uriString == uriString }
         if (idx < 0) return
@@ -377,9 +386,18 @@ class AurumPlayerController(
             }
             .build()
 
+        val isHls = mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+            uriString.contains(".m3u8", ignoreCase = true) ||
+            uriString.contains("/manifest/hls", ignoreCase = true)
+
         return MediaItem.Builder()
             .setMediaId(uriString)
             .setUri(Uri.parse(uriString))
+            .apply {
+                if (isHls) {
+                    setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+            }
             .setMediaMetadata(metadata)
             .build()
     }
