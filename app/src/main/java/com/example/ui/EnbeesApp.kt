@@ -10,6 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,9 +20,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -27,9 +33,11 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -41,6 +49,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,11 +60,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -70,7 +82,6 @@ import com.example.ui.components.ConfirmRemoveTrackDialog
 import com.example.ui.components.EditTrackTagsDialog
 import com.example.ui.components.ListeningReminderDialog
 import com.example.ui.components.MiniPlayerBar
-import com.example.ui.components.YouTubeLoginDialog
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
@@ -81,17 +92,17 @@ import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
-import com.example.ui.theme.AurumAudioTheme
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.EnbeesAudioTheme
+import com.example.ui.theme.LocalEnbeesAccents
 
-private data class AurumNavItem(
+private data class EnbeesNavItem(
     val route: String,
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 )
 
-private object AurumRoutes {
+private object EnbeesRoutes {
     const val LIBRARY = "library"
     const val PLAYLISTS = "playlists"
     const val EQUALIZER = "equalizer"
@@ -100,7 +111,7 @@ private object AurumRoutes {
 }
 
 @Composable
-fun AurumApp(viewModel: MainViewModel = viewModel()) {
+fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val currentLanguage = remember(preferences.appLanguageCode) {
@@ -112,13 +123,13 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
     val localizedStrings = remember(currentLanguage) { stringsFor(currentLanguage) }
 
     CompositionLocalProvider(LocalAppStrings provides localizedStrings) {
-    AurumAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
+    EnbeesAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
         val strings = LocalAppStrings.current
         val navController = rememberNavController()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route ?: AurumRoutes.LIBRARY
+        val currentRoute = navBackStackEntry?.destination?.route ?: EnbeesRoutes.LIBRARY
 
-        val accents = LocalAurumAccents.current
+        val accents = LocalEnbeesAccents.current
         val snackbarHostState = remember { SnackbarHostState() }
 
         val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -152,7 +163,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
         val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
         val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
-        val showYouTubeLoginDialog by viewModel.showYouTubeLoginDialog.collectAsStateWithLifecycle()
+        val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
 
         var showNowPlaying by remember { mutableStateOf(false) }
         var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
@@ -191,6 +202,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         }
 
         LaunchedEffect(Unit) {
+            viewModel.attemptSilentGoogleSignIn(context)
             val isGranted = ContextCompat.checkSelfPermission(
                 context,
                 audioPermission
@@ -210,22 +222,13 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
         LaunchedEffect(statusBanner) {
             val msg = statusBanner
             if (msg != null) {
-                val isUndo = msg.contains("dihapus dari daftar")
-                val isYouTubeSessionPrompt = msg.contains("Sesi YouTube", ignoreCase = true) ||
-                    msg.contains("Login YouTube", ignoreCase = true)
+                val isUndo = msg.contains("dihapus dari daftar") || msg.startsWith("Removed ")
                 val res = snackbarHostState.showSnackbar(
                     message = msg,
-                    actionLabel = when {
-                        isUndo -> strings.undo
-                        isYouTubeSessionPrompt -> "Kelola Sesi"
-                        else -> null
-                    }
+                    actionLabel = if (isUndo) strings.undo else null
                 )
-                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    when {
-                        isUndo -> viewModel.undoLastRemovedTrack()
-                        isYouTubeSessionPrompt -> viewModel.openYouTubeLoginDialog()
-                    }
+                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed && isUndo) {
+                    viewModel.undoLastRemovedTrack()
                 }
                 viewModel.clearStatusBanner()
             }
@@ -241,13 +244,15 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
 
         val navItems = remember(strings) {
             listOf(
-                AurumNavItem(AurumRoutes.LIBRARY, strings.navLibrary, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-                AurumNavItem(AurumRoutes.PLAYLISTS, strings.navPlaylists, Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
-                AurumNavItem(AurumRoutes.EQUALIZER, strings.navEqualizer, Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
-                AurumNavItem(AurumRoutes.INSIGHTS, strings.navInsights, Icons.Filled.Insights, Icons.Outlined.Insights),
-                AurumNavItem(AurumRoutes.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
+                EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+                EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
+                EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
+                EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, Icons.Filled.Insights, Icons.Outlined.Insights),
+                EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
             )
         }
+
+        val activeTrackIdentifier = playbackState.currentTrack?.stableId ?: playbackState.currentTrack?.uriString
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 600.dp
@@ -261,7 +266,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                         androidx.compose.material3.Snackbar(
                             snackbarData = data,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(16.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             actionColor = accents.goldAccent,
@@ -294,7 +299,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                         selected = selected,
                                         onClick = {
                                             navController.navigate(item.route) {
-                                                popUpTo(AurumRoutes.LIBRARY) { saveState = true }
+                                                popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
                                                 launchSingleTop = true
                                                 restoreState = true
                                             }
@@ -343,7 +348,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     selected = selected,
                                     onClick = {
                                         navController.navigate(item.route) {
-                                            popUpTo(AurumRoutes.LIBRARY) { saveState = true }
+                                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
                                             launchSingleTop = true
                                             restoreState = true
                                         }
@@ -369,13 +374,13 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         NavHost(
                             navController = navController,
-                            startDestination = AurumRoutes.LIBRARY
+                            startDestination = EnbeesRoutes.LIBRARY
                         ) {
-                            composable(AurumRoutes.LIBRARY) {
+                            composable(EnbeesRoutes.LIBRARY) {
                                 LibraryScreen(
                                     tracks = filteredTracks,
                                     hiResCount = hiResTracks.size,
-                                    currentTrackUri = playbackState.currentTrack?.uriString,
+                                    currentTrackUri = activeTrackIdentifier,
                                     isPlaying = playbackState.isPlaying,
                                     hasAudioPermission = hasAudioPermission,
                                     isSyncing = isSyncing,
@@ -411,8 +416,8 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     onEditTags = { trackForEditTagsDialog = it },
                                     onRemoveTrack = { trackForRemoveDialog = it },
                                     onOpenInsights = {
-                                        navController.navigate(AurumRoutes.INSIGHTS) {
-                                            popUpTo(AurumRoutes.LIBRARY) { saveState = true }
+                                        navController.navigate(EnbeesRoutes.INSIGHTS) {
+                                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
                                             launchSingleTop = true
                                             restoreState = true
                                         }
@@ -427,7 +432,6 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     isLoadingPlaylistTracks = isLoadingPlaylistTracks,
                                     isSearchingOnline = isSearchingOnline,
                                     onlineError = onlineError,
-                                    isYouTubeSignedIn = preferences.isYouTubeSignedIn,
                                     onSetOnlineMode = viewModel::setOnlineMode,
                                     onOnlineQueryChange = viewModel::updateOnlineQuery,
                                     onSearchOnline = { viewModel.searchOnlineMusic() },
@@ -438,24 +442,29 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                                 showNowPlaying = true
                                             }
                                         } catch (t: Throwable) {
-                                            Log.e("AurumApp", "Gagal memanggil playOnlineTrack: ${t.message}", t)
-                                            Toast.makeText(context, "Gagal memutar lagu: ${t.localizedMessage ?: "Terjadi kesalahan"}", Toast.LENGTH_SHORT).show()
+                                            Log.e("EnbeesApp", "playOnlineTrack failed: ${t.message}", t)
+                                            Toast.makeText(
+                                                context,
+                                                "Unable to play track: ${t.localizedMessage ?: "Unexpected error"}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     },
                                     onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
                                     onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist,
-                                    onOpenYouTubeLogin = viewModel::openYouTubeLoginDialog
+                                    onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary
                                 )
                             }
 
-                            composable(AurumRoutes.PLAYLISTS) {
+                            composable(EnbeesRoutes.PLAYLISTS) {
                                 PlaylistsScreen(
                                     viewModel = viewModel,
-                                    currentTrackUri = playbackState.currentTrack?.uriString,
+                                    currentTrackUri = activeTrackIdentifier,
                                     isPlaying = playbackState.isPlaying,
                                     onPlayTrack = { track, queue ->
-                                        viewModel.playTrack(track, queue)
-                                        showNowPlaying = true
+                                        viewModel.playAnyTrack(track, queue) {
+                                            showNowPlaying = true
+                                        }
                                     },
                                     onToggleFavorite = viewModel::toggleFavorite,
                                     onAddToPlaylist = { trackForPlaylistDialog = it },
@@ -464,7 +473,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                 )
                             }
 
-                            composable(AurumRoutes.EQUALIZER) {
+                            composable(EnbeesRoutes.EQUALIZER) {
                                 EqualizerScreen(
                                     eqState = eqState,
                                     presets = eqPresets,
@@ -480,7 +489,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                 )
                             }
 
-                            composable(AurumRoutes.INSIGHTS) {
+                            composable(EnbeesRoutes.INSIGHTS) {
                                 InsightsScreen(
                                     sessionListenedMs = playbackState.sessionListenedMs,
                                     todayListenedMs = todayListenedMs,
@@ -491,13 +500,14 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     onSetReminderMinutes = viewModel::setReminderMinutes,
                                     onResetSessionTimer = viewModel::resetSessionTimer,
                                     onPlayTrack = { track, queue ->
-                                        viewModel.playTrack(track, queue)
-                                        showNowPlaying = true
+                                        viewModel.playAnyTrack(track, queue) {
+                                            showNowPlaying = true
+                                        }
                                     }
                                 )
                             }
 
-                            composable(AurumRoutes.SETTINGS) {
+                            composable(EnbeesRoutes.SETTINGS) {
                                 SettingsScreen(
                                     preferences = preferences,
                                     activeTheme = activeTheme,
@@ -509,8 +519,9 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                                     onSelectUpdateChannel = viewModel::setUpdateChannel,
                                     onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                                     onCheckForUpdates = viewModel::checkForUpdates,
-                                    onOpenYouTubeLogin = viewModel::openYouTubeLoginDialog,
-                                    onClearYouTubeSession = viewModel::clearYouTubeSession
+                                    accountState = googleAccountState,
+                                    onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                                    onSignOutGoogle = viewModel::signOutGoogle
                                 )
                             }
                         }
@@ -553,8 +564,8 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                     onAddToPlaylist = { trackForPlaylistDialog = it },
                     onOpenEqualizer = {
                         showNowPlaying = false
-                        navController.navigate(AurumRoutes.EQUALIZER) {
-                            popUpTo(AurumRoutes.LIBRARY) { saveState = true }
+                        navController.navigate(EnbeesRoutes.EQUALIZER) {
+                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
                             launchSingleTop = true
                             restoreState = true
                         }
@@ -568,6 +579,12 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                     onSetSleepTimer = { viewModel.playerController.setSleepTimerMinutes(it) }
                 )
             }
+        }
+
+        if (!preferences.hasSelectedInitialLanguage) {
+            InitialLanguagePickerDialog(
+                onSelectLanguage = viewModel::selectInitialLanguage
+            )
         }
 
         if (showReminderDialog) {
@@ -584,7 +601,7 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                 track = targetTrack,
                 playlists = customPlaylists,
                 onSelectPlaylist = { pl ->
-                    viewModel.addTrackToPlaylist(pl.id, targetTrack.uriString)
+                    viewModel.addTrackToPlaylist(pl.id, targetTrack)
                     trackForPlaylistDialog = null
                 },
                 onCreateNewPlaylist = { name ->
@@ -622,16 +639,100 @@ fun AurumApp(viewModel: MainViewModel = viewModel()) {
                 onDismiss = { trackForRemoveDialog = null }
             )
         }
+    }
+    }
+}
 
-        if (showYouTubeLoginDialog) {
-            YouTubeLoginDialog(
-                isSignedIn = preferences.isYouTubeSignedIn,
-                currentAccountLabel = preferences.youtubeAccountLabel,
-                onSaveSession = viewModel::saveYouTubeSession,
-                onClearSession = viewModel::clearYouTubeSession,
-                onDismiss = viewModel::dismissYouTubeLoginDialog
+@Composable
+private fun InitialLanguagePickerDialog(
+    onSelectLanguage: (AppLanguage) -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = null,
+                tint = accents.goldAccent
             )
-        }
-    }
-    }
+        },
+        title = {
+            Text(
+                text = strings.firstLaunchLangTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                color = accents.goldSoft
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.firstLaunchLangSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val initialChoices = listOf(AppLanguage.ENGLISH, AppLanguage.INDONESIAN)
+                initialChoices.forEach { lang ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectLanguage(lang) }
+                            .testTag("initial_lang_${lang.code}"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = accents.hiResGoldBg
+                            ) {
+                                Text(
+                                    text = lang.flagBadge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accents.goldAccent,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lang.nativeName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = accents.goldSoft
+                                )
+                                Text(
+                                    text = lang.regionLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = accents.goldAccent
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {}
+    )
 }

@@ -4,18 +4,52 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TrackDao {
-    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 ORDER BY isHiRes DESC, isLossless DESC, title COLLATE NOCASE ASC")
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE isRemovedByUser = 0
+          AND folderName NOT LIKE 'ONLINE:%'
+          AND uriString NOT LIKE 'http%'
+          AND uriString NOT LIKE 'enbees://%'
+        ORDER BY isHiRes DESC, isLossless DESC, title COLLATE NOCASE ASC
+        """
+    )
     fun observeAllTracksHiResFirst(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND (isLossless = 1 OR isHiRes = 1) ORDER BY sampleRateHz DESC, bitDepth DESC, title COLLATE NOCASE ASC")
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE isRemovedByUser = 0
+          AND folderName NOT LIKE 'ONLINE:%'
+          AND uriString NOT LIKE 'http%'
+          AND uriString NOT LIKE 'enbees://%'
+          AND (isLossless = 1 OR isHiRes = 1)
+        ORDER BY sampleRateHz DESC, bitDepth DESC, title COLLATE NOCASE ASC
+        """
+    )
     fun observeHiResTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND isFavorite = 1 ORDER BY totalPlayedMs DESC, title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND isFavorite = 1 ORDER BY totalPlayedMs DESC, lastPlayedAtMs DESC, title COLLATE NOCASE ASC")
     fun observeFavoriteTracks(): Flow<List<TrackEntity>>
+
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE isRemovedByUser = 0
+          AND isFavorite = 1
+          AND (folderName LIKE 'ONLINE:%' OR uriString LIKE 'http%' OR uriString LIKE 'enbees://%')
+        ORDER BY lastPlayedAtMs DESC, totalPlayedMs DESC, title COLLATE NOCASE ASC
+        """
+    )
+    fun observeLikedOnlineTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND lastPlayedAtMs > 0 ORDER BY lastPlayedAtMs DESC LIMIT 100")
+    fun observeLast100PlayedTracks(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND totalPlayedMs > 0 ORDER BY totalPlayedMs DESC LIMIT 30")
     fun observeLongestPlayedTracks(): Flow<List<TrackEntity>>
@@ -23,7 +57,16 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND playCount > 0 ORDER BY playCount DESC, totalPlayedMs DESC LIMIT 30")
     fun observeMostPlayedTracks(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 ORDER BY dateAddedSec DESC LIMIT 30")
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE isRemovedByUser = 0
+          AND folderName NOT LIKE 'ONLINE:%'
+          AND uriString NOT LIKE 'http%'
+          AND uriString NOT LIKE 'enbees://%'
+        ORDER BY dateAddedSec DESC LIMIT 30
+        """
+    )
     fun observeRecentlyAddedTracks(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM tracks")
@@ -38,10 +81,62 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrack(track: TrackEntity)
 
-    @Query("DELETE FROM tracks WHERE isImportedSaf = 0 AND uriString NOT IN (:activeUris)")
+    @Transaction
+    suspend fun upsertOnlineTrackPreservingStats(track: TrackEntity): TrackEntity {
+        val stable = track.stableId
+        val existing = getTrackByUri(stable)
+        val normalized = if (existing != null) {
+            existing.copy(
+                title = track.title.ifBlank { existing.title },
+                artist = track.artist.ifBlank { existing.artist },
+                album = track.album.ifBlank { existing.album },
+                durationMs = if (track.durationMs > 0L) track.durationMs else existing.durationMs,
+                folderName = track.folderName.ifBlank { existing.folderName },
+                filePath = track.filePath.ifBlank { existing.filePath },
+                mimeType = track.mimeType.ifBlank { existing.mimeType },
+                formatLabel = track.formatLabel.ifBlank { existing.formatLabel },
+                sampleRateHz = if (track.sampleRateHz > 0) track.sampleRateHz else existing.sampleRateHz,
+                bitDepth = if (track.bitDepth > 0) track.bitDepth else existing.bitDepth,
+                bitrateKbps = if (track.bitrateKbps > 0) track.bitrateKbps else existing.bitrateKbps,
+                isLossless = track.isLossless || existing.isLossless,
+                isHiRes = track.isHiRes || existing.isHiRes,
+                isRemovedByUser = false,
+                canonicalUri = stable
+            )
+        } else {
+            track.copy(
+                uriString = stable,
+                canonicalUri = stable,
+                isImportedSaf = false,
+                isRemovedByUser = false,
+                dateAddedSec = if (track.dateAddedSec > 0L) track.dateAddedSec else System.currentTimeMillis() / 1000L
+            )
+        }
+        upsertTrack(normalized)
+        return normalized
+    }
+
+    @Query(
+        """
+        DELETE FROM tracks
+        WHERE isImportedSaf = 0
+          AND folderName NOT LIKE 'ONLINE:%'
+          AND uriString NOT LIKE 'http%'
+          AND uriString NOT LIKE 'enbees://%'
+          AND uriString NOT IN (:activeUris)
+        """
+    )
     suspend fun deleteRemovedMediaStoreTracks(activeUris: List<String>)
 
-    @Query("DELETE FROM tracks WHERE isImportedSaf = 0")
+    @Query(
+        """
+        DELETE FROM tracks
+        WHERE isImportedSaf = 0
+          AND folderName NOT LIKE 'ONLINE:%'
+          AND uriString NOT LIKE 'http%'
+          AND uriString NOT LIKE 'enbees://%'
+        """
+    )
     suspend fun deleteAllMediaStoreTracks()
 
     @Query("UPDATE tracks SET isFavorite = :favorite WHERE uriString = :uriString")
@@ -82,6 +177,14 @@ interface PlaylistDao {
     """)
     fun observeTracksInPlaylist(playlistId: Long): Flow<List<TrackEntity>>
 
+    @Query("""
+        SELECT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.uriString = pt.trackUri
+        WHERE pt.playlistId = :playlistId
+        ORDER BY pt.sortOrder ASC, t.title COLLATE NOCASE ASC
+    """)
+    suspend fun getTracksInPlaylist(playlistId: Long): List<TrackEntity>
+
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     fun observePlaylistTrackCount(playlistId: Long): Flow<Int>
 
@@ -96,6 +199,9 @@ interface PlaylistDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTrackToPlaylist(ref: PlaylistTrackCrossRef)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addTracksToPlaylist(refs: List<PlaylistTrackCrossRef>)
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackUri = :trackUri")
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackUri: String)

@@ -32,15 +32,14 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Search
@@ -97,7 +96,7 @@ import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 
 @Composable
 fun LibraryScreen(
@@ -136,16 +135,15 @@ fun LibraryScreen(
     isLoadingPlaylistTracks: Boolean,
     isSearchingOnline: Boolean,
     onlineError: String?,
-    isYouTubeSignedIn: Boolean = false,
     onSetOnlineMode: (Boolean) -> Unit,
     onOnlineQueryChange: (String) -> Unit,
     onSearchOnline: () -> Unit,
     onPlayOnlineTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onOpenOnlinePlaylist: (OnlinePlaylistSuggestion) -> Unit,
     onCloseOnlinePlaylist: () -> Unit,
-    onOpenYouTubeLogin: () -> Unit = {}
+    onSaveOnlinePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit = { _, _ -> }
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -351,13 +349,15 @@ fun LibraryScreen(
                 error = onlineError,
                 currentTrackUri = currentTrackUri,
                 isPlaying = isPlaying,
-                isYouTubeSignedIn = isYouTubeSignedIn,
                 onQueryChange = onOnlineQueryChange,
                 onSearch = onSearchOnline,
                 onPlayTrack = onPlayOnlineTrack,
+                onToggleFavorite = onToggleFavorite,
+                onAddToPlaylist = onAddToPlaylist,
+                onShowDetails = onShowDetails,
                 onOpenPlaylist = onOpenOnlinePlaylist,
                 onClosePlaylist = onCloseOnlinePlaylist,
-                onOpenYouTubeLogin = onOpenYouTubeLogin
+                onSavePlaylist = onSaveOnlinePlaylist
             )
             return@Column
         }
@@ -784,11 +784,11 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(displayedTracks, key = { it.uriString }) { track ->
+                items(displayedTracks, key = { it.stableId }) { track ->
                     TrackRowItem(
                         track = track,
                         isPlaying = isPlaying,
-                        isCurrentTrack = track.uriString == currentTrackUri,
+                        isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                         onPlayClick = {
                             keyboardController?.hide()
                             focusManager.clearFocus()
@@ -832,15 +832,17 @@ private fun OnlineMusicPane(
     error: String?,
     currentTrackUri: String?,
     isPlaying: Boolean,
-    isYouTubeSignedIn: Boolean,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onAddToPlaylist: (TrackEntity) -> Unit,
+    onShowDetails: (TrackEntity) -> Unit,
     onOpenPlaylist: (OnlinePlaylistSuggestion) -> Unit,
     onClosePlaylist: () -> Unit,
-    onOpenYouTubeLogin: () -> Unit
+    onSavePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -912,64 +914,7 @@ private fun OnlineMusicPane(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Compact YouTube Session Status Pill
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onOpenYouTubeLogin)
-                .testTag("youtube_session_chip"),
-            shape = RoundedCornerShape(12.dp),
-            color = if (isYouTubeSignedIn) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                width = 0.75.dp,
-                color = if (isYouTubeSignedIn) accents.goldAccent.copy(alpha = 0.55f) else accents.cardBorder
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = if (isYouTubeSignedIn) Icons.Outlined.CheckCircle else Icons.Outlined.AccountCircle,
-                    contentDescription = null,
-                    tint = accents.goldAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = if (isYouTubeSignedIn) {
-                        "Sesi YouTube aktif • Ketuk untuk kelola"
-                    } else {
-                        "Masuk sesi YouTube agar semua lagu YouTube dapat diputar"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isYouTubeSignedIn) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = accents.goldAccent
-                ) {
-                    Text(
-                        text = if (isYouTubeSignedIn) "Aktif" else "Login",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         AnimatedVisibility(visible = resolvingTrackUri != null) {
             Surface(
@@ -1124,6 +1069,9 @@ private fun OnlineMusicPane(
                                             keyboardController?.hide()
                                             focusManager.clearFocus()
                                             onOpenPlaylist(playlist)
+                                        },
+                                        onSaveClick = {
+                                            onSavePlaylist(playlist, playlist.preloadedTracks)
                                         }
                                     )
                                 }
@@ -1142,12 +1090,12 @@ private fun OnlineMusicPane(
                         )
                     }
 
-                    items(tracks, key = { it.uriString }) { track ->
+                    items(tracks, key = { it.stableId }) { track ->
                         Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                             TrackRowItem(
                                 track = track,
                                 isPlaying = isPlaying,
-                                isCurrentTrack = track.uriString == currentTrackUri,
+                                isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                                 onPlayClick = {
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
@@ -1155,11 +1103,11 @@ private fun OnlineMusicPane(
                                         onPlayTrack(track, tracks)
                                     }
                                 },
-                                onToggleFavorite = {},
-                                onAddToPlaylist = {},
-                                onShowDetails = {},
+                                onToggleFavorite = { onToggleFavorite(track) },
+                                onAddToPlaylist = { onAddToPlaylist(track) },
+                                onShowDetails = { onShowDetails(track) },
                                 isOnlineStream = true,
-                                isResolvingStream = resolvingTrackUri == track.uriString
+                                isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId
                             )
                         }
                     }
@@ -1189,11 +1137,17 @@ private fun OnlineMusicPane(
                         onPlayTrack(selectedPlaylistTracks.first(), selectedPlaylistTracks)
                     }
                 },
+                onSavePlaylist = {
+                    onSavePlaylist(selectedPlaylist, selectedPlaylistTracks)
+                },
                 onPlayTrack = { track ->
                     keyboardController?.hide()
                     focusManager.clearFocus()
                     onPlayTrack(track, selectedPlaylistTracks)
-                }
+                },
+                onToggleFavorite = onToggleFavorite,
+                onAddToPlaylist = onAddToPlaylist,
+                onShowDetails = onShowDetails
             )
         }
     }
@@ -1202,9 +1156,10 @@ private fun OnlineMusicPane(
 @Composable
 private fun OnlinePlaylistSuggestionCard(
     playlist: OnlinePlaylistSuggestion,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onSaveClick: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val context = LocalContext.current
     val strings = LocalAppStrings.current
 
@@ -1259,6 +1214,28 @@ private fun OnlinePlaylistSuggestionCard(
                         .align(Alignment.TopEnd)
                         .padding(7.dp)
                 )
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSaveClick)
+                        .testTag("save_online_playlist_${playlist.id}"),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
+                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.7f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlaylistAdd,
+                            contentDescription = strings.savePlaylistAction,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
 
             Column(
@@ -1298,9 +1275,13 @@ private fun OnlinePlaylistBottomSheetContent(
     currentTrackUri: String?,
     isPlaying: Boolean,
     onPlayAll: () -> Unit,
-    onPlayTrack: (TrackEntity) -> Unit
+    onSavePlaylist: () -> Unit,
+    onPlayTrack: (TrackEntity) -> Unit,
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onAddToPlaylist: (TrackEntity) -> Unit,
+    onShowDetails: (TrackEntity) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val context = LocalContext.current
 
@@ -1377,22 +1358,44 @@ private fun OnlinePlaylistBottomSheetContent(
             }
         }
 
-        if (tracks.isNotEmpty()) {
-            Button(
-                onClick = onPlayAll,
-                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (tracks.isNotEmpty()) {
+                Button(
+                    onClick = onPlayAll,
+                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("online_playlist_play_all")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.onlinePlayAll, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1)
+                }
+            }
+            OutlinedButton(
+                onClick = onSavePlaylist,
                 shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("online_playlist_play_all")
+                    .weight(1f)
+                    .testTag("save_online_playlist_sheet")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
+                    imageVector = Icons.Outlined.PlaylistAdd,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary
+                    tint = accents.goldAccent,
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(strings.onlinePlayAll, color = MaterialTheme.colorScheme.onPrimary)
+                Text(strings.savePlaylistAction, color = accents.goldSoft, maxLines = 1)
             }
         }
 
@@ -1447,21 +1450,21 @@ private fun OnlinePlaylistBottomSheetContent(
                     .height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.uriString}" }) { _, track ->
+                itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.stableId}" }) { _, track ->
                     TrackRowItem(
                         track = track,
                         isPlaying = isPlaying,
-                        isCurrentTrack = track.uriString == currentTrackUri,
+                        isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                         onPlayClick = {
                             runCatching {
                                 onPlayTrack(track)
                             }
                         },
-                        onToggleFavorite = {},
-                        onAddToPlaylist = {},
-                        onShowDetails = {},
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onAddToPlaylist = { onAddToPlaylist(track) },
+                        onShowDetails = { onShowDetails(track) },
                         isOnlineStream = true,
-                        isResolvingStream = resolvingTrackUri == track.uriString
+                        isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId
                     )
                 }
             }

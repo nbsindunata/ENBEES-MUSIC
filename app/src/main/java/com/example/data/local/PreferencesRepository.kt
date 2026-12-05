@@ -13,7 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.aurumDataStore: DataStore<Preferences> by preferencesDataStore(name = "aurum_settings")
+private val Context.enbeesDataStore: DataStore<Preferences> by preferencesDataStore(name = "enbees_settings")
 
 data class UserAudioPreferences(
     val darkTheme: Boolean = true,
@@ -30,16 +30,12 @@ data class UserAudioPreferences(
     val prioritizeHiResSort: Boolean = true,
     val librarySortOption: String = "QUALITY_DESC",
     val autoFetchLyrics: Boolean = true,
-    val appLanguageCode: String = "id",
+    val appLanguageCode: String = "en",
+    val hasSelectedInitialLanguage: Boolean = false,
     val updateChannel: String = "stable",
     val autoCheckUpdates: Boolean = true,
-    val lastUpdateCheckMs: Long = 0L,
-    val youtubeCookies: String = "",
-    val youtubeAccountLabel: String = ""
-) {
-    val isYouTubeSignedIn: Boolean
-        get() = com.example.data.online.YouTubeAuthHelper.hasValidYouTubeAuthCookies(youtubeCookies)
-}
+    val lastUpdateCheckMs: Long = 0L
+)
 
 class PreferencesRepository(private val context: Context) {
 
@@ -59,14 +55,13 @@ class PreferencesRepository(private val context: Context) {
         val LIBRARY_SORT_OPTION = stringPreferencesKey("library_sort_option")
         val AUTO_FETCH_LYRICS = booleanPreferencesKey("auto_fetch_lyrics")
         val APP_LANGUAGE_CODE = stringPreferencesKey("app_language_code")
+        val HAS_SELECTED_INITIAL_LANGUAGE = booleanPreferencesKey("has_selected_initial_language")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
-        val YOUTUBE_COOKIES = stringPreferencesKey("youtube_cookies")
-        val YOUTUBE_ACCOUNT_LABEL = stringPreferencesKey("youtube_account_label")
     }
 
-    val preferencesFlow: Flow<UserAudioPreferences> = context.aurumDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
         val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
         val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
             ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
@@ -88,17 +83,16 @@ class PreferencesRepository(private val context: Context) {
             prioritizeHiResSort = prioritizeHiRes,
             librarySortOption = savedSort,
             autoFetchLyrics = prefs[Keys.AUTO_FETCH_LYRICS] ?: true,
-            appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "id",
+            appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "en",
+            hasSelectedInitialLanguage = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE] ?: false,
             updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
-            youtubeCookies = prefs[Keys.YOUTUBE_COOKIES].orEmpty(),
-            youtubeAccountLabel = prefs[Keys.YOUTUBE_ACCOUNT_LABEL].orEmpty()
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
         )
     }
 
     suspend fun setDarkTheme(dark: Boolean) {
-        context.aurumDataStore.edit { prefs ->
+        context.enbeesDataStore.edit { prefs ->
             val current = com.example.ui.theme.AppThemeOption.fromKey(
                 prefs[Keys.SELECTED_THEME_ID],
                 prefs[Keys.DARK_THEME] ?: true
@@ -110,18 +104,18 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSelectedTheme(theme: com.example.ui.theme.AppThemeOption) {
-        context.aurumDataStore.edit { prefs ->
+        context.enbeesDataStore.edit { prefs ->
             prefs[Keys.SELECTED_THEME_ID] = theme.name
             prefs[Keys.DARK_THEME] = theme.isDark
         }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {
-        context.aurumDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+        context.enbeesDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
     }
 
     suspend fun setBitPerfectMode(enabled: Boolean) {
-        context.aurumDataStore.edit {
+        context.enbeesDataStore.edit {
             it[Keys.BIT_PERFECT_MODE] = enabled
             if (enabled) it[Keys.EQ_ENABLED] = false
         }
@@ -134,7 +128,7 @@ class PreferencesRepository(private val context: Context) {
         virtualizer: Int,
         preAmpDb: Float
     ) {
-        context.aurumDataStore.edit {
+        context.enbeesDataStore.edit {
             it[Keys.ACTIVE_PRESET_NAME] = presetName
             it[Keys.CUSTOM_BAND_GAINS_CSV] = bandGainsCsv
             it[Keys.BASS_BOOST_STRENGTH] = bassBoost
@@ -144,11 +138,11 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setReminderMinutes(minutes: Int) {
-        context.aurumDataStore.edit { it[Keys.REMINDER_MINUTES] = minutes }
+        context.enbeesDataStore.edit { it[Keys.REMINDER_MINUTES] = minutes }
     }
 
     suspend fun setPrioritizeHiResSort(prioritize: Boolean) {
-        context.aurumDataStore.edit {
+        context.enbeesDataStore.edit {
             it[Keys.PRIORITIZE_HIRES_SORT] = prioritize
             if (prioritize) {
                 it[Keys.LIBRARY_SORT_OPTION] = "QUALITY_DESC"
@@ -159,44 +153,39 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLibrarySortOption(optionKey: String) {
-        context.aurumDataStore.edit {
+        context.enbeesDataStore.edit {
             it[Keys.LIBRARY_SORT_OPTION] = optionKey
             it[Keys.PRIORITIZE_HIRES_SORT] = (optionKey == "QUALITY_DESC")
         }
     }
 
     suspend fun setAutoFetchLyrics(enabled: Boolean) {
-        context.aurumDataStore.edit { it[Keys.AUTO_FETCH_LYRICS] = enabled }
+        context.enbeesDataStore.edit { it[Keys.AUTO_FETCH_LYRICS] = enabled }
     }
 
     suspend fun setAppLanguageCode(code: String) {
-        context.aurumDataStore.edit { it[Keys.APP_LANGUAGE_CODE] = code }
+        context.enbeesDataStore.edit {
+            it[Keys.APP_LANGUAGE_CODE] = code
+            it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+        }
+    }
+
+    suspend fun setInitialLanguageSelected(code: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.APP_LANGUAGE_CODE] = code
+            it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+        }
     }
 
     suspend fun setUpdateChannel(channel: String) {
-        context.aurumDataStore.edit { it[Keys.UPDATE_CHANNEL] = channel }
+        context.enbeesDataStore.edit { it[Keys.UPDATE_CHANNEL] = channel }
     }
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
-        context.aurumDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+        context.enbeesDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
     }
 
     suspend fun setLastUpdateCheckMs(timestampMs: Long) {
-        context.aurumDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
-    }
-
-    suspend fun saveYouTubeSession(cookies: String, accountLabel: String) {
-        val normalized = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(cookies)
-        context.aurumDataStore.edit {
-            it[Keys.YOUTUBE_COOKIES] = normalized
-            it[Keys.YOUTUBE_ACCOUNT_LABEL] = accountLabel.trim().ifBlank { "Sesi YouTube Aktif" }
-        }
-    }
-
-    suspend fun clearYouTubeSession() {
-        context.aurumDataStore.edit {
-            it.remove(Keys.YOUTUBE_COOKIES)
-            it.remove(Keys.YOUTUBE_ACCOUNT_LABEL)
-        }
+        context.enbeesDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
     }
 }

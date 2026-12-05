@@ -105,7 +105,7 @@ enum class AppThemeOption(
 
 private data class ThemeSpec(
     val colorScheme: ColorScheme,
-    val accents: AurumAccents
+    val accents: EnbeesAccents
 )
 
 private val EspressoGoldSpec = ThemeSpec(
@@ -138,7 +138,7 @@ private val EspressoGoldSpec = ThemeSpec(
         error = WarmCrimsonError,
         errorContainer = DarkCrimsonContainer
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = ChampagneGold,
         goldSoft = WarmGoldMid,
         hiResGoldBg = HiResBadgeContainer,
@@ -178,7 +178,7 @@ private val IvoryChampagneSpec = ThemeSpec(
         outlineVariant = LatteContainerHigh,
         error = WarmCrimsonError
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = AntiqueGoldPrimary,
         goldSoft = DeepBronzeText,
         hiResGoldBg = AntiqueGoldContainerLight,
@@ -218,7 +218,7 @@ private val RosewoodQuartzSpec = ThemeSpec(
         outlineVariant = Color(0xFFE8D4DC),
         error = Color(0xFFC63D4E)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFB84A6F),
         goldSoft = Color(0xFF742442),
         hiResGoldBg = Color(0xFFF9DCE6),
@@ -259,7 +259,7 @@ private val VelvetBurgundySpec = ThemeSpec(
         error = Color(0xFFFF8993),
         errorContainer = Color(0xFF541C24)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFE091A6),
         goldSoft = Color(0xFFF6CFD9),
         hiResGoldBg = Color(0xFF3B1E2B),
@@ -300,7 +300,7 @@ private val ObsidianForgeSpec = ThemeSpec(
         error = Color(0xFFFF7A70),
         errorContainer = Color(0xFF4F1D19)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFE67A3C),
         goldSoft = Color(0xFFF5BA90),
         hiResGoldBg = Color(0xFF351F12),
@@ -341,7 +341,7 @@ private val MidnightSapphireSpec = ThemeSpec(
         error = Color(0xFFEB7B7B),
         errorContainer = Color(0xFF4D1E22)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFD6B265),
         goldSoft = Color(0xFFF2DFA8),
         hiResGoldBg = Color(0xFF242F44),
@@ -382,7 +382,7 @@ private val CrimsonOnyxSpec = ThemeSpec(
         error = Color(0xFFFF867C),
         errorContainer = Color(0xFF591B18)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFE04A5C),
         goldSoft = Color(0xFFF7B4BC),
         hiResGoldBg = Color(0xFF3B181E),
@@ -423,7 +423,7 @@ private val ChronographOliveSpec = ThemeSpec(
         error = Color(0xFFE38275),
         errorContainer = Color(0xFF4E211C)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFFC8AE5E),
         goldSoft = Color(0xFFEAE0AD),
         hiResGoldBg = Color(0xFF283327),
@@ -463,7 +463,7 @@ private val PearlSageSpec = ThemeSpec(
         outlineVariant = Color(0xFFD4DDD0),
         error = Color(0xFFB84545)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFF4E6E58),
         goldSoft = Color(0xFF273D2E),
         hiResGoldBg = Color(0xFFDCE6D8),
@@ -504,7 +504,7 @@ private val ImperialJadeSpec = ThemeSpec(
         error = Color(0xFFF08078),
         errorContainer = Color(0xFF521E1B)
     ),
-    accents = AurumAccents(
+    accents = EnbeesAccents(
         goldAccent = Color(0xFF4FC494),
         goldSoft = Color(0xFFBFEFD9),
         hiResGoldBg = Color(0xFF1A382C),
@@ -529,7 +529,7 @@ private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
 }
 
 @Immutable
-data class AurumAccents(
+data class EnbeesAccents(
     val goldAccent: Color,
     val goldSoft: Color,
     val hiResGoldBg: Color,
@@ -539,11 +539,11 @@ data class AurumAccents(
     val tributeBody: Color = SoftIvoryBody
 )
 
-val LocalAurumAccents = staticCompositionLocalOf {
+val LocalEnbeesAccents = staticCompositionLocalOf {
     EspressoGoldSpec.accents
 }
 
-val AurumShapes = Shapes(
+val EnbeesShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
@@ -552,7 +552,7 @@ val AurumShapes = Shapes(
 )
 
 @Composable
-fun AurumAudioTheme(
+fun EnbeesAudioTheme(
     themeOption: AppThemeOption = AppThemeOption.ESPRESSO_GOLD,
     darkTheme: Boolean = themeOption.isDark,
     content: @Composable () -> Unit
@@ -573,11 +573,11 @@ fun AurumAudioTheme(
         }
     }
 
-    CompositionLocalProvider(LocalAurumAccents provides spec.accents) {
+    CompositionLocalProvider(LocalEnbeesAccents provides spec.accents) {
         MaterialTheme(
             colorScheme = spec.colorScheme,
-            typography = Typography,
-            shapes = AurumShapes,
+            typography = typographyForTheme(themeOption),
+            shapes = EnbeesShapes,
             content = content
         )
     }

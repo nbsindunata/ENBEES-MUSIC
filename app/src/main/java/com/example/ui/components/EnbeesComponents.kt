@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +81,7 @@ import com.example.ui.formatListeningDurationReadable
 import com.example.ui.formatSampleRateKhz
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 
 @Composable
 fun AlbumArtImage(
@@ -87,7 +89,7 @@ fun AlbumArtImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val context = LocalContext.current
     val remoteArtUrl = remember(track?.filePath) {
         track?.filePath?.takeIf { it.startsWith("http", ignoreCase = true) }
@@ -117,13 +119,13 @@ fun AlbumArtImage(
                     .data(imageModel)
                     .crossfade(true)
                     .build(),
-                contentDescription = track?.album ?: "Sampul Album",
+                contentDescription = track?.album ?: "Album Art",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 error = {
                     Image(
                         painter = painterResource(id = R.drawable.img_default_album_art),
-                        contentDescription = track?.title ?: "Sampul Album",
+                        contentDescription = track?.title ?: "Album Art",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -140,7 +142,7 @@ fun AlbumArtImage(
         } else {
             Image(
                 painter = painterResource(id = R.drawable.img_default_album_art),
-                contentDescription = track?.title ?: "Sampul Album",
+                contentDescription = track?.title ?: "Album Art",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -153,7 +155,7 @@ fun FormatSpecBadge(
     track: TrackEntity,
     modifier: Modifier = Modifier
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val isHighTier = track.isHiRes || track.isLossless
     val label = when {
         track.isHiRes -> "HI-RES ${track.formatLabel}"
@@ -189,19 +191,22 @@ fun TrackRowItem(
     subtitleOverride: String? = null,
     onEditTags: (() -> Unit)? = null,
     onRemoveFromList: (() -> Unit)? = null,
-    isOnlineStream: Boolean = false,
+    isOnlineStream: Boolean = track.isOnlineStream,
     isResolvingStream: Boolean = false
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val onlinePlatform = remember(track.folderName) {
+        if (isOnlineStream) OnlinePlatform.fromTrack(track) else null
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onPlayClick)
-            .testTag("track_item_${track.uriString.hashCode()}"),
+            .testTag("track_item_${track.stableId.hashCode()}"),
         shape = RoundedCornerShape(16.dp),
         color = if (isCurrentTrack) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -216,16 +221,30 @@ fun TrackRowItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                 AlbumArtImage(
                     track = track,
                     modifier = Modifier.size(52.dp),
                     cornerRadius = 12.dp
                 )
-                if (isCurrentTrack) {
+                if (isResolvingStream) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = accents.goldAccent
+                        )
+                    }
+                } else if (isCurrentTrack) {
                     Box(
                         modifier = Modifier
                             .size(52.dp)
@@ -235,15 +254,24 @@ fun TrackRowItem(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = "Sedang diputar",
+                            contentDescription = "Playing",
                             tint = accents.goldAccent,
                             modifier = Modifier.size(24.dp)
                         )
                     }
                 }
+                if (onlinePlatform != null && !isResolvingStream) {
+                    PlatformAppIconBadge(
+                        platform = onlinePlatform,
+                        size = 20.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -299,126 +327,91 @@ fun TrackRowItem(
                 }
             }
 
-            if (isOnlineStream) {
-                val onlinePlatform = remember(track.folderName) { OnlinePlatform.fromTrack(track) }
-                Spacer(modifier = Modifier.width(10.dp))
-                if (isResolvingStream) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp,
-                        color = accents.goldAccent
-                    )
-                } else if (onlinePlatform != null) {
-                    PlatformAppIconBadge(
-                        platform = onlinePlatform,
-                        size = 28.dp
-                    )
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = accents.goldAccent.copy(alpha = if (isCurrentTrack) 0.25f else 0.14f),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isCurrentTrack && isPlaying) {
-                                    Icons.Filled.Pause
-                                } else {
-                                    Icons.Filled.PlayArrow
-                                },
-                                contentDescription = strings.play,
-                                tint = accents.goldAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
+            // Favorite heart button for all tracks (local & online)
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("fav_button_${track.stableId.hashCode()}")
+            ) {
+                Icon(
+                    imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Quick "+" Add to Playlist button on EVERY offline & online search/library row
+            IconButton(
+                onClick = onAddToPlaylist,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("add_to_playlist_${track.stableId.hashCode()}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PlaylistAdd,
+                    contentDescription = strings.addToPlaylist,
+                    tint = accents.goldSoft
+                )
+            }
+
+            Box {
                 IconButton(
-                    onClick = onToggleFavorite,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("fav_button_${track.uriString.hashCode()}")
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (track.isFavorite) "Hapus dari Favorit" else "Tandai Favorit",
-                        tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Track options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                if (onRemoveFromList != null) {
-                    IconButton(
-                        onClick = onRemoveFromList,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("remove_button_${track.uriString.hashCode()}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Hapus lagu dari daftar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = "Opsi lagu",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(strings.addToPlaylist) },
+                        leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onAddToPlaylist()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.audioTechDetails) },
+                        leadingIcon = { Icon(Icons.Outlined.Headphones, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onShowDetails()
+                        }
+                    )
+                    if (onEditTags != null && !isOnlineStream) {
                         DropdownMenuItem(
-                            text = { Text(strings.addToPlaylist) },
-                            leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
+                            text = { Text(strings.editTrackInfo) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
-                                onAddToPlaylist()
+                                onEditTags()
                             }
                         )
+                    }
+                    if (onRemoveFromList != null) {
                         DropdownMenuItem(
-                            text = { Text(strings.audioTechDetails) },
-                            leadingIcon = { Icon(Icons.Outlined.Headphones, contentDescription = null) },
+                            text = { Text(strings.removeFromList) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
                             onClick = {
                                 menuExpanded = false
-                                onShowDetails()
-                            }
+                                onRemoveFromList()
+                            },
+                            modifier = Modifier.testTag("remove_button_${track.stableId.hashCode()}")
                         )
-                        if (onEditTags != null) {
-                            DropdownMenuItem(
-                                text = { Text(strings.editTrackInfo) },
-                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onEditTags()
-                                }
-                            )
-                        }
-                        if (onRemoveFromList != null) {
-                            DropdownMenuItem(
-                                text = { Text(strings.removeFromList) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Outlined.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onRemoveFromList()
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -437,7 +430,8 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val progress by animateFloatAsState(targetValue = rawProgress, label = "mini_progress")
 
@@ -502,7 +496,7 @@ fun MiniPlayerBar(
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                        contentDescription = if (isPlaying) strings.pause else strings.play,
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
                 }
@@ -517,7 +511,7 @@ fun MiniPlayerBar(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
-                        contentDescription = "Lagu berikutnya",
+                        contentDescription = strings.next,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -542,7 +536,8 @@ fun ListeningReminderDialog(
     onPauseAndRest: () -> Unit,
     onContinueListening: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onContinueListening,
         icon = {
@@ -555,18 +550,18 @@ fun ListeningReminderDialog(
         },
         title = {
             Text(
-                text = "Pengingat Durasi Mendengarkan",
+                text = strings.reminderTitle,
                 style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Anda telah memutar musik selama ${formatListeningDurationReadable(sessionMs)} pada sesi ini (batas pengingat: $reminderMinutes menit).",
+                    text = "Listening duration: ${formatListeningDurationReadable(sessionMs)} ($reminderMinutes min limit).",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = "Mengistirahatkan telinga sejenak menjaga kepekaan pendengaran untuk menikmati detail audio Hi-Res.",
+                    text = "Resting your ears helps preserve sensitivity for subtle Hi-Res audio details.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -578,7 +573,7 @@ fun ListeningReminderDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                 modifier = Modifier.testTag("reminder_pause_button")
             ) {
-                Text("Jeda & Istirahat", color = MaterialTheme.colorScheme.onPrimary)
+                Text(strings.pause, color = MaterialTheme.colorScheme.onPrimary)
             }
         },
         dismissButton = {
@@ -586,7 +581,7 @@ fun ListeningReminderDialog(
                 onClick = onContinueListening,
                 modifier = Modifier.testTag("reminder_continue_button")
             ) {
-                Text("Lanjut Putar")
+                Text(strings.play)
             }
         }
     )
@@ -600,6 +595,7 @@ fun AddToPlaylistDialog(
     onCreateNewPlaylist: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var creatingNew by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
 
@@ -607,7 +603,7 @@ fun AddToPlaylistDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Tambah ke Daftar Putar",
+                text = strings.addToPlaylist,
                 style = MaterialTheme.typography.headlineSmall
             )
         },
@@ -622,16 +618,16 @@ fun AddToPlaylistDialog(
                 )
 
                 if (creatingNew) {
-                    androidx.compose.material3.OutlinedTextField(
+                    OutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
-                        label = { Text("Nama daftar putar baru") },
+                        label = { Text(strings.playlistNameLabel) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else if (playlists.isEmpty()) {
                     Text(
-                        text = "Belum ada daftar putar kustom. Buat daftar putar baru di bawah.",
+                        text = strings.noCustomPlaylistDesc,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -675,17 +671,17 @@ fun AddToPlaylistDialog(
                         }
                     }
                 ) {
-                    Text("Simpan")
+                    Text(strings.save)
                 }
             } else {
                 TextButton(onClick = { creatingNew = true }) {
-                    Text("+ Daftar Putar Baru")
+                    Text("+ ${strings.newPlaylistTitle}")
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Tutup")
+                Text(strings.close)
             }
         }
     )
@@ -696,34 +692,39 @@ fun AudioDetailsDialog(
     track: TrackEntity,
     onDismiss: () -> Unit
 ) {
-    val sizeMb = String.format("%.2f MB", track.fileSizeBytes / (1024.0 * 1024.0))
+    val strings = LocalAppStrings.current
+    val sizeLabel = if (track.isOnlineStream || track.fileSizeBytes <= 0L) {
+        OnlinePlatform.fromTrack(track)?.displayName ?: "Online Stream"
+    } else {
+        String.format("%.2f MB", track.fileSizeBytes / (1024.0 * 1024.0))
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Spesifikasi Audio Hi-Res",
+                text = strings.audioTechDetails,
                 style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailRow("Judul", track.title)
-                DetailRow("Artis", track.artist)
+                DetailRow("Title", track.title)
+                DetailRow("Artist", track.artist)
                 DetailRow("Album", track.album)
                 DetailRow("Format", track.formatLabel + if (track.isHiRes) " (Hi-Res)" else if (track.isLossless) " (Lossless)" else "")
                 DetailRow("Sample Rate", formatSampleRateKhz(track.sampleRateHz))
                 if (track.bitDepth > 0) DetailRow("Bit Depth", "${track.bitDepth}-bit")
                 if (track.bitrateKbps > 0) DetailRow("Bitrate", "${track.bitrateKbps} kbps")
-                DetailRow("Channel", if (track.channels == 1) "Mono" else "Stereo (${track.channels}ch)")
-                DetailRow("Ukuran File", sizeMb)
-                DetailRow("Folder", track.folderName)
-                DetailRow("Total Diputar", formatListeningDurationReadable(track.totalPlayedMs))
-                DetailRow("Jumlah Putar", "${track.playCount}x")
+                DetailRow("Channels", if (track.channels == 1) "Mono" else "Stereo (${track.channels}ch)")
+                DetailRow(if (track.isOnlineStream) "Source" else "File Size", sizeLabel)
+                DetailRow("Folder / Platform", track.folderName)
+                DetailRow("Total Played", formatListeningDurationReadable(track.totalPlayedMs))
+                DetailRow("Play Count", "${track.playCount}x")
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Tutup")
+                Text(strings.close)
             }
         }
     )
@@ -757,7 +758,8 @@ fun EditTrackTagsDialog(
     onSave: (title: String, artist: String, album: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     var title by remember(track.uriString) { mutableStateOf(track.title) }
     var artist by remember(track.uriString) {
         mutableStateOf(if (track.artist == "Artis Tidak Diketahui") "" else track.artist)
@@ -768,33 +770,33 @@ fun EditTrackTagsDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Edit Info Lagu",
+                text = strings.editTrackInfo,
                 style = MaterialTheme.typography.headlineSmall
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "File tanpa tag ID3/Vorbis (seperti WAV mentah) dapat dilengkapi secara manual agar mudah dicari dan akurat saat mengambil lirik online.",
+                    text = "Update title, artist, or album tags for better library organization and accurate online lyrics matching.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Judul Lagu") },
+                    label = { Text("Title") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = artist,
                     onValueChange = { artist = it },
-                    label = { Text("Nama Artis") },
-                    placeholder = { Text("Contoh: Tulus, NIKI, Adele") },
+                    label = { Text("Artist") },
+                    placeholder = { Text("e.g. Tulus, NIKI, Adele") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = album,
                     onValueChange = { album = it },
                     label = { Text("Album") },
@@ -808,12 +810,12 @@ fun EditTrackTagsDialog(
                 onClick = { onSave(title, artist, album) },
                 colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
             ) {
-                Text("Simpan", color = MaterialTheme.colorScheme.onPrimary)
+                Text(strings.save, color = MaterialTheme.colorScheme.onPrimary)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal")
+                Text(strings.cancel)
             }
         }
     )

@@ -32,8 +32,19 @@ data class TrackEntity(
     val lastPlayedAtMs: Long = 0L,
     val isImportedSaf: Boolean = false,
     val hasCustomTags: Boolean = false,
-    val isRemovedByUser: Boolean = false
-)
+    val isRemovedByUser: Boolean = false,
+    val canonicalUri: String = ""
+) {
+    val stableId: String
+        get() = canonicalUri.ifBlank { uriString }
+
+    val isOnlineStream: Boolean
+        get() = folderName.startsWith("ONLINE:", ignoreCase = true) ||
+            uriString.startsWith("http", ignoreCase = true) ||
+            uriString.startsWith("enbees://", ignoreCase = true) ||
+            canonicalUri.startsWith("enbees://", ignoreCase = true) ||
+            canonicalUri.startsWith("http", ignoreCase = true)
+}
 
 @Entity(tableName = "playlists")
 data class PlaylistEntity(

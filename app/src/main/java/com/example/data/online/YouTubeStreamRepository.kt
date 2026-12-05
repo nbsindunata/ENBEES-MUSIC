@@ -220,7 +220,14 @@ class YouTubeStreamRepository(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                android.util.Log.e("YouTubeStreamRepo", "extractBestAudioStream error: ${t.message}", t)
+                if (t is ExtractionException) {
+                    android.util.Log.w(
+                        "YouTubeStreamRepo",
+                        "extractBestAudioStream recoverable (${t.javaClass.simpleName}): ${t.message}"
+                    )
+                } else {
+                    android.util.Log.e("YouTubeStreamRepo", "extractBestAudioStream error: ${t.message}", t)
+                }
                 Result.failure(IllegalStateException(toFriendlyErrorMessage(t, isSearch = false), t))
             }
         }
@@ -551,9 +558,9 @@ class YouTubeStreamRepository(
                         msg.contains("login", ignoreCase = true) ||
                         msg.contains("confirm", ignoreCase = true)
                     ) {
-                        "YouTube memerlukan sesi login akun untuk melewati verifikasi anti-bot. Masuk lewat tombol Login YouTube, lalu putar ulang."
+                        "YouTube temporarily requested verification. Switching to alternate stream recovery..."
                     } else {
-                        "Video YouTube tidak tersedia atau telah dihapus."
+                        "YouTube video is unavailable or removed."
                     }
                 }
                 is ReCaptchaException ->

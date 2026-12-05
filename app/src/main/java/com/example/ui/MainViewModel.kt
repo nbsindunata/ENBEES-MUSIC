@@ -1,13 +1,14 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.AurumDatabase
 import com.example.data.local.DailyListeningEntity
+import com.example.data.local.EnbeesDatabase
 import com.example.data.local.EqPresetEntity
 import com.example.data.local.LyricsEntity
 import com.example.data.local.PlaylistEntity
@@ -18,19 +19,22 @@ import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LyricsFetchResult
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.online.GoogleAccountState
+import com.example.data.online.GoogleAuthManager
 import com.example.data.online.OnlineMusicRepository
 import com.example.data.online.OnlinePlaylistSuggestion
+import com.example.data.online.YouTubeStreamRepository
 import com.example.data.scanner.MusicLibraryScanner
-import com.example.player.AurumPlayerController
+import com.example.player.EnbeesPlayerController
 import com.example.player.EqualizerManager
 import com.example.player.EqualizerUiState
 import com.example.player.PlaybackUiState
 import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.stringsFor
 import com.example.ui.theme.AppThemeOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,11 +59,11 @@ import java.util.Locale
 import kotlin.math.abs
 
 enum class LibraryFilterTab(val label: String) {
-    ALL("Semua"),
+    ALL("All"),
     HIRES("Hi-Res"),
-    ALBUMS("Album"),
-    ARTISTS("Artis"),
-    FOLDERS("Folder")
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    FOLDERS("Folders")
 }
 
 enum class LibrarySortOption {
@@ -79,11 +84,13 @@ enum class LibrarySortOption {
 }
 
 enum class SmartPlaylistType(val title: String, val subtitle: String) {
-    LONGEST_PLAYED("Paling Lama Diputar", "Favorit berdasarkan total durasi dengar"),
-    HIRES_MASTER("Hi-Res & Lossless", "FLAC, WAV, ALAC kualitas studio"),
-    FAVORITES("Koleksi Favorit", "Lagu yang Anda tandai suka"),
-    MOST_PLAYED("Sering Diputar", "Urutan frekuensi pemutaran terbanyak"),
-    RECENTLY_ADDED("Baru Disinkronkan", "Tambahan terbaru di pustaka")
+    HISTORY_100("Last 100 Played", "Your 100 most recently played local & online tracks"),
+    LIKED_ONLINE("Liked Online Songs", "Your favorite online streaming collection"),
+    LONGEST_PLAYED("Longest Played", "Favorites ranked by total listening time"),
+    HIRES_MASTER("Hi-Res & Lossless", "Studio-grade FLAC, WAV, ALAC audio"),
+    FAVORITES("Favorites", "Tracks you have hearted"),
+    MOST_PLAYED("Most Played", "Ordered by playback frequency"),
+    RECENTLY_ADDED("Recently Synced", "Newest additions to your local library")
 }
 
 sealed interface LyricsUiStatus {
@@ -101,7 +108,7 @@ sealed interface UpdateCheckStatus {
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val db = AurumDatabase.getInstance(application)
+    private val db = EnbeesDatabase.getInstance(application)
     private val trackDao = db.trackDao()
     private val playlistDao = db.playlistDao()
     private val lyricsDao = db.lyricsDao()
@@ -112,8 +119,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = MusicLibraryScanner(application, trackDao)
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
     private val onlineMusicRepository = OnlineMusicRepository(application)
-    val playerController = AurumPlayerController(application, trackDao, dailyListeningDao, viewModelScope)
+    val googleAuthManager = GoogleAuthManager(application)
+
+    private var autoPlaySimilarJob: Job? = null
+    private var streamHealingJob: Job? = null
+
+    val playerController: EnbeesPlayerController = EnbeesPlayerController(
+        context = application,
+        trackDao = trackDao,
+        dailyListeningDao = dailyListeningDao,
+        scope = viewModelScope,
+        onOnlineQueueEnded = { finishedTrack -> handleOnlineQueueEnded(finishedTrack) },
+        onRequestStreamHealing = { track, resumePos, errCode, errMsg ->
+            handleRequestStreamHealing(track, resumePos, errCode, errMsg)
+        }
+    )
     val equalizerManager = EqualizerManager(equalizerDao, preferencesRepository, viewModelScope)
+
+    val googleAccountState: StateFlow<GoogleAccountState> = googleAuthManager.accountState
 
     private var observerStarted = false
 
@@ -138,8 +161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _onlineQuery = MutableStateFlow("")
     val onlineQuery: StateFlow<String> = _onlineQuery.asStateFlow()
 
-    private val _onlineTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
-    val onlineTracks: StateFlow<List<TrackEntity>> = _onlineTracks.asStateFlow()
+    private val _rawOnlineTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
 
     private val _onlinePlaylists = MutableStateFlow<List<OnlinePlaylistSuggestion>>(emptyList())
     val onlinePlaylists: StateFlow<List<OnlinePlaylistSuggestion>> = _onlinePlaylists.asStateFlow()
@@ -150,8 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedOnlinePlaylist = MutableStateFlow<OnlinePlaylistSuggestion?>(null)
     val selectedOnlinePlaylist: StateFlow<OnlinePlaylistSuggestion?> = _selectedOnlinePlaylist.asStateFlow()
 
-    private val _selectedPlaylistTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
-    val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = _selectedPlaylistTracks.asStateFlow()
+    private val _rawSelectedPlaylistTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
 
     private val _isLoadingPlaylistTracks = MutableStateFlow(false)
     val isLoadingPlaylistTracks: StateFlow<Boolean> = _isLoadingPlaylistTracks.asStateFlow()
@@ -179,9 +200,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateCheckStatus = MutableStateFlow<UpdateCheckStatus>(UpdateCheckStatus.Idle)
     val updateCheckStatus: StateFlow<UpdateCheckStatus> = _updateCheckStatus.asStateFlow()
 
-    private val _showYouTubeLoginDialog = MutableStateFlow(false)
-    val showYouTubeLoginDialog: StateFlow<Boolean> = _showYouTubeLoginDialog.asStateFlow()
-
     val preferences: StateFlow<UserAudioPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserAudioPreferences())
 
@@ -201,20 +219,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteTracks: StateFlow<List<TrackEntity>> = trackDao.observeFavoriteTracks()
-        .map { deduplicateTracks(it) }
+        .map { list -> list.distinctBy { it.stableId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val likedOnlineTracks: StateFlow<List<TrackEntity>> = trackDao.observeLikedOnlineTracks()
+        .map { list -> list.distinctBy { it.stableId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val last100PlayedTracks: StateFlow<List<TrackEntity>> = trackDao.observeLast100PlayedTracks()
+        .map { list -> list.distinctBy { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val longestPlayedTracks: StateFlow<List<TrackEntity>> = trackDao.observeLongestPlayedTracks()
-        .map { deduplicateTracks(it) }
+        .map { list -> list.distinctBy { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val mostPlayedTracks: StateFlow<List<TrackEntity>> = trackDao.observeMostPlayedTracks()
-        .map { deduplicateTracks(it) }
+        .map { list -> list.distinctBy { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyAddedTracks: StateFlow<List<TrackEntity>> = trackDao.observeRecentlyAddedTracks()
         .map { deduplicateTracks(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val favoriteStableIds: StateFlow<Set<String>> = favoriteTracks
+        .map { list -> list.mapTo(HashSet()) { it.stableId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val onlineTracks: StateFlow<List<TrackEntity>> = combine(_rawOnlineTracks, favoriteStableIds) { list, favIds ->
+        list.map { track ->
+            val fav = track.stableId in favIds
+            if (track.isFavorite == fav) track else track.copy(isFavorite = fav)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = combine(_rawSelectedPlaylistTracks, favoriteStableIds) { list, favIds ->
+        list.map { track ->
+            val fav = track.stableId in favIds
+            if (track.isFavorite == fav) track else track.copy(isFavorite = fav)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredTracks: StateFlow<List<TrackEntity>> = combine(
         allTracks,
@@ -267,18 +311,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerController.connect()
         observeListeningReminder()
         observeAutoFetchLyrics()
-        observeYouTubeSession()
     }
 
-    private fun observeYouTubeSession() {
-        viewModelScope.launch {
-            preferences
-                .map { it.youtubeCookies }
-                .distinctUntilChanged()
-                .collectLatest { cookies ->
-                    onlineMusicRepository.sessionYouTubeCookies = cookies.ifBlank { null }
+    private fun handleOnlineQueueEnded(finishedTrack: TrackEntity) {
+        autoPlaySimilarJob?.cancel()
+        autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val recentIds = last100PlayedTracks.value
+                    .take(30)
+                    .mapTo(HashSet()) { it.stableId }
+                val similar = onlineMusicRepository.findSimilarOnlineTrack(
+                    finishedTrack = finishedTrack,
+                    recentlyPlayedStableIds = recentIds
+                )
+                if (similar != null) {
+                    val isFav = similar.stableId in favoriteStableIds.value
+                    val readyTrack = similar.copy(isFavorite = isFav)
+                    withContext(Dispatchers.Main) {
+                        playTrack(readyTrack, listOf(readyTrack))
+                        val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+                        _statusBanner.value = String.format(
+                            strings.autoPlaySimilarHint,
+                            "${readyTrack.title} • ${readyTrack.artist}"
+                        )
+                    }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w("MainViewModel", "Auto-play similar track skipped: ${t.message}")
+            }
         }
+    }
+
+    private fun handleRequestStreamHealing(
+        track: TrackEntity,
+        resumePositionMs: Long,
+        errorCode: Int,
+        errorMessage: String?
+    ): Boolean {
+        val videoId = YouTubeStreamRepository.extractVideoIdFromUrl(track.stableId) ?: track.stableId
+        if (!onlineMusicRepository.selfHealingEngine.canAttemptAutoHeal(videoId, maxAttempts = 3)) {
+            return false
+        }
+        streamHealingJob?.cancel()
+        streamHealingJob = viewModelScope.launch(Dispatchers.IO) {
+            val lang = AppLanguage.fromCode(preferences.value.appLanguageCode)
+            val strings = stringsFor(lang)
+            val healedResult = onlineMusicRepository.healFailedOnlineTrack(
+                track = track,
+                errorCode = errorCode,
+                errorMessage = errorMessage
+            )
+            withContext(Dispatchers.Main) {
+                healedResult.onSuccess { healed ->
+                    val syncedFav = healed.copy(isFavorite = healed.stableId in favoriteStableIds.value)
+                    playerController.replaceHealedCurrentTrack(syncedFav, resumePositionMs)
+                    _statusBanner.value = strings.selfHealingStreamHint
+                }.onFailure { err ->
+                    playerController.setSelfHealingStatus(
+                        healing = false,
+                        errorMessage = err.localizedMessage ?: errorMessage ?: "Unable to recover stream."
+                    )
+                }
+            }
+        }
+        return true
     }
 
     private fun observeAutoFetchLyrics() {
@@ -293,8 +391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
-                val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
-                    track.folderName.startsWith("ONLINE:", ignoreCase = true)
+                val isOnlineTrack = track.isOnlineStream
 
                 if (!isOnlineTrack && !autoEnabled) {
                     _isAutoFetchingLyrics.value = false
@@ -503,7 +600,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!observerStarted) {
                 observerStarted = true
                 scanner.startAutoSyncObserver(viewModelScope) { count ->
-                    _statusBanner.value = "Sinkronisasi otomatis: $count lagu terdeteksi"
+                    _statusBanner.value = if (AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN) {
+                        "Sinkronisasi otomatis: $count lagu terdeteksi"
+                    } else {
+                        "Auto-sync: $count tracks detected"
+                    }
                 }
             }
             syncLibrary()
@@ -516,10 +617,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSyncing.value = true
             val count = scanner.syncMediaStoreLibrary()
             _isSyncing.value = false
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
             _statusBanner.value = if (count > 0) {
-                "Pustaka tersinkronisasi: $count file audio"
+                if (isId) "Pustaka tersinkronisasi: $count file audio" else "Library synced: $count audio files"
             } else {
-                "Belum ada file di MediaStore. Gunakan Impor Audio untuk memilih FLAC/WAV."
+                if (isId) "Belum ada file di MediaStore. Gunakan Impor untuk memilih FLAC/WAV."
+                else "No local audio found yet. Tap Import to add FLAC/WAV files."
             }
         }
     }
@@ -531,7 +634,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val importedCount = scanner.importSafAudioUris(uris)
             _isSyncing.value = false
             if (importedCount > 0) {
-                _statusBanner.value = "$importedCount file audio Hi-Res/lokal ditambahkan"
+                val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+                _statusBanner.value = if (isId) {
+                    "$importedCount file audio Hi-Res/lokal ditambahkan"
+                } else {
+                    "$importedCount Hi-Res/local audio files added"
+                }
             }
         }
     }
@@ -546,7 +654,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOnlineMode(enabled: Boolean) {
         _isOnlineMode.value = enabled
-        if (enabled && _onlineTracks.value.isEmpty() && !_isSearchingOnline.value) {
+        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value) {
             searchOnlineMusic(_onlineQuery.value)
         }
     }
@@ -564,28 +672,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val res = onlineMusicRepository.searchUnified(query)
                 res.onSuccess { bundle ->
-                    _onlineTracks.value = bundle.tracks
+                    _rawOnlineTracks.value = bundle.tracks
                     _onlinePlaylists.value = bundle.playlists
                     if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty()) {
-                        _onlineError.value = "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
+                        val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+                        _onlineError.value = if (isId) {
+                            "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
+                        } else {
+                            "No matching tracks found for \"$query\". Try another keyword."
+                        }
                     }
                 }.onFailure { err ->
-                    _onlineError.value = err.localizedMessage ?: "Gagal memuat musik online. Periksa koneksi internet Anda."
+                    _onlineError.value = err.localizedMessage ?: "Failed to load online music. Check your connection."
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                _onlineError.value = t.localizedMessage ?: "Terjadi kendala jaringan saat mencari musik online."
+                _onlineError.value = t.localizedMessage ?: "Network error while searching online music."
             } finally {
                 _isSearchingOnline.value = false
             }
         }
     }
 
+    fun playAnyTrack(
+        track: TrackEntity,
+        queue: List<TrackEntity> = filteredTracks.value,
+        onReadyToPlay: () -> Unit = {}
+    ) {
+        if (track.isOnlineStream) {
+            playOnlineTrack(track, queue, onReadyToPlay)
+        } else {
+            playTrack(track, queue)
+            onReadyToPlay()
+        }
+    }
+
     fun playOnlineTrack(
         track: TrackEntity,
-        queue: List<TrackEntity> = _onlineTracks.value,
-        onReadyToPlay: () -> Unit
+        queue: List<TrackEntity> = onlineTracks.value,
+        onReadyToPlay: () -> Unit = {}
     ) {
         if (_resolvingOnlineTrackUri.value != null) return
         viewModelScope.launch(Dispatchers.Main) {
@@ -595,23 +721,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _resolvingOnlineTrackUri.value = track.uriString
             }
             try {
-                // Background stream extraction safely isolated on Dispatchers.IO
                 val result = withContext(Dispatchers.IO) {
                     try {
                         onlineMusicRepository.resolvePlayableQueue(track, queue)
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
-                        Log.e("MainViewModel", "Gagal ekstraksi antrean online: ${t.message}", t)
+                        Log.e("MainViewModel", "Online queue extraction failed: ${t.message}", t)
                         Result.failure(t)
                     }
                 }
 
-                // Explicitly switch back to Dispatchers.Main before accessing Media3 ExoPlayer
                 withContext(Dispatchers.Main) {
                     result.onSuccess { (resolvedTrack, resolvedQueue) ->
                         try {
-                            playTrack(resolvedTrack, resolvedQueue)
+                            val favIds = favoriteStableIds.value
+                            val syncedTrack = resolvedTrack.copy(isFavorite = resolvedTrack.stableId in favIds)
+                            val syncedQueue = resolvedQueue.map { q ->
+                                val isFav = q.stableId in favIds
+                                if (q.isFavorite == isFav) q else q.copy(isFavorite = isFav)
+                            }
+                            playTrack(syncedTrack, syncedQueue)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
                             preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
@@ -621,42 +751,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         queue = queue
                                     ) { nextResolved ->
                                         withContext(Dispatchers.Main) {
-                                            playerController.appendResolvedTrackIfMissing(nextResolved)
+                                            playerController.appendResolvedTrackIfMissing(
+                                                nextResolved.copy(isFavorite = nextResolved.stableId in favoriteStableIds.value)
+                                            )
                                         }
                                     }
                                 } catch (e: Throwable) {
-                                    Log.w("MainViewModel", "Pre-resolve antrean lagu berikutnya gagal: ${e.message}")
+                                    Log.w("MainViewModel", "Pre-resolve upcoming failed: ${e.message}")
                                 }
                             }
                         } catch (t: Throwable) {
-                            Log.e("MainViewModel", "Gagal memutar di ExoPlayer: ${t.message}", t)
-                            val errorMsg = "Gagal memulai pemutar audio: ${t.localizedMessage ?: "Kesalahan pemutar"}"
+                            Log.e("MainViewModel", "ExoPlayer failed to start: ${t.message}", t)
+                            val errorMsg = "Unable to start audio player: ${t.localizedMessage ?: "Player error"}"
                             _statusBanner.value = errorMsg
                             Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
                         }
                     }.onFailure { err ->
-                        Log.e("MainViewModel", "Ekstraksi stream audio online gagal: ${err.message}", err)
+                        Log.w("MainViewModel", "Online stream unavailable: ${err.message}")
                         val msg = err.localizedMessage
-                            ?: "Gagal memutar audio online. Silakan pilih lagu lain."
+                            ?: "Unable to play this online track. Please try another result."
                         _statusBanner.value = msg
                         Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
-                        val isYouTubeTrack = track.uriString.startsWith("enbees://youtube/", ignoreCase = true) ||
-                            track.folderName.equals("ONLINE:YOUTUBE", ignoreCase = true)
-                        if (isYouTubeTrack &&
-                            !preferences.value.isYouTubeSignedIn &&
-                            (msg.contains("login", ignoreCase = true) ||
-                                msg.contains("bot", ignoreCase = true) ||
-                                msg.contains("verifikasi", ignoreCase = true))
-                        ) {
-                            _showYouTubeLoginDialog.value = true
-                        }
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.e("MainViewModel", "Kesalahan tidak terduga pada playOnlineTrack: ${t.message}", t)
-                val msg = t.localizedMessage ?: "Terjadi kendala jaringan saat memuat stream audio."
+                Log.e("MainViewModel", "Unexpected error in playOnlineTrack: ${t.message}", t)
+                val msg = t.localizedMessage ?: "Network issue while loading stream."
                 _statusBanner.value = msg
                 Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
             } finally {
@@ -667,7 +789,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openOnlinePlaylist(playlist: OnlinePlaylistSuggestion) {
         _selectedOnlinePlaylist.value = playlist
-        _selectedPlaylistTracks.value = playlist.preloadedTracks
+        _rawSelectedPlaylistTracks.value = playlist.preloadedTracks
         if (playlist.preloadedTracks.isNotEmpty()) {
             _isLoadingPlaylistTracks.value = false
             return
@@ -677,17 +799,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = onlineMusicRepository.loadPlaylistTracks(playlist)
             _isLoadingPlaylistTracks.value = false
             res.onSuccess { tracks ->
-                _selectedPlaylistTracks.value = tracks
+                _rawSelectedPlaylistTracks.value = tracks
             }.onFailure {
-                _selectedPlaylistTracks.value = emptyList()
+                _rawSelectedPlaylistTracks.value = emptyList()
             }
         }
     }
 
     fun closeOnlinePlaylist() {
         _selectedOnlinePlaylist.value = null
-        _selectedPlaylistTracks.value = emptyList()
+        _rawSelectedPlaylistTracks.value = emptyList()
         _isLoadingPlaylistTracks.value = false
+    }
+
+    fun saveOnlinePlaylistToLibrary(
+        playlist: OnlinePlaylistSuggestion,
+        loadedTracks: List<TrackEntity> = emptyList()
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sourceTracks = when {
+                loadedTracks.isNotEmpty() -> loadedTracks
+                playlist.preloadedTracks.isNotEmpty() -> playlist.preloadedTracks
+                else -> onlineMusicRepository.loadPlaylistTracks(playlist).getOrDefault(emptyList())
+            }
+            val newPlaylistId = playlistDao.insertPlaylist(
+                PlaylistEntity(
+                    name = playlist.title,
+                    description = "${playlist.platform.displayName} • ${playlist.creator}"
+                )
+            )
+            if (sourceTracks.isNotEmpty()) {
+                val refs = sourceTracks.mapIndexed { idx, track ->
+                    val normalized = if (track.isOnlineStream) {
+                        trackDao.upsertOnlineTrackPreservingStats(track)
+                    } else {
+                        track
+                    }
+                    PlaylistTrackCrossRef(
+                        playlistId = newPlaylistId,
+                        trackUri = normalized.stableId,
+                        sortOrder = idx
+                    )
+                }
+                playlistDao.addTracksToPlaylist(refs)
+            }
+            val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+            _statusBanner.value = String.format(strings.playlistSavedFormat, playlist.title)
+        }
     }
 
     fun clearStatusBanner() {
@@ -696,13 +854,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playTrack(track: TrackEntity, queue: List<TrackEntity> = filteredTracks.value) {
         try {
-            val list = if (queue.any { it.uriString == track.uriString }) queue else listOf(track)
-            val idx = list.indexOfFirst { it.uriString == track.uriString }.coerceAtLeast(0)
+            val list = if (queue.any { it.stableId == track.stableId || it.uriString == track.uriString }) {
+                queue
+            } else {
+                listOf(track)
+            }
+            val idx = list.indexOfFirst { it.stableId == track.stableId || it.uriString == track.uriString }
+                .coerceAtLeast(0)
             _lyricsStatus.value = LyricsUiStatus.Idle
             playerController.playQueue(list, idx)
         } catch (t: Throwable) {
-            Log.e("MainViewModel", "Gagal memulai playTrack: ${t.message}", t)
-            val errorMsg = "Gagal memutar audio: ${t.localizedMessage ?: "Format tidak didukung"}"
+            Log.e("MainViewModel", "Failed to start playTrack: ${t.message}", t)
+            val errorMsg = "Unable to play audio: ${t.localizedMessage ?: "Unsupported format"}"
             _statusBanner.value = errorMsg
             Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
         }
@@ -711,14 +874,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun playSmartPlaylist(type: SmartPlaylistType) {
         val tracks = getTracksForSmartPlaylist(type)
         if (tracks.isNotEmpty()) {
-            playerController.playQueue(tracks, 0)
+            playAnyTrack(tracks.first(), tracks)
         } else {
-            _statusBanner.value = "Daftar putar ${type.title} masih kosong"
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) {
+                "Daftar putar ${type.title} masih kosong"
+            } else {
+                "Playlist ${type.title} is empty"
+            }
+        }
+    }
+
+    fun playCustomPlaylist(playlistId: Long, onReady: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val tracks = playlistDao.getTracksInPlaylist(playlistId)
+            withContext(Dispatchers.Main) {
+                if (tracks.isNotEmpty()) {
+                    playAnyTrack(tracks.first(), tracks, onReady)
+                } else {
+                    val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+                    _statusBanner.value = if (isId) "Daftar putar masih kosong" else "Playlist is empty"
+                }
+            }
         }
     }
 
     fun getTracksForSmartPlaylist(type: SmartPlaylistType): List<TrackEntity> {
         return when (type) {
+            SmartPlaylistType.HISTORY_100 -> last100PlayedTracks.value
+            SmartPlaylistType.LIKED_ONLINE -> likedOnlineTracks.value
             SmartPlaylistType.LONGEST_PLAYED -> longestPlayedTracks.value
             SmartPlaylistType.HIRES_MASTER -> hiResTracks.value
             SmartPlaylistType.FAVORITES -> favoriteTracks.value
@@ -749,12 +933,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addTrackToPlaylist(playlistId: Long, trackUri: String) {
+    fun addTrackToPlaylist(playlistId: Long, track: TrackEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+            val stable = if (track.isOnlineStream) {
+                trackDao.upsertOnlineTrackPreservingStats(track).stableId
+            } else {
+                track.stableId
+            }
             playlistDao.addTrackToPlaylist(
-                PlaylistTrackCrossRef(playlistId = playlistId, trackUri = trackUri)
+                PlaylistTrackCrossRef(playlistId = playlistId, trackUri = stable)
             )
-            _statusBanner.value = "Lagu ditambahkan ke daftar putar"
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) {
+                "\"${track.title}\" ditambahkan ke daftar putar"
+            } else {
+                "Added \"${track.title}\" to playlist"
+            }
         }
     }
 
@@ -767,8 +961,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFavorite(track: TrackEntity) {
         val newFav = !track.isFavorite
         viewModelScope.launch(Dispatchers.IO) {
-            trackDao.setFavorite(track.uriString, newFav)
-            playerController.updateTrackInQueue(track.copy(isFavorite = newFav))
+            val stable = if (track.isOnlineStream) {
+                trackDao.upsertOnlineTrackPreservingStats(track).stableId
+            } else {
+                track.stableId
+            }
+            trackDao.setFavorite(stable, newFav)
+            playerController.updateTrackInQueue(track.copy(isFavorite = newFav, canonicalUri = stable))
         }
     }
 
@@ -778,7 +977,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanAlbum = newAlbum.trim().ifBlank { "Koleksi Tunggal" }
         autoFetchedTrackUris.remove(track.uriString)
         viewModelScope.launch(Dispatchers.IO) {
-            trackDao.updateTrackMetadata(track.uriString, cleanTitle, cleanArtist, cleanAlbum)
+            trackDao.updateTrackMetadata(track.stableId, cleanTitle, cleanArtist, cleanAlbum)
             playerController.updateTrackInQueue(
                 track.copy(
                     title = cleanTitle,
@@ -787,7 +986,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasCustomTags = true
                 )
             )
-            _statusBanner.value = "Info lagu diperbarui"
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) "Info lagu diperbarui" else "Track info updated"
         }
     }
 
@@ -797,13 +997,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastRemovedTrack = track
         playerController.removeTrackFromQueue(track.uriString)
         viewModelScope.launch(Dispatchers.IO) {
-            playlistDao.removeTrackFromAllPlaylists(track.uriString)
+            playlistDao.removeTrackFromAllPlaylists(track.stableId)
             if (track.isImportedSaf) {
-                trackDao.deleteTrackPermanently(track.uriString)
+                trackDao.deleteTrackPermanently(track.stableId)
             } else {
-                trackDao.setTrackRemoved(track.uriString, true)
+                trackDao.setTrackRemoved(track.stableId, true)
             }
-            _statusBanner.value = "${track.title} dihapus dari daftar"
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) {
+                "${track.title} dihapus dari daftar"
+            } else {
+                "Removed ${track.title} from list"
+            }
         }
     }
 
@@ -814,9 +1019,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (track.isImportedSaf) {
                 trackDao.upsertTrack(track.copy(isRemovedByUser = false))
             } else {
-                trackDao.setTrackRemoved(track.uriString, false)
+                trackDao.setTrackRemoved(track.stableId, false)
             }
-            _statusBanner.value = "${track.title} dipulihkan ke daftar"
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) {
+                "${track.title} dipulihkan ke daftar"
+            } else {
+                "Restored ${track.title}"
+            }
         }
     }
 
@@ -824,9 +1034,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun fetchOnlineLyrics(track: TrackEntity) {
         viewModelScope.launch {
             _lyricsStatus.value = LyricsUiStatus.Loading
-            val isOnline = track.uriString.startsWith("http", ignoreCase = true) ||
-                track.folderName.startsWith("ONLINE:", ignoreCase = true)
-            val enrichment = if (isOnline) {
+            val enrichment = if (track.isOnlineStream) {
                 withTimeoutOrNull(2000L) { onlineMusicRepository.enrichOnlineTrackMetadata(track) }
             } else null
             if (enrichment != null && !enrichment.artworkUrl.isNullOrBlank()) {
@@ -840,7 +1048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             ) {
                 is LyricsFetchResult.Success -> {
-                    _lyricsStatus.value = LyricsUiStatus.Message("Lirik online tersimpan untuk pemutaran offline")
+                    _lyricsStatus.value = LyricsUiStatus.Message("Synced lyrics saved for offline playback")
                 }
                 is LyricsFetchResult.Candidates -> {
                     _lyricsStatus.value = LyricsUiStatus.Candidates(res.options)
@@ -857,7 +1065,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _lyricsStatus.value = LyricsUiStatus.Loading
             when (val res = lyricsRepository.searchOnlineLyrics(query)) {
                 is LyricsFetchResult.Success -> {
-                    _lyricsStatus.value = LyricsUiStatus.Message("Lirik berhasil dimuat")
+                    _lyricsStatus.value = LyricsUiStatus.Message("Lyrics loaded")
                 }
                 is LyricsFetchResult.Candidates -> {
                     _lyricsStatus.value = LyricsUiStatus.Candidates(res.options)
@@ -872,14 +1080,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun applyLyricCandidate(trackUri: String, candidate: LrcLibTrackDto) {
         viewModelScope.launch {
             lyricsRepository.applyCandidate(trackUri, candidate)
-            _lyricsStatus.value = LyricsUiStatus.Message("Lirik diterapkan & disimpan offline")
+            _lyricsStatus.value = LyricsUiStatus.Message("Lyrics applied & saved offline")
         }
     }
 
     fun saveManualLyrics(trackUri: String, rawText: String) {
         viewModelScope.launch {
             lyricsRepository.saveManualLyrics(trackUri, rawText)
-            _lyricsStatus.value = LyricsUiStatus.Message("Lirik disimpan secara lokal")
+            _lyricsStatus.value = LyricsUiStatus.Message("Lyrics saved locally")
         }
     }
 
@@ -887,9 +1095,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val ok = lyricsRepository.importLrcFile(trackUri, uri)
             _lyricsStatus.value = if (ok) {
-                LyricsUiStatus.Message("File .lrc berhasil diimpor")
+                LyricsUiStatus.Message(".lrc file imported")
             } else {
-                LyricsUiStatus.Message("Gagal membaca file lirik")
+                LyricsUiStatus.Message("Unable to read .lrc file")
             }
         }
     }
@@ -951,6 +1159,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectInitialLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            preferencesRepository.setInitialLanguageSelected(language.code)
+        }
+    }
+
     fun setUpdateChannel(channel: String) {
         viewModelScope.launch {
             preferencesRepository.setUpdateChannel(channel)
@@ -975,32 +1189,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openYouTubeLoginDialog() {
-        _showYouTubeLoginDialog.value = true
+    // Native Google Account Authentication (Credentials Manager + Firebase Auth)
+    fun attemptSilentGoogleSignIn(context: Context) {
+        googleAuthManager.attemptAutoSignIn(context, viewModelScope)
     }
 
-    fun dismissYouTubeLoginDialog() {
-        _showYouTubeLoginDialog.value = false
+    fun signInWithGoogle(context: Context) {
+        googleAuthManager.signInWithGoogle(
+            context = context,
+            scope = viewModelScope,
+            onAuthSuccess = { state ->
+                val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+                val who = state.email.ifBlank { state.displayName }
+                _statusBanner.value = "${strings.googleSignedInActive}: $who"
+            },
+            onAuthError = { msg ->
+                _statusBanner.value = msg
+            }
+        )
     }
 
-    fun saveYouTubeSession(cookies: String, accountLabel: String) {
-        val normalized = com.example.data.online.YouTubeAuthHelper.normalizeCookieInput(cookies)
-        onlineMusicRepository.sessionYouTubeCookies = normalized.ifBlank { null }
-        viewModelScope.launch {
-            preferencesRepository.saveYouTubeSession(normalized, accountLabel)
-            _statusBanner.value = "Sesi YouTube tersimpan — siap memutar langsung dari YouTube"
-        }
-    }
-
-    fun clearYouTubeSession() {
-        onlineMusicRepository.sessionYouTubeCookies = null
-        viewModelScope.launch {
-            preferencesRepository.clearYouTubeSession()
-            _statusBanner.value = "Sesi login YouTube dihapus"
+    fun signOutGoogle() {
+        googleAuthManager.signOut(viewModelScope) {
+            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            _statusBanner.value = if (isId) "Akun Google keluar" else "Signed out of Google"
         }
     }
 
     override fun onCleared() {
+        googleAuthManager.release()
         playerController.disconnect()
         equalizerManager.release()
         super.onCleared()

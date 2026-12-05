@@ -8,8 +8,8 @@ enum class AppLanguage(
     val regionLabel: String,
     val flagBadge: String
 ) {
-    INDONESIAN("id", "Bahasa Indonesia", "Indonesia • Default", "ID"),
-    ENGLISH("en", "English", "United States / Global", "EN"),
+    ENGLISH("en", "English", "Global • Default", "EN"),
+    INDONESIAN("id", "Bahasa Indonesia", "Indonesia", "ID"),
     JAPANESE("ja", "日本語", "Japan • Audiophile Edition", "JP"),
     KOREAN("ko", "한국어", "South Korea", "KR"),
     SPANISH("es", "Español", "España / Latinoamérica", "ES"),
@@ -17,7 +17,7 @@ enum class AppLanguage(
 
     companion object {
         fun fromCode(code: String?): AppLanguage {
-            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: INDONESIAN
+            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: ENGLISH
         }
     }
 }
@@ -86,6 +86,10 @@ data class AppStrings(
     val onlinePlayAll: String,
     val onlinePlaylistEmpty: String,
     val onlineRetry: String,
+    val savePlaylistAction: String,
+    val playlistSavedFormat: String,
+    val autoPlaySimilarHint: String,
+    val selfHealingStreamHint: String,
     // Playlists
     val playlistsTitle: String,
     val playlistsSubtitle: String,
@@ -107,6 +111,10 @@ data class AppStrings(
     val smartMostPlayedSub: String,
     val smartRecentTitle: String,
     val smartRecentSub: String,
+    val smartHistory100Title: String,
+    val smartHistory100Sub: String,
+    val smartLikedOnlineTitle: String,
+    val smartLikedOnlineSub: String,
     // Equalizer
     val eqTitle: String,
     val eqBitPerfectActive: String,
@@ -146,7 +154,7 @@ data class AppStrings(
     val fetchOnlineLyrics: String,
     val manualLyricsButton: String,
     val autoFetchingLyricsHint: String,
-    // Settings
+    // Settings & Native Google Sign-In
     val settingsTitle: String,
     val settingsSubtitle: String,
     val appearanceSectionTitle: String,
@@ -158,6 +166,13 @@ data class AppStrings(
     val autoFetchLyricsDesc: String,
     val languageSectionTitle: String,
     val languageSectionDesc: String,
+    val firstLaunchLangTitle: String,
+    val firstLaunchLangSubtitle: String,
+    val googleSignInTitle: String,
+    val googleSignInSubtitle: String,
+    val googleSignInButton: String,
+    val googleSignedInActive: String,
+    val googleSignOutButton: String,
     val updateSectionTitle: String,
     val updateSectionDesc: String,
     val currentVersionLabel: String,
@@ -185,11 +200,11 @@ data class AppStrings(
     val enbeesPledgeBadge: String
 )
 
-val LocalAppStrings = staticCompositionLocalOf { indonesianStrings() }
+val LocalAppStrings = staticCompositionLocalOf { englishStrings() }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {
-    AppLanguage.INDONESIAN -> indonesianStrings()
     AppLanguage.ENGLISH -> englishStrings()
+    AppLanguage.INDONESIAN -> indonesianStrings()
     AppLanguage.JAPANESE -> japaneseStrings()
     AppLanguage.KOREAN -> koreanStrings()
     AppLanguage.SPANISH -> spanishStrings()

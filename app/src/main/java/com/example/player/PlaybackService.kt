@@ -106,7 +106,7 @@ private object AudioStreamCacheHolder {
     fun getOrCreate(context: Context): SimpleCache {
         return instance ?: synchronized(this) {
             instance ?: run {
-                val cacheDir = File(context.applicationContext.cacheDir, "aurum_stream_cache")
+                val cacheDir = File(context.applicationContext.cacheDir, "enbees_stream_cache")
                 if (!cacheDir.exists()) cacheDir.mkdirs()
                 SimpleCache(
                     cacheDir,
@@ -239,17 +239,30 @@ class PlaybackService : MediaSessionService() {
                 Log.e("PlaybackService", "onPlayerError caught: code=$errorCode, msg=$errorMsg", error)
 
                 val currentMediaItem = player.currentMediaItem
+                val resolvedPlaybackUri = currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                 val currentUri = currentMediaItem?.requestMetadata?.mediaUri?.toString()
-                    ?: currentMediaItem?.mediaId.orEmpty()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: resolvedPlaybackUri.ifBlank { currentMediaItem?.mediaId.orEmpty() }
+
+                val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(this@PlaybackService) }.getOrNull()
+                if (streamCache != null) {
+                    listOf(resolvedPlaybackUri, currentUri)
+                        .distinct()
+                        .filter { it.startsWith("http", ignoreCase = true) }
+                        .forEach { badUrl ->
+                            runCatching { streamCache.removeResource(badUrl) }
+                        }
+                }
 
                 // 1. Automatic fallback to backup stream (e.g. alternative .m4a / .opus codec stream)
                 val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
+                    ?: BackupStreamRegistry.popNextBackupStream(resolvedPlaybackUri)
                 if (!nextBackupUrl.isNullOrBlank()) {
                     Log.i("PlaybackService", "Memutar stream audio cadangan: $nextBackupUrl (sebelumnya: $currentUri)")
                     val currentIndex = player.currentMediaItemIndex
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
                     val resumePlay = player.playWhenReady
-                    val isHls = nextBackupUrl.contains(".m3u8", ignoreCase = true)
+                    val isHls = EnbeesPlayerController.isHlsMediaSource(nextBackupUrl, null)
 
                     val newMediaItem = currentMediaItem?.buildUpon()
                         ?.setMediaId(currentUri)

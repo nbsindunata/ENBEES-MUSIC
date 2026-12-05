@@ -66,7 +66,7 @@ import com.example.data.local.EqPresetEntity
 import com.example.player.EqBandUi
 import com.example.player.EqualizerUiState
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 import kotlin.math.roundToInt
 
 @Composable
@@ -83,7 +83,7 @@ fun EqualizerScreen(
     onSaveCustomPreset: (String) -> Unit,
     onDeleteCustomPreset: (Long) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
@@ -532,7 +532,7 @@ private fun VerticalEqFader(
     enabled: Boolean,
     onGainChange: (Float) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val range = (maxDb - minDb).coerceAtLeast(1f)
     val fraction = ((band.gainDb - minDb) / range).coerceIn(0f, 1f)
     var trackHeightPx by remember { mutableStateOf(1f) }
@@ -615,7 +615,7 @@ private fun DspEffectSlider(
     enabled: Boolean,
     onValueChange: (Float) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -1,0 +1,213 @@
+package com.example.data.online
+
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class YouTubeResolutionStrategy(val displayLabel: String) {
+    NEWPIPE_EXTRACTOR("NewPipe Native"),
+    INNERTUBE_ANDROID_VR("InnerTube Android VR"),
+    INNERTUBE_IOS("InnerTube iOS"),
+    INNERTUBE_CREATOR("InnerTube Creator"),
+    INNERTUBE_TV_EMBED("InnerTube TV Embed"),
+    INNERTUBE_WEB_EMBEDDED("InnerTube Web Embed"),
+    INNERTUBE_TVHTML5("InnerTube TV HTML5"),
+    INNERTUBE_MWEB("InnerTube Mobile Web"),
+    INNERTUBE_WEB("InnerTube Web Remix"),
+    MIRROR_PIPED("Piped Mirror"),
+    MIRROR_INVIDIOUS("Invidious Proxy"),
+    WEBVIEW_EXTRACTOR("Chromium WebView"),
+    CROSS_PLATFORM_MATCH("Multi-Platform Hi-Res Match")
+}
+
+enum class FailureDiagnosis {
+    FORBIDDEN_403,
+    BOT_OR_LOGIN_CHECK,
+    EXPIRED_SIGNATURE,
+    RATE_LIMIT_429,
+    CODEC_OR_RANGE_ERROR,
+    NETWORK_TIMEOUT,
+    UNAVAILABLE
+}
+
+data class StrategyHealthSnapshot(
+    val strategy: YouTubeResolutionStrategy,
+    val score: Double,
+    val successCount: Int,
+    val failureCount: Int,
+    val isInCooldown: Boolean
+)
+
+/**
+ * Adaptive self-healing telemetry & recovery engine for YouTube audio streaming.
+ * Monitors real-time success rates, latency, and error signatures per extraction strategy,
+ * dynamically re-prioritizing healthy routes and automatically switching fallback strategies
+ * when playback or stream verification encounters 403/416/bot/cipher/codec errors.
+ */
+class YouTubeSelfHealingEngine(
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private data class MutableMetrics(
+        val successes: AtomicInteger = AtomicInteger(0),
+        val failures: AtomicInteger = AtomicInteger(0),
+        @Volatile var consecutiveFailures: Int = 0,
+        @Volatile var avgLatencyMs: Double = 650.0,
+        @Volatile var cooldownUntilMs: Long = 0L,
+        @Volatile var lastFailureDiagnosis: FailureDiagnosis? = null
+    )
+
+    private val metricsByStrategy = ConcurrentHashMap<YouTubeResolutionStrategy, MutableMetrics>()
+    private val lastStrategyByVideoId = ConcurrentHashMap<String, YouTubeResolutionStrategy>()
+    private val healingAttemptCountByVideoId = ConcurrentHashMap<String, AtomicInteger>()
+
+    init {
+        YouTubeResolutionStrategy.entries.forEach { strategy ->
+            metricsByStrategy[strategy] = MutableMetrics()
+        }
+    }
+
+    fun diagnoseError(httpOrPlayerCode: Int? = null, message: String? = null): FailureDiagnosis {
+        val msg = message.orEmpty().lowercase()
+        return when {
+            httpOrPlayerCode == 403 || msg.contains("403") || msg.contains("forbidden") ->
+                FailureDiagnosis.FORBIDDEN_403
+            httpOrPlayerCode == 429 || msg.contains("429") || msg.contains("captcha") || msg.contains("too many") ->
+                FailureDiagnosis.RATE_LIMIT_429
+            msg.contains("bot") || msg.contains("sign in") || msg.contains("login") || msg.contains("confirm you") ->
+                FailureDiagnosis.BOT_OR_LOGIN_CHECK
+            msg.contains("cipher") || msg.contains("signature") || msg.contains("expired") || httpOrPlayerCode == 410 ->
+                FailureDiagnosis.EXPIRED_SIGNATURE
+            httpOrPlayerCode == 416 || msg.contains("416") || msg.contains("codec") || msg.contains("decoder") || msg.contains("source error") ->
+                FailureDiagnosis.CODEC_OR_RANGE_ERROR
+            msg.contains("timeout") || msg.contains("timed out") || msg.contains("unable to resolve host") || msg.contains("connection") ->
+                FailureDiagnosis.NETWORK_TIMEOUT
+            else -> FailureDiagnosis.UNAVAILABLE
+        }
+    }
+
+    fun recordSuccess(strategy: YouTubeResolutionStrategy, latencyMs: Long, videoId: String? = null) {
+        val m = metricsByStrategy.getOrPut(strategy) { MutableMetrics() }
+        m.successes.incrementAndGet()
+        m.consecutiveFailures = 0
+        m.cooldownUntilMs = 0L
+        m.lastFailureDiagnosis = null
+        val clampedLatency = latencyMs.coerceIn(50L, 10_000L).toDouble()
+        m.avgLatencyMs = (m.avgLatencyMs * 0.7) + (clampedLatency * 0.3)
+        if (!videoId.isNullOrBlank()) {
+            lastStrategyByVideoId[videoId] = strategy
+            healingAttemptCountByVideoId.remove(videoId)
+        }
+    }
+
+    fun recordFailure(strategy: YouTubeResolutionStrategy, diagnosis: FailureDiagnosis) {
+        val m = metricsByStrategy.getOrPut(strategy) { MutableMetrics() }
+        m.failures.incrementAndGet()
+        m.consecutiveFailures += 1
+        m.lastFailureDiagnosis = diagnosis
+        val now = clockMs()
+        val cooldownMs = when (diagnosis) {
+            FailureDiagnosis.RATE_LIMIT_429 -> 120_000L
+            FailureDiagnosis.BOT_OR_LOGIN_CHECK -> 90_000L
+            FailureDiagnosis.FORBIDDEN_403, FailureDiagnosis.EXPIRED_SIGNATURE -> 45_000L
+            FailureDiagnosis.NETWORK_TIMEOUT -> 20_000L
+            FailureDiagnosis.CODEC_OR_RANGE_ERROR -> 15_000L
+            FailureDiagnosis.UNAVAILABLE -> 10_000L
+        } * m.consecutiveFailures.coerceIn(1, 3)
+        m.cooldownUntilMs = now + cooldownMs
+    }
+
+    fun markVideoPlaybackFailure(videoId: String, code: Int? = null, message: String? = null): FailureDiagnosis {
+        val diagnosis = diagnoseError(code, message)
+        val lastStrategy = lastStrategyByVideoId[videoId]
+        if (lastStrategy != null) {
+            recordFailure(lastStrategy, diagnosis)
+        }
+        return diagnosis
+    }
+
+    fun canAttemptAutoHeal(videoId: String, maxAttempts: Int = 3): Boolean {
+        val count = healingAttemptCountByVideoId.getOrPut(videoId) { AtomicInteger(0) }.incrementAndGet()
+        return count <= maxAttempts
+    }
+
+    fun resetHealingAttempts(videoId: String) {
+        healingAttemptCountByVideoId.remove(videoId)
+    }
+
+    fun getLastStrategy(videoId: String): YouTubeResolutionStrategy? = lastStrategyByVideoId[videoId]
+
+    fun rankedTopLevelPhases(excludeStrategy: YouTubeResolutionStrategy? = null): List<YouTubeResolutionStrategy> {
+        val now = clockMs()
+        val orderedCandidates = listOf(
+            YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR,
+            YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR,
+            YouTubeResolutionStrategy.INNERTUBE_IOS,
+            YouTubeResolutionStrategy.INNERTUBE_TV_EMBED,
+            YouTubeResolutionStrategy.MIRROR_INVIDIOUS,
+            YouTubeResolutionStrategy.MIRROR_PIPED,
+            YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR,
+            YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH
+        )
+        return orderedCandidates
+            .filter { it != excludeStrategy }
+            .sortedByDescending { scoreStrategy(it, now) }
+    }
+
+    fun rankedInnerTubeClientNames(excludeStrategy: YouTubeResolutionStrategy? = null): List<YouTubeResolutionStrategy> {
+        val now = clockMs()
+        val clients = listOf(
+            YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR,
+            YouTubeResolutionStrategy.INNERTUBE_IOS,
+            YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED,
+            YouTubeResolutionStrategy.INNERTUBE_TVHTML5,
+            YouTubeResolutionStrategy.INNERTUBE_TV_EMBED,
+            YouTubeResolutionStrategy.INNERTUBE_MWEB,
+            YouTubeResolutionStrategy.INNERTUBE_CREATOR,
+            YouTubeResolutionStrategy.INNERTUBE_WEB
+        )
+        return clients
+            .filter { it != excludeStrategy }
+            .sortedByDescending { scoreStrategy(it, now) }
+    }
+
+    fun healthSnapshots(): List<StrategyHealthSnapshot> {
+        val now = clockMs()
+        return YouTubeResolutionStrategy.entries.map { strategy ->
+            val m = metricsByStrategy.getOrPut(strategy) { MutableMetrics() }
+            StrategyHealthSnapshot(
+                strategy = strategy,
+                score = scoreStrategy(strategy, now),
+                successCount = m.successes.get(),
+                failureCount = m.failures.get(),
+                isInCooldown = m.cooldownUntilMs > now
+            )
+        }.sortedByDescending { it.score }
+    }
+
+    private fun scoreStrategy(strategy: YouTubeResolutionStrategy, nowMs: Long): Double {
+        val m = metricsByStrategy.getOrPut(strategy) { MutableMetrics() }
+        val s = m.successes.get().toDouble()
+        val f = m.failures.get().toDouble()
+        val total = s + f
+        // Bayesian prior smooths cold-start reliability toward native/VR/mirror priorities
+        val prior = when (strategy) {
+            YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR -> 0.86
+            YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR -> 0.84
+            YouTubeResolutionStrategy.INNERTUBE_IOS -> 0.78
+            YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED -> 0.76
+            YouTubeResolutionStrategy.INNERTUBE_TVHTML5 -> 0.75
+            YouTubeResolutionStrategy.INNERTUBE_TV_EMBED -> 0.74
+            YouTubeResolutionStrategy.INNERTUBE_CREATOR -> 0.70
+            YouTubeResolutionStrategy.MIRROR_INVIDIOUS -> 0.68
+            YouTubeResolutionStrategy.MIRROR_PIPED -> 0.65
+            YouTubeResolutionStrategy.INNERTUBE_MWEB -> 0.62
+            YouTubeResolutionStrategy.INNERTUBE_WEB -> 0.60
+            YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR -> 0.56
+            YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH -> 0.52
+        }
+        val posteriorRate = (s + prior * 4.0) / (total + 4.0)
+        val latencyPenalty = (m.avgLatencyMs / 2500.0).coerceIn(0.0, 0.35)
+        val cooldownPenalty = if (m.cooldownUntilMs > nowMs) 1.5 else 0.0
+        val consecutivePenalty = (m.consecutiveFailures * 0.18).coerceAtMost(0.75)
+        return (posteriorRate * 100.0) - (latencyPenalty * 20.0) - (cooldownPenalty * 50.0) - (consecutivePenalty * 30.0)
+    }
+}

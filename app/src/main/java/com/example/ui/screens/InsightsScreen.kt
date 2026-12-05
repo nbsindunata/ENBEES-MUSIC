@@ -57,7 +57,7 @@ import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.FormatSpecBadge
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,7 +72,7 @@ fun InsightsScreen(
     onResetSessionTimer: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val maxPlayedMs = (longestPlayedTracks.maxOfOrNull { it.totalPlayedMs } ?: 1L).coerceAtLeast(1L)
 
@@ -379,7 +379,7 @@ fun InsightsScreen(
                 }
             }
         } else {
-            itemsIndexed(longestPlayedTracks, key = { _, t -> t.uriString }) { idx, track ->
+            itemsIndexed(longestPlayedTracks, key = { idx, t -> "${idx}_${t.stableId}" }) { idx, track ->
                 val ratio = (track.totalPlayedMs.toFloat() / maxPlayedMs.toFloat()).coerceIn(0.05f, 1f)
                 Surface(
                     modifier = Modifier

@@ -60,6 +60,10 @@ fun indonesianStrings(): AppStrings = AppStrings(
     onlinePlayAll = "Putar Semua",
     onlinePlaylistEmpty = "Belum ada lagu yang dapat diputar di playlist ini.",
     onlineRetry = "Coba Lagi",
+    savePlaylistAction = "Simpan ke Daftar Putar",
+    playlistSavedFormat = "Playlist \"%s\" disimpan ke Daftar Putar Anda",
+    autoPlaySimilarHint = "Memutar lagu serupa: %s",
+    selfHealingStreamHint = "Memulihkan jalur stream audio secara otomatis...",
     playlistsTitle = "Daftar Putar Cerdas",
     playlistsSubtitle = "Otomatis terkurasi dari format Hi-Res & durasi dengar",
     customPlaylistsHeading = "Koleksi Daftar Putar Anda",
@@ -80,6 +84,10 @@ fun indonesianStrings(): AppStrings = AppStrings(
     smartMostPlayedSub = "Urutan frekuensi pemutaran terbanyak",
     smartRecentTitle = "Baru Disinkronkan",
     smartRecentSub = "Tambahan terbaru di pustaka",
+    smartHistory100Title = "Riwayat 100 Terakhir",
+    smartHistory100Sub = "100 lagu lokal & online terakhir diputar",
+    smartLikedOnlineTitle = "Lagu Online Disukai",
+    smartLikedOnlineSub = "Koleksi favorit streaming online Anda",
     eqTitle = "Audiophile DSP",
     eqBitPerfectActive = "Mode Bit-Perfect Bypass Aktif",
     eqConnectedFormat = "Terhubung ke Mesin Audio (%s)",
@@ -127,6 +135,13 @@ fun indonesianStrings(): AppStrings = AppStrings(
     autoFetchLyricsDesc = "Otomatis cari lirik online saat lagu diputar jika belum tersimpan",
     languageSectionTitle = "Bahasa Aplikasi",
     languageSectionDesc = "Ketuk untuk memilih bahasa antarmuka",
+    firstLaunchLangTitle = "Selamat Datang di Enbees Music",
+    firstLaunchLangSubtitle = "Pilih bahasa utama untuk memulai. Bahasa lain dapat dipilih kapan saja di Pengaturan.",
+    googleSignInTitle = "Akun Google",
+    googleSignInSubtitle = "Ketuk tombol Google untuk memilih akun di perangkat secara langsung.",
+    googleSignInButton = "Masuk dengan Google",
+    googleSignedInActive = "Login Aktif",
+    googleSignOutButton = "Keluar",
     updateSectionTitle = "Sistem Update",
     updateSectionDesc = "Pantau versi mesin audio, codec Hi-Res, dan pembaruan Enbees Music",
     currentVersionLabel = "Versi Terpasang",
@@ -143,17 +158,14 @@ fun indonesianStrings(): AppStrings = AppStrings(
     upToDateDesc = "Mesin Hi-Res Audio, dekoder FLAC/WAV, dan sistem lirik berjalan pada rilis stabil terkini.",
     changelogButton = "Catatan Rilis",
     changelogTitle = "Catatan Rilis Enbees Music",
-    changelogBody = "• Arsitektur Audio Audiophile Murni: Didukung Media3 ExoPlayer dengan pemutaran Bit-Perfect Direct Bypass, dekoder native FLAC 24-bit/192kHz, WAV, ALAC, AIFF, MP3, AAC, OPUS, dan OGG Vorbis.\n" +
-        "• Buffer Berkecepatan Tinggi & Caching 256 MB: Koneksi streaming OkHttp HTTP/2 paralel tanpa penghemat data, jeda awal kilat ~200ms saat Play ditekan, dan pengunduhan latar belakang hingga 5 menit.\n" +
-        "• Streaming Online Multi-Platform Terpadu: Pencarian dan pemutaran serentak dari 8 sumber global (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, dan Hearthis.at).\n" +
-        "• Sistem Sesi Login YouTube: Integrasi sesi akun Google/YouTube dengan browser aman anti-crash serta opsi impor Cookie/cookies.txt untuk melewati pembatasan anti-bot dan memutar seluruh katalog YouTube.\n" +
-        "• Algoritma Pencarian Cerdas: Hasil teratas memprioritaskan kecocokan judul dan artis, diikuti perbandingan kualitas audio tertinggi & paling jernih untuk lagu yang sama lintas platform.\n" +
-        "• Lirik Lagu Tersinkronisasi (.LRC): Pencarian lirik otomatis dari LRCLIB saat lagu diputar, impor file .lrc lokal dari memori perangkat, serta editor lirik manual terintegrasi.\n" +
-        "• Equalizer Parametrik 10-Band: Dilengkapi preset genre musik lengkap, 2 slot Custom dengan penyimpanan otomatis, Bass Boost, Virtualizer surround stage, dan Pre-Amp gain.\n" +
-        "• 10 Tema Visual Eksklusif: Espresso & Champagne, Rosewood Quartz, Velvet Burgundy, Ivory Champagne, Obsidian Forge, Midnight Sapphire, Crimson Onyx, Chronograph Olive, dll.\n" +
-        "• Sistem Multi-Bahasa Instan (6 Bahasa): Beralih seketika antara Bahasa Indonesia, English, 日本語, 한국어, Español, dan Deutsch tanpa menghentikan pemutaran musik.\n" +
-        "• Smart Playlists & Manajemen Pustaka: Kategori cerdas otomatis (Lagu Paling Sering Diputar, Hi-Res & Lossless, Favorit, Terakhir Ditambahkan), pembuatan playlist kustom, dan ekstraksi tag metadata detail.\n" +
-        "• Statistik Durasi & Pengingat Kesehatan Telinga: Pelacakan waktu dengar harian serta fitur Listening Break Reminder untuk menjaga kesehatan pendengaran.",
+    changelogBody = "• Arsitektur Audio Audiophile Murni: Media3 ExoPlayer dengan Bit-Perfect Direct Bypass serta dekoder FLAC 24-bit/192kHz, WAV, ALAC, AIFF, MP3, AAC, OPUS, dan OGG Vorbis.\n" +
+        "• Pemutaran Kilat & Caching 256 MB: OkHttp HTTP/2 paralel tanpa penghemat data dengan jeda awal ~200ms serta pra-unduh otomatis di latar belakang.\n" +
+        "• Streaming Multi-Platform & Auto-Play Genre Serupa: Mendukung YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, dan Hearthis.at — termasuk putar otomatis lagu bergenre serupa saat antrean selesai.\n" +
+        "• Sistem Pemulihan Stream Cerdas (Self-Healing): Mendeteksi error YouTube (403/cipher/codec/bot) dan memindahkan rute pemutaran secara otomatis.\n" +
+        "• Login Google Native Sekali Ketuk: Masuk cepat memakai pemilih akun Google bawaan perangkat langsung dari Pengaturan.\n" +
+        "• Daftar Putar Online & Riwayat 100 Lagu: Tambahkan lagu lokal maupun online lewat tombol '+', simpan playlist online langsung ke perpustakaan, kelola Lagu Online Disukai, dan lacak Riwayat 100 Terakhir.\n" +
+        "• 10 Tema Eksklusif dengan Tipografi Dinamis: Setiap tema memadukan pasangan font yang selaras dengan karakter estetika tema.\n" +
+        "• Sistem Multi-Bahasa (Default English + Bahasa Pilihan Awal): Pengaturan awal Bahasa Inggris atau Bahasa Indonesia, plus 6 bahasa lengkap di Pengaturan.",
     enbeesTributeEyebrow = "DEDIKASI DARI ENBEES",
     enbeesTributeHeadline = "Kemurnian Nada Tanpa Kompromi.",
     enbeesTributeParagraph1 = "Kami tidak sekadar memutar suara; setiap detail dipahat ulang hingga ke helaan napas terakhir, demi menjaga keutuhan mahakarya di telinga Anda.",
@@ -223,6 +235,10 @@ fun englishStrings(): AppStrings = AppStrings(
     onlinePlayAll = "Play All",
     onlinePlaylistEmpty = "No playable tracks found in this playlist.",
     onlineRetry = "Retry",
+    savePlaylistAction = "Save to Playlists",
+    playlistSavedFormat = "Playlist \"%s\" saved to Your Playlists",
+    autoPlaySimilarHint = "Auto-playing similar track: %s",
+    selfHealingStreamHint = "Self-healing audio stream route...",
     playlistsTitle = "Smart Playlists",
     playlistsSubtitle = "Automatically curated by Hi-Res format & listening time",
     customPlaylistsHeading = "Your Playlist Collection",
@@ -243,6 +259,10 @@ fun englishStrings(): AppStrings = AppStrings(
     smartMostPlayedSub = "Ranked by total play count",
     smartRecentTitle = "Recently Synced",
     smartRecentSub = "Latest additions to your library",
+    smartHistory100Title = "Last 100 Played",
+    smartHistory100Sub = "Your 100 most recent local & online plays",
+    smartLikedOnlineTitle = "Liked Online Songs",
+    smartLikedOnlineSub = "Your favorite online streaming tracks",
     eqTitle = "Audiophile DSP",
     eqBitPerfectActive = "Bit-Perfect Bypass Mode Active",
     eqConnectedFormat = "Connected to Audio Engine (%s)",
@@ -290,6 +310,13 @@ fun englishStrings(): AppStrings = AppStrings(
     autoFetchLyricsDesc = "Automatically search online lyrics when playing tracks without saved lyrics",
     languageSectionTitle = "App Language",
     languageSectionDesc = "Tap to choose your preferred language",
+    firstLaunchLangTitle = "Welcome to Enbees Music",
+    firstLaunchLangSubtitle = "Choose your preferred starting language. More languages can be changed anytime in Settings.",
+    googleSignInTitle = "Google Account",
+    googleSignInSubtitle = "Tap to choose a Google account on your device with one touch.",
+    googleSignInButton = "Continue with Google",
+    googleSignedInActive = "Signed In",
+    googleSignOutButton = "Sign Out",
     updateSectionTitle = "Update System",
     updateSectionDesc = "Inspect audio engine version, Hi-Res codecs & Enbees Music releases",
     currentVersionLabel = "Installed Version",
@@ -306,17 +333,14 @@ fun englishStrings(): AppStrings = AppStrings(
     upToDateDesc = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build.",
     changelogButton = "Release Notes",
     changelogTitle = "Enbees Music Release Notes",
-    changelogBody = "• Pure Audiophile Audio Architecture: Media3 ExoPlayer engine with Bit-Perfect Direct Bypass, native 24-bit/192kHz FLAC, WAV, ALAC, AIFF, MP3, AAC, OPUS, and OGG Vorbis decoding.\n" +
-        "• High-Throughput Buffering & 256 MB Cache: Parallel OkHttp HTTP/2 pipeline with zero data-saving throttle, ~200ms instantaneous start, and aggressive 5-minute background pre-buffering.\n" +
-        "• Unified Multi-Platform Online Streaming: Seamless search and playback across 8 platforms (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, and Hearthis.at).\n" +
-        "• YouTube Login Session System: Crash-proof Google/YouTube sign-in and manual Cookie/cookies.txt import with automatic SAPISIDHASH headers to bypass anti-bot verification.\n" +
-        "• Smart Search Relevance & Quality Hierarchy: Matches title and artist at the top, grouping multi-platform copies strictly ordered by highest clarity & bitrate.\n" +
-        "• Synchronized Lyrics (.LRC): Auto-fetch synced lyrics from LRCLIB, local .lrc file import via SAF, and built-in manual lyric editor.\n" +
-        "• 10-Band Graphic Equalizer: Complete genre presets, 2 auto-saving Custom slots, Bass Boost, Virtualizer spatial stage, and Pre-Amp gain control.\n" +
-        "• 10 Signature Visual Themes: Espresso & Champagne, Rosewood Quartz, Velvet Burgundy, Ivory Champagne, Obsidian Forge, Midnight Sapphire, Crimson Onyx, Chronograph Olive, and more.\n" +
-        "• Instant Multi-Language System (6 Languages): Real-time switching between English, Indonesian, Japanese, Korean, Spanish, and German without interrupting audio playback.\n" +
-        "• Smart Playlists & Library Management: Automated smart lists (Longest Played, Hi-Res & Lossless, Favorites, Recently Added), custom user playlists, and high-precision metadata extraction.\n" +
-        "• Listening Insights & Ear Fatigue Reminder: Daily listening duration analytics and periodic Listening Break Reminders for ear health preservation.",
+    changelogBody = "• Pure Audiophile Audio Architecture: Media3 ExoPlayer engine with Bit-Perfect Direct Bypass and native 24-bit/192kHz FLAC, WAV, ALAC, AIFF, MP3, AAC, OPUS, and OGG Vorbis decoding.\n" +
+        "• High-Throughput Buffering & 256 MB Cache: Unthrottled OkHttp HTTP/2 streaming pipeline with ~200ms instant start and background pre-buffering.\n" +
+        "• Unified Multi-Platform Online Streaming & Similar Auto-Play: Seamless search across 8 platforms (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, and Hearthis.at), automatically queuing a similar-genre track when finished.\n" +
+        "• Adaptive Self-Healing YouTube Engine: Automatically detects stream errors (403/cipher/codec/bot) and switches to the healthiest playback route seamlessly.\n" +
+        "• One-Tap Native Google Sign-In: Instant OS Google account picker integrated inside Settings without passwords or cookies.\n" +
+        "• Unified Online/Offline Playlists & 100-Track History: Quick '+' button on every track, one-tap online playlist saving, Liked Online Songs, and Last 100 Played history.\n" +
+        "• 10 Signature Themes with Theme-Matched Typography: Each theme adapts display and body fonts to match its visual character.\n" +
+        "• Instant Multi-Language System (Default English + First-Install Picker): Choose English or Indonesian on first launch, with 6 languages anytime in Settings.",
     enbeesTributeEyebrow = "A DEDICATION FROM ENBEES",
     enbeesTributeHeadline = "Sonic Purity Without Compromise.",
     enbeesTributeParagraph1 = "We do not merely play back sound; every micro-detail is resculpted down to the final breath, preserving each masterpiece intact for your ears.",

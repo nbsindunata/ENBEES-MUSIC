@@ -66,8 +66,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,14 +82,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.local.UserAudioPreferences
+import com.example.data.online.GoogleAccountState
 import com.example.ui.UpdateCheckStatus
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
-import com.example.ui.theme.BodySansFont
-import com.example.ui.theme.DisplaySerifFont
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,10 +105,11 @@ fun SettingsScreen(
     onSelectUpdateChannel: (String) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
-    onOpenYouTubeLogin: () -> Unit = {},
-    onClearYouTubeSession: () -> Unit = {}
+    accountState: GoogleAccountState = GoogleAccountState(),
+    onSignInWithGoogle: () -> Unit = {},
+    onSignOutGoogle: () -> Unit = {}
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val currentLang = AppLanguage.fromCode(preferences.appLanguageCode)
     val activeThemeInfo = remember(activeTheme, currentLang) {
@@ -374,73 +377,102 @@ fun SettingsScreen(
             }
         }
 
-        // YouTube Account Session Card
+        // Native Google Account Sign-In Card (Login notifications & controls live only in Settings)
         item {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .testTag("settings_youtube_session"),
+                    .testTag("settings_google_account"),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
+                border = BorderStroke(
+                    width = if (accountState.isSignedIn) 1.dp else 0.75.dp,
+                    color = if (accountState.isSignedIn) accents.goldAccent.copy(alpha = 0.6f) else accents.cardBorder
+                )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AccountCircle,
-                            contentDescription = null,
-                            tint = accents.goldAccent
-                        )
+                        GoogleGLogoBadge(modifier = Modifier.size(36.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.googleSignInTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = accents.goldSoft
+                                )
+                                if (accountState.isSignedIn) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = accents.hiResGoldBg,
+                                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                                        modifier = Modifier.testTag("google_login_active_badge")
+                                    ) {
+                                        Text(
+                                            text = strings.googleSignedInActive,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accents.goldSoft,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                text = "Sesi Login YouTube",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = accents.goldSoft
-                            )
-                            Text(
-                                text = if (preferences.isYouTubeSignedIn) {
-                                    "Terhubung: ${preferences.youtubeAccountLabel.ifBlank { "Sesi YouTube Aktif" }}"
+                                text = if (accountState.isSignedIn) {
+                                    listOf(accountState.displayName, accountState.email)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" • ")
+                                        .ifBlank { strings.googleSignedInActive }
                                 } else {
-                                    "Masuk dengan akun YouTube untuk melewati verifikasi anti-bot saat memutar lagu."
+                                    strings.googleSignInSubtitle
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenYouTubeLogin,
-                            colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                    if (accountState.isSignedIn) {
+                        OutlinedButton(
+                            onClick = onSignOutGoogle,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)),
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_youtube_login_button")
+                                .fillMaxWidth()
+                                .testTag("settings_google_signout_button")
                         ) {
-                            Text(
-                                text = if (preferences.isYouTubeSignedIn) "Kelola Sesi" else "Masuk ke YouTube",
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
+                            Text(strings.googleSignOutButton, color = accents.goldSoft)
                         }
-                        if (preferences.isYouTubeSignedIn) {
-                            OutlinedButton(
-                                onClick = onClearYouTubeSession,
-                                border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)),
-                                modifier = Modifier.testTag("settings_youtube_logout_button")
-                            ) {
-                                Text("Keluar", color = accents.goldSoft)
-                            }
+                    } else {
+                        OutlinedButton(
+                            onClick = onSignInWithGoogle,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_google_signin_button")
+                        ) {
+                            GoogleGLogoIcon(modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = strings.googleSignInButton,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -1017,7 +1049,7 @@ private fun EnbeesDramaticTributeCard(
     modifier: Modifier = Modifier,
     onOpenFullScreen: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val goldGlow = accents.goldAccent
 
     Surface(
@@ -1070,8 +1102,10 @@ private fun EnbeesDramaticTributeCard(
 
 @Composable
 private fun EnbeesDedicationContent() {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
+    val displayFamily = MaterialTheme.typography.headlineMedium.fontFamily
+    val bodyFamily = MaterialTheme.typography.bodyLarge.fontFamily
 
     // Emblem + Hairlines
     Row(
@@ -1103,10 +1137,10 @@ private fun EnbeesDedicationContent() {
         )
     }
 
-    // 1. Label Atas: Plus Jakarta Sans 11sp Uppercase SemiBold letterSpacing 3.sp
+    // 1. Label Atas
     Text(
         text = strings.enbeesTributeEyebrow.uppercase(),
-        fontFamily = BodySansFont,
+        fontFamily = bodyFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         letterSpacing = 3.sp,
@@ -1114,10 +1148,10 @@ private fun EnbeesDedicationContent() {
         textAlign = TextAlign.Center
     )
 
-    // 2. Judul Utama: Cormorant Garamond SemiBold 28sp
+    // 2. Judul Utama
     Text(
         text = strings.enbeesTributeHeadline,
-        fontFamily = DisplaySerifFont,
+        fontFamily = displayFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 28.sp,
         lineHeight = 36.sp,
@@ -1125,10 +1159,10 @@ private fun EnbeesDedicationContent() {
         textAlign = TextAlign.Center
     )
 
-    // 3. Paragraf Utama: Plus Jakarta Sans Regular 15sp lineHeight 24sp
+    // 3. Paragraf Utama
     Text(
         text = strings.enbeesTributeParagraph1,
-        fontFamily = BodySansFont,
+        fontFamily = bodyFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 24.sp,
@@ -1141,10 +1175,10 @@ private fun EnbeesDedicationContent() {
         color = accents.goldAccent.copy(alpha = 0.35f)
     )
 
-    // 4. Kalimat Penutup: Cormorant Garamond Regular Italic 18sp
+    // 4. Kalimat Penutup
     Text(
         text = strings.enbeesTributeClosing,
-        fontFamily = DisplaySerifFont,
+        fontFamily = displayFamily,
         fontWeight = FontWeight.Normal,
         fontStyle = FontStyle.Italic,
         fontSize = 18.sp,
@@ -1172,12 +1206,89 @@ private fun EnbeesDedicationContent() {
             )
             Text(
                 text = strings.enbeesPledgeBadge,
-                fontFamily = BodySansFont,
+                fontFamily = bodyFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 12.sp,
                 color = accents.goldSoft,
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+@Composable
+private fun GoogleGLogoBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = Color.White,
+        border = BorderStroke(0.75.dp, Color(0xFFE0E0E0))
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            GoogleGLogoIcon(modifier = Modifier.fillMaxSize(0.58f))
+        }
+    }
+}
+
+@Composable
+private fun GoogleGLogoIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.22f
+        val inset = strokeWidth / 2f
+        val arcTopLeft = Offset(inset, inset)
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+
+        // Top Red Arc
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = -150f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Left Yellow Arc
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 145f,
+            sweepAngle = 65f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Bottom Green Arc
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 40f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Right Blue Arc
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -5f,
+            sweepAngle = 50f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Horizontal Blue Crossbar
+        val centerY = size.height / 2f
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.50f, centerY),
+            end = Offset(size.width - inset * 0.35f, centerY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt
+        )
     }
 }

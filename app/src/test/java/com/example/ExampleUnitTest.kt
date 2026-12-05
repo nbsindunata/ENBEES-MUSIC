@@ -1,17 +1,27 @@
 package com.example
 
+import com.example.data.local.EnbeesDatabase
 import com.example.data.local.TrackEntity
+import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcParser
+import com.example.data.online.FailureDiagnosis
 import com.example.data.online.OnlineMusicRepository
 import com.example.data.online.OnlinePlatform
+import com.example.data.online.YouTubeResolutionStrategy
+import com.example.data.online.YouTubeSelfHealingEngine
 import com.example.data.online.YouTubeStreamRepository
+import com.example.player.EnbeesPlayerController
 import com.example.ui.LibrarySortOption
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.indonesianStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.displayFontForTheme
+import com.example.ui.theme.bodyFontForTheme
+import com.example.ui.theme.typographyForTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -255,13 +265,19 @@ class ExampleUnitTest {
             "Got error: \"Sign in to confirm that you're not a bot\""
         )
         val botMsg = YouTubeStreamRepository.toFriendlyErrorMessage(botError, isSearch = false)
-        assertTrue(botMsg.contains("bot", ignoreCase = true))
+        assertTrue(
+            botMsg.contains("verification", ignoreCase = true) ||
+                botMsg.contains("recovery", ignoreCase = true)
+        )
 
         val deletedError = org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException(
             "This video is unavailable"
         )
         val deletedMsg = YouTubeStreamRepository.toFriendlyErrorMessage(deletedError, isSearch = false)
-        assertTrue(deletedMsg.contains("dihapus", ignoreCase = true))
+        assertTrue(
+            deletedMsg.contains("unavailable", ignoreCase = true) ||
+                deletedMsg.contains("removed", ignoreCase = true)
+        )
     }
 
     @Test
@@ -533,6 +549,225 @@ class ExampleUnitTest {
         assertEquals(backupM4a, com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
         assertFalse(com.example.player.BackupStreamRegistry.hasBackup(primary))
         assertNull(com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
+    }
+
+    @Test
+    fun enbeesDatabaseAndEnglishDefault_matchBrandingAndDefaults() {
+        assertEquals("enbees_audio.db", EnbeesDatabase.DATABASE_NAME)
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.fromCode(null))
+        assertEquals(AppLanguage.ENGLISH, AppLanguage.fromCode("unknown"))
+        val defaults = UserAudioPreferences()
+        assertEquals("en", defaults.appLanguageCode)
+        assertFalse(defaults.hasSelectedInitialLanguage)
+    }
+
+    @Test
+    fun typographyForTheme_mapsDistinctCharacterFontsPerTheme() {
+        val espressoTypo = typographyForTheme(AppThemeOption.ESPRESSO_GOLD)
+        val forgeTypo = typographyForTheme(AppThemeOption.OBSIDIAN_FORGE)
+        val sapphireTypo = typographyForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE)
+
+        assertNotEquals(
+            displayFontForTheme(AppThemeOption.ESPRESSO_GOLD),
+            displayFontForTheme(AppThemeOption.OBSIDIAN_FORGE)
+        )
+        assertNotEquals(
+            bodyFontForTheme(AppThemeOption.ESPRESSO_GOLD),
+            bodyFontForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE)
+        )
+        assertEquals(
+            displayFontForTheme(AppThemeOption.OBSIDIAN_FORGE),
+            forgeTypo.displaySmall.fontFamily
+        )
+        assertEquals(
+            bodyFontForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE),
+            sapphireTypo.bodyLarge.fontFamily
+        )
+        assertEquals(
+            displayFontForTheme(AppThemeOption.ESPRESSO_GOLD),
+            espressoTypo.headlineMedium.fontFamily
+        )
+    }
+
+    @Test
+    fun trackEntityStableId_prefersCanonicalUriAndFallsBackToUriString() {
+        val localTrack = TrackEntity(
+            uriString = "content://media/external/audio/media/42",
+            title = "Local Track",
+            artist = "Artist",
+            album = "Album"
+        )
+        assertEquals("content://media/external/audio/media/42", localTrack.stableId)
+
+        val resolvedOnlineTrack = TrackEntity(
+            uriString = "https://rr1.googlevideo.com/videoplayback?expire=999",
+            canonicalUri = "enbees://youtube/dQw4w9WgXcQ",
+            title = "Online Track",
+            artist = "Artist",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        assertEquals("enbees://youtube/dQw4w9WgXcQ", resolvedOnlineTrack.stableId)
+    }
+
+    @Test
+    fun youTubeSelfHealingEngine_diagnosesDemotesRecoversAndCapsRetries() {
+        var nowMs = 1_000_000L
+        val engine = YouTubeSelfHealingEngine(clockMs = { nowMs })
+
+        assertEquals(FailureDiagnosis.FORBIDDEN_403, engine.diagnoseError(403, "HTTP 403 Forbidden"))
+        assertEquals(FailureDiagnosis.CODEC_OR_RANGE_ERROR, engine.diagnoseError(416, "Range error 416"))
+        assertEquals(
+            FailureDiagnosis.BOT_OR_LOGIN_CHECK,
+            engine.diagnoseError(null, "Sign in to confirm you're not a bot")
+        )
+        assertEquals(FailureDiagnosis.EXPIRED_SIGNATURE, engine.diagnoseError(410, "cipher expired"))
+        assertEquals(FailureDiagnosis.NETWORK_TIMEOUT, engine.diagnoseError(null, "Socket timed out"))
+
+        // Failing strategy gets put in cooldown and demoted behind healthy ones
+        engine.recordFailure(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR, FailureDiagnosis.FORBIDDEN_403)
+        val rankedAfterFailure = engine.rankedTopLevelPhases()
+        assertNotEquals(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR, rankedAfterFailure.first())
+        assertTrue(
+            engine.healthSnapshots().first { it.strategy == YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR }.isInCooldown
+        )
+
+        // Recording success clears cooldown and restores healthy status
+        engine.recordSuccess(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR, latencyMs = 220L, videoId = "vid1")
+        assertFalse(
+            engine.healthSnapshots().first { it.strategy == YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR }.isInCooldown
+        )
+
+        // Attempt limiter enforces maxAttempts and resets cleanly
+        assertTrue(engine.canAttemptAutoHeal("vid2", maxAttempts = 2))
+        assertTrue(engine.canAttemptAutoHeal("vid2", maxAttempts = 2))
+        assertFalse(engine.canAttemptAutoHeal("vid2", maxAttempts = 2))
+        engine.resetHealingAttempts("vid2")
+        assertTrue(engine.canAttemptAutoHeal("vid2", maxAttempts = 2))
+    }
+
+    @Test
+    fun onlineMusicRepository_evaluateStreamResponse_rejectsHtmlJson416AndDetectsHls() {
+        val htmlBytes = "<!DOCTYPE html><html><body>Error</body></html>".toByteArray()
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "text/html", htmlBytes, htmlBytes.size))
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mpeg", htmlBytes, htmlBytes.size))
+
+        val jsonBytes = """{"error":"not available"}""".toByteArray()
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "application/json", jsonBytes, jsonBytes.size))
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mp4", jsonBytes, jsonBytes.size))
+
+        val audioBytes = byteArrayOf(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70)
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(416, "audio/mp4", audioBytes, audioBytes.size))
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mp4", audioBytes, 0))
+
+        val plainError = "Not found".toByteArray()
+        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "text/plain", plainError, plainError.size))
+
+        val hlsManifest = "#EXTM3U\n#EXT-X-VERSION:3\n".toByteArray()
+        assertEquals(true, OnlineMusicRepository.evaluateStreamResponse(200, "text/plain", hlsManifest, hlsManifest.size))
+        assertEquals(
+            true,
+            OnlineMusicRepository.evaluateStreamResponse(200, "application/vnd.apple.mpegurl", hlsManifest, hlsManifest.size, expectHls = true)
+        )
+
+        assertEquals(
+            false,
+            OnlineMusicRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = false)
+        )
+        assertNull(
+            OnlineMusicRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = true)
+        )
+    }
+
+    @Test
+    fun enbeesPlayerController_isHlsMediaSource_detectsSoundCloudHlsAndM3u8() {
+        assertTrue(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://cf-hls-media.sndcdn.com/playlist/abc.128.mp3?Policy=1",
+                null
+            )
+        )
+        assertTrue(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://cf-hls-opus-media.sndcdn.com/playlist/xyz.64.opus?Policy=1",
+                null
+            )
+        )
+        assertTrue(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://example.com/audio/master.m3u8?token=123",
+                null
+            )
+        )
+        assertTrue(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://cdn.example.com/stream",
+                "application/x-mpegURL"
+            )
+        )
+        assertFalse(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://cf-media.sndcdn.com/track.128.mp3?Policy=1",
+                "audio/mpeg"
+            )
+        )
+        assertFalse(
+            EnbeesPlayerController.isHlsMediaSource(
+                "https://cdn.example.com/audio.flac",
+                "audio/flac"
+            )
+        )
+    }
+
+    @Test
+    fun scoreCrossPlatformMatch_matchesDashArtistTitleAndLabelUploader() {
+        val repo = OnlineMusicRepository()
+        val ytTrack = TrackEntity(
+            uriString = "enbees://youtube/test123",
+            title = "Dewa 19 - Kangen (Official Music Video)",
+            artist = "Aquarius Musikindo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 315_000L
+        )
+        val studioMatch = TrackEntity(
+            uriString = "https://aac.saavncdn.com/sample_320.mp4",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Dewa 19",
+            folderName = "ONLINE:JIOSAAVN",
+            durationMs = 312_000L,
+            bitrateKbps = 320
+        )
+        val unrelatedTrack = TrackEntity(
+            uriString = "https://aac.saavncdn.com/other_320.mp4",
+            title = "Pupus",
+            artist = "Dewa 19",
+            album = "Bintang Lima",
+            folderName = "ONLINE:JIOSAAVN",
+            durationMs = 300_000L,
+            bitrateKbps = 320
+        )
+
+        val matchScore = repo.scoreCrossPlatformMatch(ytTrack, studioMatch)
+        val unrelatedScore = repo.scoreCrossPlatformMatch(ytTrack, unrelatedTrack)
+        assertTrue("Expected positive match score for Artist - Title track, got $matchScore", matchScore > 3.0)
+        assertTrue("Expected unrelated track to be rejected, got $unrelatedScore", unrelatedScore < 0.0)
+    }
+
+    @Test
+    fun youTubeSelfHealingEngine_includesEmbedAndTvHtml5ClientsAndDemotesBotBlockedClients() {
+        var nowMs = 1_000_000L
+        val engine = YouTubeSelfHealingEngine(clockMs = { nowMs })
+        val initialClients = engine.rankedInnerTubeClientNames()
+        assertTrue(YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED in initialClients)
+        assertTrue(YouTubeResolutionStrategy.INNERTUBE_TVHTML5 in initialClients)
+        assertTrue(YouTubeResolutionStrategy.INNERTUBE_MWEB in initialClients)
+
+        engine.recordFailure(YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR, FailureDiagnosis.BOT_OR_LOGIN_CHECK)
+        engine.recordFailure(YouTubeResolutionStrategy.INNERTUBE_IOS, FailureDiagnosis.BOT_OR_LOGIN_CHECK)
+        val afterBotCheck = engine.rankedInnerTubeClientNames()
+        assertEquals(YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED, afterBotCheck.first())
     }
 }
 

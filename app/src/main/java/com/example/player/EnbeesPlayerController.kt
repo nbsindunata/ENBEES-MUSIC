@@ -39,6 +39,7 @@ data class PlaybackUiState(
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isSelfHealing: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
@@ -48,11 +49,13 @@ data class PlaybackUiState(
     val errorMessage: String? = null
 )
 
-class AurumPlayerController(
+class EnbeesPlayerController(
     private val context: Context,
     private val trackDao: TrackDao,
     private val dailyListeningDao: DailyListeningDao,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onOnlineQueueEnded: (TrackEntity) -> Unit = {},
+    private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false }
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -64,7 +67,8 @@ class AurumPlayerController(
     private var queueTracks: List<TrackEntity> = emptyList()
     private var pendingUnflushedMs: Long = 0L
     private var lastTickTimeMs: Long = 0L
-    private var lastStartedUri: String? = null
+    private var lastStartedStableId: String? = null
+    private var notifiedQueueEndForStableId: String? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -76,30 +80,49 @@ class AurumPlayerController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            val uri = mediaItem?.mediaId
-            val matched = queueTracks.firstOrNull { it.uriString == uri }
+            val mediaId = mediaItem?.mediaId
+            val matched = queueTracks.firstOrNull { it.stableId == mediaId || it.uriString == mediaId }
             val index = controller?.currentMediaItemIndex ?: -1
+            notifiedQueueEndForStableId = null
             _state.value = _state.value.copy(
                 currentTrack = matched,
                 currentIndex = index,
                 durationMs = matched?.durationMs ?: controller?.duration?.coerceAtLeast(0L) ?: 0L,
-                positionMs = 0L
+                positionMs = 0L,
+                isSelfHealing = false
             )
-            if (uri != null && uri != lastStartedUri) {
-                lastStartedUri = uri
+            val stable = matched?.stableId ?: mediaId
+            if (stable != null && stable != lastStartedStableId) {
+                lastStartedStableId = stable
                 scope.launch(Dispatchers.IO) {
-                    trackDao.recordTrackStarted(uri, System.currentTimeMillis())
+                    if (matched != null && matched.isOnlineStream) {
+                        trackDao.upsertOnlineTrackPreservingStats(matched)
+                    }
+                    trackDao.recordTrackStarted(stable, System.currentTimeMillis())
                 }
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val c = controller ?: return
-            val dur = c.duration.takeIf { it > 0 } ?: _state.value.currentTrack?.durationMs ?: 0L
+            val currentTrack = _state.value.currentTrack
+            val dur = c.duration.takeIf { it > 0 } ?: currentTrack?.durationMs ?: 0L
             _state.value = _state.value.copy(
                 durationMs = dur,
-                isBuffering = (playbackState == Player.STATE_BUFFERING)
+                isBuffering = (playbackState == Player.STATE_BUFFERING),
+                isSelfHealing = if (playbackState == Player.STATE_READY) false else _state.value.isSelfHealing
             )
+
+            if (playbackState == Player.STATE_ENDED &&
+                currentTrack != null &&
+                currentTrack.isOnlineStream &&
+                c.repeatMode == Player.REPEAT_MODE_OFF &&
+                !c.hasNextMediaItem() &&
+                notifiedQueueEndForStableId != currentTrack.stableId
+            ) {
+                notifiedQueueEndForStableId = currentTrack.stableId
+                onOnlineQueueEnded(currentTrack)
+            }
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -113,16 +136,32 @@ class AurumPlayerController(
         @OptIn(UnstableApi::class)
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val isCodecReclaimed = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
-            val currentUri = _state.value.currentTrack?.uriString.orEmpty()
+            val currentTrack = _state.value.currentTrack
+            val currentUri = currentTrack?.uriString.orEmpty()
             val hasBackup = BackupStreamRegistry.hasBackup(currentUri)
-            Log.e("AurumPlayerController", "onPlayerError caught: code=${error.errorCode}, message=${error.message}, hasBackup=$hasBackup", error)
+            Log.e("EnbeesPlayerController", "onPlayerError caught: code=${error.errorCode}, message=${error.message}, hasBackup=$hasBackup", error)
 
-            // If PlaybackService is attempting automatic recovery or fallback to secondary stream, don't interrupt with error message
             if (isCodecReclaimed || hasBackup) {
                 return
             }
+
+            if (currentTrack != null && currentTrack.isOnlineStream) {
+                val resumePos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+                val healingStarted = onRequestStreamHealing(
+                    currentTrack,
+                    resumePos,
+                    error.errorCode,
+                    error.message
+                )
+                if (healingStarted) {
+                    _state.value = _state.value.copy(isSelfHealing = true, errorMessage = null)
+                    return
+                }
+            }
+
             _state.value = _state.value.copy(
-                errorMessage = "Gagal memutar audio: ${error.localizedMessage ?: "Format tidak didukung"}"
+                isSelfHealing = false,
+                errorMessage = "Audio playback failed: ${error.localizedMessage ?: "Unsupported stream or network error"}"
             )
         }
     }
@@ -163,14 +202,28 @@ class AurumPlayerController(
             val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
             queueTracks = tracks
             val targetTrack = tracks[safeIndex]
+            notifiedQueueEndForStableId = null
             _state.value = _state.value.copy(
                 queue = tracks,
                 currentTrack = targetTrack,
                 currentIndex = safeIndex,
                 durationMs = targetTrack.durationMs,
                 positionMs = 0L,
+                isSelfHealing = false,
                 errorMessage = null
             )
+
+            // Persist initial play start immediately for online/offline history tracking
+            val stable = targetTrack.stableId
+            if (stable != lastStartedStableId) {
+                lastStartedStableId = stable
+                scope.launch(Dispatchers.IO) {
+                    if (targetTrack.isOnlineStream) {
+                        trackDao.upsertOnlineTrackPreservingStats(targetTrack)
+                    }
+                    trackDao.recordTrackStarted(stable, System.currentTimeMillis())
+                }
+            }
 
             val c = controller
             if (c != null) {
@@ -180,11 +233,50 @@ class AurumPlayerController(
                 c.play()
             }
         } catch (t: Throwable) {
-            Log.e("AurumPlayerController", "Gagal memulai pemutaran di ExoPlayer: ${t.message}", t)
+            Log.e("EnbeesPlayerController", "Failed to start playback in ExoPlayer: ${t.message}", t)
             _state.value = _state.value.copy(
-                errorMessage = "Gagal memulai audio: ${t.localizedMessage ?: "Kesalahan pemutar"}"
+                errorMessage = "Unable to start audio: ${t.localizedMessage ?: "Player error"}"
             )
         }
+    }
+
+    fun replaceHealedCurrentTrack(healedTrack: TrackEntity, resumePositionMs: Long) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post {
+                replaceHealedCurrentTrack(healedTrack, resumePositionMs)
+            }
+            return
+        }
+        val c = controller ?: return
+        val idx = c.currentMediaItemIndex.coerceAtLeast(0)
+        queueTracks = queueTracks.map {
+            if (it.stableId == healedTrack.stableId || it.uriString == healedTrack.uriString) healedTrack else it
+        }
+        _state.value = _state.value.copy(
+            queue = queueTracks,
+            currentTrack = healedTrack,
+            isSelfHealing = false,
+            errorMessage = null
+        )
+        runCatching {
+            c.replaceMediaItem(idx, healedTrack.toMediaItem())
+            c.seekTo(idx, resumePositionMs.coerceAtLeast(0L))
+            c.prepare()
+            c.play()
+        }.onFailure { t ->
+            Log.e("EnbeesPlayerController", "Failed to swap healed stream: ${t.message}", t)
+            _state.value = _state.value.copy(
+                isSelfHealing = false,
+                errorMessage = "Recovered stream failed to start."
+            )
+        }
+    }
+
+    fun setSelfHealingStatus(healing: Boolean, errorMessage: String? = null) {
+        _state.value = _state.value.copy(
+            isSelfHealing = healing,
+            errorMessage = errorMessage ?: if (healing) null else _state.value.errorMessage
+        )
     }
 
     fun togglePlayPause() {
@@ -274,26 +366,32 @@ class AurumPlayerController(
     }
 
     fun updateTrackInQueue(updated: TrackEntity) {
-        queueTracks = queueTracks.map { if (it.uriString == updated.uriString) updated else it }
+        queueTracks = queueTracks.map {
+            if (it.stableId == updated.stableId || it.uriString == updated.uriString) updated else it
+        }
         val current = _state.value.currentTrack
         _state.value = _state.value.copy(
             queue = queueTracks,
-            currentTrack = if (current?.uriString == updated.uriString) updated else current
+            currentTrack = if (current != null && (current.stableId == updated.stableId || current.uriString == updated.uriString)) {
+                updated
+            } else {
+                current
+            }
         )
     }
 
     fun appendResolvedTrackIfMissing(resolved: TrackEntity) {
         if (!resolved.uriString.startsWith("http", ignoreCase = true)) return
-        if (queueTracks.any { it.uriString == resolved.uriString }) return
+        if (queueTracks.any { it.stableId == resolved.stableId || it.uriString == resolved.uriString }) return
         queueTracks = queueTracks + resolved
         _state.value = _state.value.copy(queue = queueTracks)
         controller?.addMediaItem(resolved.toMediaItem())
     }
 
     fun removeTrackFromQueue(uriString: String) {
-        val idx = queueTracks.indexOfFirst { it.uriString == uriString }
+        val idx = queueTracks.indexOfFirst { it.uriString == uriString || it.stableId == uriString }
         if (idx < 0) return
-        val newQueue = queueTracks.filterNot { it.uriString == uriString }
+        val newQueue = queueTracks.filterNot { it.uriString == uriString || it.stableId == uriString }
         queueTracks = newQueue
         val c = controller
         if (newQueue.isEmpty()) {
@@ -309,7 +407,7 @@ class AurumPlayerController(
             )
             return
         }
-        val wasCurrent = _state.value.currentTrack?.uriString == uriString
+        val wasCurrent = _state.value.currentTrack?.let { it.uriString == uriString || it.stableId == uriString } == true
         if (c != null && idx < c.mediaItemCount) {
             c.removeMediaItem(idx)
         }
@@ -324,7 +422,7 @@ class AurumPlayerController(
                 positionMs = 0L
             )
         } else {
-            val newCurrIdx = newQueue.indexOfFirst { it.uriString == _state.value.currentTrack?.uriString }
+            val newCurrIdx = newQueue.indexOfFirst { it.stableId == _state.value.currentTrack?.stableId }
             _state.value = _state.value.copy(
                 queue = newQueue,
                 currentIndex = newCurrIdx
@@ -371,11 +469,15 @@ class AurumPlayerController(
         val delta = pendingUnflushedMs
         if (delta <= 0L) return
         pendingUnflushedMs = 0L
-        val trackUri = _state.value.currentTrack?.uriString ?: return
+        val current = _state.value.currentTrack ?: return
+        val stableId = current.stableId
         val now = System.currentTimeMillis()
         val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
         scope.launch(Dispatchers.IO) {
-            trackDao.addPlayedDuration(trackUri, delta, now)
+            if (current.isOnlineStream) {
+                trackDao.upsertOnlineTrackPreservingStats(current)
+            }
+            trackDao.addPlayedDuration(stableId, delta, now)
             val existingDaily = dailyListeningDao.getByDateKey(dateKey)
             dailyListeningDao.upsertDaily(
                 DailyListeningEntity(
@@ -388,6 +490,7 @@ class AurumPlayerController(
 
     private fun TrackEntity.toMediaItem(): MediaItem {
         val artworkBytes = com.example.data.scanner.AlbumArtResolver.peekMemory(uriString)
+            ?: com.example.data.scanner.AlbumArtResolver.peekMemory(stableId)
         val artworkUri = when {
             filePath.startsWith("http", ignoreCase = true) -> Uri.parse(filePath)
             albumId > 0L -> Uri.parse("content://media/external/audio/albumart/$albumId")
@@ -407,12 +510,10 @@ class AurumPlayerController(
             }
             .build()
 
-        val isHls = mimeType.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
-            uriString.contains(".m3u8", ignoreCase = true) ||
-            uriString.contains("/manifest/hls", ignoreCase = true)
+        val isHls = isHlsMediaSource(uriString, mimeType)
 
         return MediaItem.Builder()
-            .setMediaId(uriString)
+            .setMediaId(stableId)
             .setUri(Uri.parse(uriString))
             .apply {
                 if (isHls) {
@@ -421,5 +522,20 @@ class AurumPlayerController(
             }
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    companion object {
+        fun isHlsMediaSource(uriString: String, mimeType: String? = null): Boolean {
+            val mime = mimeType.orEmpty()
+            val url = uriString.lowercase()
+            return mime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) ||
+                mime.equals("application/vnd.apple.mpegurl", ignoreCase = true) ||
+                mime.equals("audio/mpegurl", ignoreCase = true) ||
+                url.contains(".m3u8") ||
+                url.contains("/manifest/hls") ||
+                url.contains("cf-hls-media.sndcdn.com") ||
+                url.contains("cf-hls-opus-media.sndcdn.com") ||
+                (url.contains("sndcdn.com") && url.contains("/playlist/"))
+        }
     }
 }

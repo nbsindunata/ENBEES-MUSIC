@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LibraryAddCheck
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Schedule
@@ -65,7 +67,7 @@ import com.example.ui.SmartPlaylistType
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 
 @Composable
 fun PlaylistsScreen(
@@ -78,9 +80,11 @@ fun PlaylistsScreen(
     onShowDetails: (TrackEntity) -> Unit,
     onEditTags: (TrackEntity) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+    val last100PlayedTracks by viewModel.last100PlayedTracks.collectAsStateWithLifecycle()
+    val likedOnlineTracks by viewModel.likedOnlineTracks.collectAsStateWithLifecycle()
     val longestTracks by viewModel.longestPlayedTracks.collectAsStateWithLifecycle()
     val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
     val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
@@ -101,6 +105,8 @@ fun PlaylistsScreen(
     if (selectedSmartType != null) {
         val type = selectedSmartType!!
         val tracks = when (type) {
+            SmartPlaylistType.HISTORY_100 -> last100PlayedTracks
+            SmartPlaylistType.LIKED_ONLINE -> likedOnlineTracks
             SmartPlaylistType.LONGEST_PLAYED -> longestTracks
             SmartPlaylistType.HIRES_MASTER -> hiResTracks
             SmartPlaylistType.FAVORITES -> favoriteTracks
@@ -108,6 +114,8 @@ fun PlaylistsScreen(
             SmartPlaylistType.RECENTLY_ADDED -> recentTracks
         }
         val (smartTitle, smartSub) = when (type) {
+            SmartPlaylistType.HISTORY_100 -> strings.smartHistory100Title to strings.smartHistory100Sub
+            SmartPlaylistType.LIKED_ONLINE -> strings.smartLikedOnlineTitle to strings.smartLikedOnlineSub
             SmartPlaylistType.LONGEST_PLAYED -> strings.smartLongestTitle to strings.smartLongestSub
             SmartPlaylistType.HIRES_MASTER -> strings.smartHiResTitle to strings.smartHiResSub
             SmartPlaylistType.FAVORITES -> strings.smartFavoritesTitle to strings.smartFavoritesSub
@@ -139,7 +147,7 @@ fun PlaylistsScreen(
             .collectAsStateWithLifecycle(initialValue = emptyList())
         PlaylistDetailContent(
             title = pl.name,
-            subtitle = "${tracks.size} lagu tersimpan",
+            subtitle = String.format(strings.songsCountFormat, tracks.size),
             tracks = tracks,
             currentTrackUri = currentTrackUri,
             isPlaying = isPlaying,
@@ -151,7 +159,7 @@ fun PlaylistsScreen(
             onAddToPlaylist = onAddToPlaylist,
             onShowDetails = onShowDetails,
             onEditTags = onEditTags,
-            onRemoveFromPlaylist = { track -> viewModel.removeTrackFromPlaylist(pl.id, track.uriString) }
+            onRemoveFromPlaylist = { track -> viewModel.removeTrackFromPlaylist(pl.id, track.stableId) }
         )
         return
     }
@@ -196,11 +204,13 @@ fun PlaylistsScreen(
         // Smart Auto-Playlists Carousel
         item {
             val smartCards = listOf(
+                Triple(SmartPlaylistType.HISTORY_100, Icons.Outlined.History, last100PlayedTracks.size),
+                Triple(SmartPlaylistType.LIKED_ONLINE, Icons.Outlined.Favorite, likedOnlineTracks.size),
+                Triple(SmartPlaylistType.FAVORITES, Icons.Outlined.FavoriteBorder, favoriteTracks.size),
                 Triple(SmartPlaylistType.LONGEST_PLAYED, Icons.Outlined.Schedule, longestTracks.size),
                 Triple(SmartPlaylistType.HIRES_MASTER, Icons.Outlined.HighQuality, hiResTracks.size),
-                Triple(SmartPlaylistType.FAVORITES, Icons.Outlined.FavoriteBorder, favoriteTracks.size),
                 Triple(SmartPlaylistType.MOST_PLAYED, Icons.Outlined.TrendingUp, mostPlayedTracks.size),
-                Triple(SmartPlaylistType.RECENTLY_ADDED, Icons.Outlined.History, recentTracks.size)
+                Triple(SmartPlaylistType.RECENTLY_ADDED, Icons.Outlined.LibraryAddCheck, recentTracks.size)
             )
 
             LazyRow(
@@ -318,10 +328,24 @@ fun PlaylistsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$count lagu",
+                                text = String.format(strings.songsCountFormat, count),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (count > 0) {
+                            IconButton(
+                                onClick = { viewModel.playCustomPlaylist(pl.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("play_custom_playlist_${pl.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = strings.play,
+                                    tint = accents.goldAccent
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { viewModel.deletePlaylist(pl.id) },
@@ -329,7 +353,7 @@ fun PlaylistsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Hapus daftar putar",
+                                contentDescription = "Delete playlist",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -383,9 +407,11 @@ private fun SmartPlaylistCard(
     onOpen: () -> Unit,
     onPlay: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val (smartTitle, smartSub) = when (type) {
+        SmartPlaylistType.HISTORY_100 -> strings.smartHistory100Title to strings.smartHistory100Sub
+        SmartPlaylistType.LIKED_ONLINE -> strings.smartLikedOnlineTitle to strings.smartLikedOnlineSub
         SmartPlaylistType.LONGEST_PLAYED -> strings.smartLongestTitle to strings.smartLongestSub
         SmartPlaylistType.HIRES_MASTER -> strings.smartHiResTitle to strings.smartHiResSub
         SmartPlaylistType.FAVORITES -> strings.smartFavoritesTitle to strings.smartFavoritesSub
@@ -468,7 +494,7 @@ private fun PlaylistDetailContent(
     onEditTags: (TrackEntity) -> Unit,
     onRemoveFromPlaylist: (TrackEntity) -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -547,15 +573,15 @@ private fun PlaylistDetailContent(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(tracks, key = { it.uriString }) { track ->
+                items(tracks, key = { it.stableId }) { track ->
                     val playedHint = if (track.totalPlayedMs > 0) {
-                        "${track.artist} • Diputar ${formatListeningDurationReadable(track.totalPlayedMs)}"
+                        "${track.artist} • Played ${formatListeningDurationReadable(track.totalPlayedMs)}"
                     } else null
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TrackRowItem(
                             track = track,
                             isPlaying = isPlaying,
-                            isCurrentTrack = track.uriString == currentTrackUri,
+                            isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                             onPlayClick = { onPlayTrack(track, tracks) },
                             onToggleFavorite = { onToggleFavorite(track) },
                             onAddToPlaylist = { onAddToPlaylist(track) },

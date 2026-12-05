@@ -93,7 +93,7 @@ import com.example.ui.components.FormatSpecBadge
 import com.example.ui.formatDurationClock
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
-import com.example.ui.theme.LocalAurumAccents
+import com.example.ui.theme.LocalEnbeesAccents
 
 @Composable
 fun NowPlayingScreen(
@@ -132,7 +132,7 @@ fun NowPlayingScreen(
     val track = playbackState.currentTrack ?: return
     val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
         track.folderName.startsWith("ONLINE:", ignoreCase = true)
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var showLyricsPane by remember { mutableStateOf(false) }
     var showManualLyricsDialog by remember { mutableStateOf(false) }
@@ -379,17 +379,17 @@ fun NowPlayingScreen(
                     )
                 }
 
-                if (!isOnlineTrack) {
-                    IconButton(
-                        onClick = { onToggleFavorite(track) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Favorit",
-                            tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                IconButton(
+                    onClick = { onToggleFavorite(track) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("now_playing_favorite_button")
+                ) {
+                    Icon(
+                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -535,12 +535,13 @@ fun NowPlayingScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(strings.navEqualizer)
                 }
-                if (!isOnlineTrack) {
-                    TextButton(onClick = { onAddToPlaylist(track) }) {
-                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.navPlaylists)
-                    }
+                TextButton(
+                    onClick = { onAddToPlaylist(track) },
+                    modifier = Modifier.testTag("now_playing_add_to_playlist")
+                ) {
+                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.navPlaylists)
                 }
                 TextButton(onClick = { showSleepTimerDialog = true }) {
                     Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -722,7 +723,7 @@ private fun LyricsCenterPanel(
     onOpenManualEdit: () -> Unit,
     onImportLrc: () -> Unit
 ) {
-    val accents = LocalAurumAccents.current
+    val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val parsedSynced = remember(lyrics?.syncedLyrics) {
         LrcParser.parseSyncedLrc(lyrics?.syncedLyrics.orEmpty())
