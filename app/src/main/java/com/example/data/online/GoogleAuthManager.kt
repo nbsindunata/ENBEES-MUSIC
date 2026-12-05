@@ -1,5 +1,6 @@
 package com.example.data.online
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -10,7 +11,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -86,13 +86,8 @@ class GoogleAuthManager(private val appContext: Context) {
             onAuthSuccess()
             return
         }
-        val clientId = try {
-            appContext.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onUnauthenticated()
-            return
-        }
-        if (clientId.isBlank()) {
+        val clientId = resolveDefaultWebClientId()
+        if (clientId.isNullOrBlank()) {
             onUnauthenticated()
             return
         }
@@ -138,9 +133,7 @@ class GoogleAuthManager(private val appContext: Context) {
             onAuthError("Firebase Authentication is unavailable.")
             return
         }
-        val clientId = try {
-            appContext.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveDefaultWebClientId() ?: run {
             onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
             return
         }
@@ -195,6 +188,20 @@ class GoogleAuthManager(private val appContext: Context) {
                 }
             }
         }
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private fun resolveDefaultWebClientId(): String? {
+        val resId = appContext.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            appContext.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { appContext.getString(resId) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
     }
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
