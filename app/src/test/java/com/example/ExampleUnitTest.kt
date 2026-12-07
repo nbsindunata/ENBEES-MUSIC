@@ -895,4 +895,109 @@ class ExampleUnitTest {
                 .contains("Firefox")
         )
     }
+
+    @Test
+    fun smartShuffleAiService_parseSmartShuffleAiJson_parsesLanguageGenreAndDeduplicates() {
+        val rawJson = """
+            {
+              "detectedGenre": "Indonesian Pop",
+              "detectedLanguage": "Indonesian",
+              "recommendations": [
+                {"title": "Monokrom", "artist": "Tulus", "genre": "Indonesian Pop", "language": "Indonesian"},
+                {"title": "Monokrom (Official Video)", "artist": "Tulus", "genre": "Indonesian Pop", "language": "Indonesian"},
+                {"title": "Separuh Aku", "artist": "NOAH", "genre": "Indonesian Pop Rock", "language": "Indonesian"},
+                {"title": "Sial", "artist": "Mahalini", "genre": "Indonesian Pop", "language": "Indonesian"}
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.online.SmartShuffleAiService.parseSmartShuffleAiJson(rawJson)
+        assertTrue(parsed != null)
+        assertEquals("Indonesian Pop", parsed!!.detectedGenre)
+        assertEquals("Indonesian", parsed.detectedLanguage)
+        assertEquals(3, parsed.recommendations.size)
+        assertEquals("Monokrom", parsed.recommendations[0].title)
+        assertEquals("Tulus", parsed.recommendations[0].artist)
+        assertEquals("Indonesian", parsed.recommendations[1].language)
+    }
+
+    @Test
+    fun detectTrackLanguageHint_and_filterSameGenreAndLanguageCandidates_enforceSameLanguage() {
+        val indoSeed = TrackEntity(
+            uriString = "enbees://youtube/indo_seed",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Pop Indonesia",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 280_000L
+        )
+        val indoCandidate = TrackEntity(
+            uriString = "enbees://youtube/indo_next",
+            title = "Menghapus Jejakmu (Official Video)",
+            artist = "Peterpan",
+            album = "Pop Indonesia",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 220_000L
+        )
+        val engCandidate = TrackEntity(
+            uriString = "enbees://youtube/eng_next",
+            title = "You Belong With Me (Forever Love)",
+            artist = "Taylor Swift",
+            album = "Fearless",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 230_000L
+        )
+        val duplicateHistoryCandidate = TrackEntity(
+            uriString = "enbees://soundcloud/kangen_alt",
+            title = "Kangen (Live Acoustic)",
+            artist = "Dewa 19",
+            album = "Live",
+            folderName = "ONLINE:SOUNDCLOUD",
+            durationMs = 260_000L
+        )
+        val jpTrack = TrackEntity(
+            uriString = "enbees://youtube/jp1",
+            title = "きらり",
+            artist = "藤井風",
+            album = "J-Pop",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val krTrack = TrackEntity(
+            uriString = "enbees://youtube/kr1",
+            title = "밤편지",
+            artist = "아이유",
+            album = "K-Pop",
+            folderName = "ONLINE:YOUTUBE"
+        )
+
+        assertEquals(
+            OnlineMusicRepository.TrackLanguage.INDONESIAN,
+            OnlineMusicRepository.detectTrackLanguageHint(indoSeed)
+        )
+        assertEquals(
+            OnlineMusicRepository.TrackLanguage.INDONESIAN,
+            OnlineMusicRepository.detectTrackLanguageHint(indoCandidate)
+        )
+        assertEquals(
+            OnlineMusicRepository.TrackLanguage.ENGLISH,
+            OnlineMusicRepository.detectTrackLanguageHint(engCandidate)
+        )
+        assertEquals(
+            OnlineMusicRepository.TrackLanguage.JAPANESE,
+            OnlineMusicRepository.detectTrackLanguageHint(jpTrack)
+        )
+        assertEquals(
+            OnlineMusicRepository.TrackLanguage.KOREAN,
+            OnlineMusicRepository.detectTrackLanguageHint(krTrack)
+        )
+
+        val filtered = OnlineMusicRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(engCandidate, duplicateHistoryCandidate, indoCandidate),
+            finishedTrack = indoSeed,
+            recentlyPlayedStableIds = emptySet(),
+            recentlyPlayedCoreTitles = setOf("kangen"),
+            expectedLanguage = OnlineMusicRepository.TrackLanguage.INDONESIAN
+        )
+        assertEquals(listOf(indoCandidate), filtered)
+    }
 }

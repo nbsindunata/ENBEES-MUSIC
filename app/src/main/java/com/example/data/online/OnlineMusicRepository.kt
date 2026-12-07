@@ -74,11 +74,24 @@ data class OnlineTrackEnrichment(
     val durationMs: Long = 0L
 )
 
+data class SmartShuffleSelectionResult(
+    val track: TrackEntity,
+    val detectedGenre: String,
+    val detectedLanguage: String,
+    val usedAi: Boolean
+)
+
+data class SmartShuffleOutcome(
+    val selection: SmartShuffleSelectionResult? = null,
+    val aiErrorMessage: String? = null
+)
+
 class OnlineMusicRepository(
     context: Context? = null,
     private val youTubeWebViewExtractor: YouTubeWebViewExtractor? = context?.let { YouTubeWebViewExtractor(it) },
     youTubeStreamRepository: YouTubeStreamRepository? = null,
-    val selfHealingEngine: YouTubeSelfHealingEngine = YouTubeSelfHealingEngine()
+    val selfHealingEngine: YouTubeSelfHealingEngine = YouTubeSelfHealingEngine(),
+    val smartShuffleAiService: SmartShuffleAiService = SmartShuffleAiService()
 ) {
     private val youTubeStreamRepository: YouTubeStreamRepository = youTubeStreamRepository
         ?: YouTubeStreamRepository()
@@ -430,25 +443,147 @@ class OnlineMusicRepository(
     }
 
     /**
-     * Smart Shuffle: discovers and resolves a random track of the same genre as [finishedTrack]
-     * whenever an online search result or playlist finishes.
+     * Smart Shuffle: discovers and resolves a random track matching BOTH the same genre
+     * and the same vocal language as [finishedTrack] using Gemini AI + live catalog verification.
      */
     suspend fun findSimilarOnlineTrack(
         finishedTrack: TrackEntity,
         recentlyPlayedStableIds: Set<String>
-    ): TrackEntity? = withContext(Dispatchers.IO) {
+    ): TrackEntity? = findNextSmartShuffleTrack(
+        finishedTrack = finishedTrack,
+        recentlyPlayedTracks = emptyList(),
+        extraExcludedStableIds = recentlyPlayedStableIds,
+        useCachedAiPool = false
+    ).selection?.track
+
+    suspend fun findNextSmartShuffleTrack(
+        finishedTrack: TrackEntity,
+        recentlyPlayedTracks: List<TrackEntity> = emptyList(),
+        extraExcludedStableIds: Set<String> = emptySet(),
+        useCachedAiPool: Boolean = true
+    ): SmartShuffleOutcome = withContext(Dispatchers.IO) {
+        val excludedStableIds = buildSet {
+            addAll(extraExcludedStableIds)
+            recentlyPlayedTracks.forEach { add(it.stableId) }
+            add(finishedTrack.stableId)
+        }
+        val excludedCoreTitles = buildSet {
+            addAll(extractCoreTrackTitles(finishedTrack))
+            recentlyPlayedTracks.forEach { addAll(extractCoreTrackTitles(it)) }
+        }
+        val recentTitleArtistList = recentlyPlayedTracks
+            .take(45)
+            .mapNotNull { t ->
+                val titlePart = cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
+                val artistPart = cleanRawArtist(t.artist)
+                if (titlePart.isBlank()) null
+                else if (artistPart.isNotBlank()) "$titlePart - $artistPart"
+                else titlePart
+            }
+
+        var aiErrorMsg: String? = null
+        var aiLanguageHint: String? = null
+        var aiGenreHint: String? = null
+
+        val aiPlanResult = runCatching {
+            smartShuffleAiService.getSmartShufflePlan(
+                seedTrack = finishedTrack,
+                recentlyPlayedTitles = recentTitleArtistList,
+                excludedCoreTitles = excludedCoreTitles,
+                useCachedPoolIfAvailable = useCachedAiPool
+            )
+        }.getOrElse { Result.failure(it) }
+
+        aiPlanResult.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            aiErrorMsg = err.localizedMessage ?: "AI Smart Shuffle unavailable"
+            android.util.Log.e("OnlineMusicRepository", "AI Smart Shuffle plan failed: $aiErrorMsg", err)
+        }
+
+        val aiPlan = aiPlanResult.getOrNull()
+        if (aiPlan != null) {
+            aiLanguageHint = aiPlan.detectedLanguage.takeIf { it.isNotBlank() }
+            aiGenreHint = aiPlan.detectedGenre.takeIf { it.isNotBlank() }
+            val expectedLanguage = TrackLanguage.fromLabel(aiLanguageHint)
+                .takeIf { it != TrackLanguage.UNKNOWN }
+                ?: detectTrackLanguageHint(finishedTrack)
+
+            val aiCandidates = aiPlan.recommendations.shuffled().take(5)
+            for (rec in aiCandidates) {
+                smartShuffleAiService.markRecommendationUsed(rec.title, rec.artist)
+                val query = listOf(rec.artist, rec.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+                if (query.isBlank()) continue
+
+                val bundle = withTimeoutOrNull(4500L) {
+                    searchUnified(query).getOrNull()
+                } ?: continue
+
+                val filtered = filterSameGenreAndLanguageCandidates(
+                    candidates = bundle.tracks,
+                    finishedTrack = finishedTrack,
+                    recentlyPlayedStableIds = excludedStableIds,
+                    recentlyPlayedCoreTitles = excludedCoreTitles,
+                    expectedLanguage = expectedLanguage
+                )
+
+                val recTitleTokens = tokenizeForMatch(rec.title)
+                val recArtistTokens = tokenizeForMatch(rec.artist)
+                val rankedMatches = filtered.sortedByDescending { cand ->
+                    val tScore = tokenOverlapScore(recTitleTokens, tokenizeForMatch(cand.title))
+                    val aScore = if (recArtistTokens.isNotEmpty()) {
+                        tokenOverlapScore(recArtistTokens, tokenizeForMatch(cand.artist))
+                    } else 0.0
+                    val langBonus = if (expectedLanguage != TrackLanguage.UNKNOWN &&
+                        detectTrackLanguageHint(cand) == expectedLanguage
+                    ) 0.6 else 0.0
+                    (tScore * 2.5) + (aScore * 1.4) + langBonus
+                }
+
+                for (candidate in rankedMatches.take(2)) {
+                    val resolved = withTimeoutOrNull(5000L) {
+                        resolveSingleTrack(candidate)
+                    }
+                    if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                        return@withContext SmartShuffleOutcome(
+                            selection = SmartShuffleSelectionResult(
+                                track = resolved,
+                                detectedGenre = rec.genre.ifBlank { aiGenreHint.orEmpty() },
+                                detectedLanguage = rec.language.ifBlank {
+                                    aiLanguageHint ?: expectedLanguage.displayName
+                                },
+                                usedAi = true
+                            ),
+                            aiErrorMessage = null
+                        )
+                    }
+                }
+            }
+        }
+
+        // Heuristic fallback across live catalogs keeping language & genre aligned
         val cleanArtist = cleanRawArtist(finishedTrack.artist)
         val cleanTitle = cleanRawTrackTitle(finishedTrack.title)
-        val genreHint = detectGenreForTrack(finishedTrack, cleanArtist, cleanTitle)
+        val detectedLang = TrackLanguage.fromLabel(aiLanguageHint)
+            .takeIf { it != TrackLanguage.UNKNOWN }
+            ?: detectTrackLanguageHint(finishedTrack)
+        val genreHint = aiGenreHint ?: detectGenreForTrack(finishedTrack, cleanArtist, cleanTitle)
 
+        val langQueryPrefix = detectedLang.queryKeyword
         val genreQueries = buildList {
+            if (!genreHint.isNullOrBlank() && langQueryPrefix.isNotBlank()) {
+                add("$langQueryPrefix $genreHint songs")
+                add("$genreHint $langQueryPrefix music")
+                add("best $langQueryPrefix $genreHint hits")
+            }
             if (!genreHint.isNullOrBlank()) {
                 add("$genreHint songs")
                 add("best $genreHint music")
-                add("$genreHint hits")
                 if (cleanArtist.isNotBlank()) {
                     add("$cleanArtist $genreHint")
                 }
+            }
+            if (cleanArtist.isNotBlank() && langQueryPrefix.isNotBlank()) {
+                add("$cleanArtist $langQueryPrefix songs")
             }
             if (cleanArtist.isNotBlank()) {
                 add(cleanArtist)
@@ -458,7 +593,6 @@ class OnlineMusicRepository(
             }
         }.distinct()
 
-        // Shuffle genre exploration order while prioritizing genuine genre queries
         val prioritizedQueries = if (!genreHint.isNullOrBlank()) {
             genreQueries.take(4).shuffled() + genreQueries.drop(4)
         } else {
@@ -473,10 +607,12 @@ class OnlineMusicRepository(
                 searchUnified(query).getOrNull()
             } ?: continue
 
-            val filtered = filterSameGenreCandidates(
+            val filtered = filterSameGenreAndLanguageCandidates(
                 candidates = bundle.tracks,
                 finishedTrack = finishedTrack,
-                recentlyPlayedStableIds = recentlyPlayedStableIds
+                recentlyPlayedStableIds = excludedStableIds,
+                recentlyPlayedCoreTitles = excludedCoreTitles,
+                expectedLanguage = detectedLang
             )
             for (cand in filtered) {
                 if (seenIds.add(cand.stableId)) {
@@ -492,10 +628,18 @@ class OnlineMusicRepository(
                 resolveSingleTrack(candidate)
             }
             if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
-                return@withContext resolved
+                return@withContext SmartShuffleOutcome(
+                    selection = SmartShuffleSelectionResult(
+                        track = resolved,
+                        detectedGenre = genreHint.orEmpty(),
+                        detectedLanguage = detectedLang.displayName,
+                        usedAi = false
+                    ),
+                    aiErrorMessage = aiErrorMsg
+                )
             }
         }
-        null
+        SmartShuffleOutcome(selection = null, aiErrorMessage = aiErrorMsg)
     }
 
     private fun detectGenreForTrack(
@@ -3532,6 +3676,44 @@ class OnlineMusicRepository(
         }.getOrNull()
     }
 
+    enum class TrackLanguage(val displayName: String, val queryKeyword: String) {
+        INDONESIAN("Indonesian", "Indonesia"),
+        MALAY("Malay", "Malaysia"),
+        ENGLISH("English", "English"),
+        JAPANESE("Japanese", "Japanese"),
+        KOREAN("Korean", "Korean"),
+        CHINESE("Chinese", "Mandarin Chinese"),
+        ARABIC("Arabic", "Arabic"),
+        HINDI("Hindi", "Hindi Bollywood"),
+        SPANISH("Spanish", "Spanish Latin"),
+        GERMAN("German", "German"),
+        FRENCH("French", "French"),
+        INSTRUMENTAL("Instrumental", "Instrumental"),
+        UNKNOWN("", "");
+
+        companion object {
+            fun fromLabel(label: String?): TrackLanguage {
+                val norm = label?.trim()?.lowercase().orEmpty()
+                if (norm.isBlank()) return UNKNOWN
+                return when {
+                    norm.contains("indo") || norm == "id" -> INDONESIAN
+                    norm.contains("malay") || norm.contains("melayu") -> MALAY
+                    norm.contains("eng") || norm == "en" -> ENGLISH
+                    norm.contains("jap") || norm == "ja" || norm == "jp" || norm.contains("nihon") -> JAPANESE
+                    norm.contains("kor") || norm == "ko" || norm == "kr" -> KOREAN
+                    norm.contains("chin") || norm.contains("mandarin") || norm.contains("canto") -> CHINESE
+                    norm.contains("arab") -> ARABIC
+                    norm.contains("hindi") || norm.contains("bollywood") -> HINDI
+                    norm.contains("span") || norm.contains("espa") || norm.contains("latin") -> SPANISH
+                    norm.contains("germ") || norm.contains("deutsch") -> GERMAN
+                    norm.contains("fren") || norm.contains("fran") -> FRENCH
+                    norm.contains("instr") -> INSTRUMENTAL
+                    else -> UNKNOWN
+                }
+            }
+        }
+    }
+
     companion object {
         private val GENERIC_ARTISTS = setOf(
             "artis tidak diketahui", "unknown artist", "artis online", "artis ccmixter",
@@ -3883,7 +4065,90 @@ class OnlineMusicRepository(
             com.squareup.moshi.Moshi.Builder().build().adapter(Any::class.java)
         }
 
-        private fun extractCoreTrackTitles(track: TrackEntity): Set<String> = buildSet {
+        private val INDONESIAN_MARKERS = setOf(
+            "aku", "kamu", "cinta", "rindu", "hati", "ku", "kau", "yang", "dan", "untuk",
+            "tak", "bukan", "jangan", "selalu", "seperti", "kenangan", "pulang", "malam",
+            "senja", "lagu", "bersama", "kekasih", "janjiku", "bintang", "langit", "jiwa",
+            "rasa", "pergi", "tinggal", "menunggu", "tertulis", "abadi", "sendiri", "jatuh",
+            "doa", "kasih", "sayang", "bahagia", "luka", "hujan", "pagi", "kisah", "cerita",
+            "seribu", "berlari", "melihat", "mengerti", "bertahan", "terbaik", "dangdut",
+            "koplo", "musikindo", "dewa", "noah", "tulus", "raisa", "mahalini", "judika",
+            "peterpan", "sheila", "rossa", "kangen", "pupus", "seandainya", "separuh",
+            "bila", "pelangi", "laskar", "indonesia", "indonesian", "setia", "menghapus"
+        )
+
+        private val ENGLISH_MARKERS = setOf(
+            "the", "you", "love", "heart", "my", "me", "we", "your", "with", "night",
+            "dreams", "dream", "forever", "away", "still", "dont", "cant", "never",
+            "always", "falling", "broken", "beautiful", "tonight", "without", "someone",
+            "eyes", "remember", "yesterday", "kiss", "rain", "yellow", "clocks", "fix",
+            "paradise", "every", "time", "back", "home", "world", "burn", "light",
+            "shadow", "angel", "dance", "starlight", "song", "official", "english"
+        )
+
+        private val SPANISH_MARKERS = setOf(
+            "amor", "corazon", "corazón", "contigo", "noche", "siempre", "besos",
+            "alma", "vida", "quiero", "cancion", "canción", "bailando", "cuando",
+            "estrella", "eres", "todo", "feliz", "cielo", "tiempo"
+        )
+
+        fun detectTrackLanguageHint(track: TrackEntity): TrackLanguage {
+            val combined = "${track.title} ${track.artist} ${track.album}"
+            var hasKana = false
+            var hasHangul = false
+            var hasHan = false
+            var hasArabic = false
+            var hasDevanagari = false
+
+            for (ch in combined) {
+                val block = Character.UnicodeBlock.of(ch)
+                when (block) {
+                    Character.UnicodeBlock.HIRAGANA,
+                    Character.UnicodeBlock.KATAKANA -> hasKana = true
+                    Character.UnicodeBlock.HANGUL_SYLLABLES,
+                    Character.UnicodeBlock.HANGUL_JAMO,
+                    Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO -> hasHangul = true
+                    Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS -> hasHan = true
+                    Character.UnicodeBlock.ARABIC -> hasArabic = true
+                    Character.UnicodeBlock.DEVANAGARI -> hasDevanagari = true
+                }
+            }
+
+            if (hasKana) return TrackLanguage.JAPANESE
+            if (hasHangul) return TrackLanguage.KOREAN
+            if (hasHan) return TrackLanguage.CHINESE
+            if (hasArabic) return TrackLanguage.ARABIC
+            if (hasDevanagari) return TrackLanguage.HINDI
+
+            val lower = combined.lowercase()
+            if (lower.contains("instrumental") ||
+                lower.contains("piano solo") ||
+                lower.contains("lofi beat") ||
+                lower.contains("karaoke")
+            ) {
+                return TrackLanguage.INSTRUMENTAL
+            }
+
+            val cleanTokens = "${cleanRawTrackTitle(track.title)} ${cleanRawArtist(track.artist)} ${track.album}"
+                .lowercase()
+                .replace("'", "")
+                .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                .split(Regex("""\s+"""))
+                .filter { it.length >= 2 }
+
+            val indoScore = cleanTokens.count { it in INDONESIAN_MARKERS }
+            val engScore = cleanTokens.count { it in ENGLISH_MARKERS }
+            val spaScore = cleanTokens.count { it in SPANISH_MARKERS }
+
+            return when {
+                indoScore > engScore && indoScore > spaScore && indoScore >= 1 -> TrackLanguage.INDONESIAN
+                engScore > indoScore && engScore > spaScore && engScore >= 1 -> TrackLanguage.ENGLISH
+                spaScore > indoScore && spaScore > engScore && spaScore >= 1 -> TrackLanguage.SPANISH
+                else -> TrackLanguage.UNKNOWN
+            }
+        }
+
+        internal fun extractCoreTrackTitles(track: TrackEntity): Set<String> = buildSet {
             val cleaned = cleanRawTrackTitle(track.title).lowercase().trim()
             if (cleaned.isNotBlank()) add(cleaned)
             buildCleanSearchCandidates(track.title, track.artist).forEach { (_, extractedTitle) ->
@@ -3896,16 +4161,41 @@ class OnlineMusicRepository(
             candidates: List<TrackEntity>,
             finishedTrack: TrackEntity,
             recentlyPlayedStableIds: Set<String>
+        ): List<TrackEntity> = filterSameGenreAndLanguageCandidates(
+            candidates = candidates,
+            finishedTrack = finishedTrack,
+            recentlyPlayedStableIds = recentlyPlayedStableIds,
+            recentlyPlayedCoreTitles = emptySet(),
+            expectedLanguage = TrackLanguage.UNKNOWN
+        )
+
+        fun filterSameGenreAndLanguageCandidates(
+            candidates: List<TrackEntity>,
+            finishedTrack: TrackEntity,
+            recentlyPlayedStableIds: Set<String>,
+            recentlyPlayedCoreTitles: Set<String> = emptySet(),
+            expectedLanguage: TrackLanguage = TrackLanguage.UNKNOWN
         ): List<TrackEntity> {
-            val refCoreTitles = extractCoreTrackTitles(finishedTrack)
-            return candidates.filter { cand ->
+            val refCoreTitles = extractCoreTrackTitles(finishedTrack) + recentlyPlayedCoreTitles
+            val filtered = candidates.filter { cand ->
                 val candCoreTitles = extractCoreTrackTitles(cand)
+                val candLang = detectTrackLanguageHint(cand)
+                val languageCompatible = expectedLanguage == TrackLanguage.UNKNOWN ||
+                    candLang == TrackLanguage.UNKNOWN ||
+                    candLang == expectedLanguage
+
                 cand.stableId !in recentlyPlayedStableIds &&
                     cand.stableId != finishedTrack.stableId &&
                     cand.uriString != finishedTrack.uriString &&
                     candCoreTitles.isNotEmpty() &&
                     candCoreTitles.none { it in refCoreTitles } &&
+                    languageCompatible &&
                     (cand.durationMs == 0L || cand.durationMs in 45_000L..660_000L)
+            }
+
+            if (expectedLanguage == TrackLanguage.UNKNOWN) return filtered
+            return filtered.sortedByDescending { cand ->
+                if (detectTrackLanguageHint(cand) == expectedLanguage) 1 else 0
             }
         }
 

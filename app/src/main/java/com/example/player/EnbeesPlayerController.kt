@@ -394,10 +394,21 @@ class EnbeesPlayerController(
 
     fun appendResolvedTrackIfMissing(resolved: TrackEntity) {
         if (!resolved.uriString.startsWith("http", ignoreCase = true)) return
-        if (queueTracks.any { it.stableId == resolved.stableId || it.uriString == resolved.uriString }) return
-        queueTracks = queueTracks + resolved
+        appendSmartShuffleTrackIfMissing(resolved)
+    }
+
+    fun appendSmartShuffleTrackIfMissing(track: TrackEntity) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post {
+                appendSmartShuffleTrackIfMissing(track)
+            }
+            return
+        }
+        if (track.uriString.isBlank()) return
+        if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return
+        queueTracks = queueTracks + track
         _state.value = _state.value.copy(queue = queueTracks)
-        controller?.addMediaItem(resolved.toMediaItem())
+        controller?.addMediaItem(track.toMediaItem())
     }
 
     fun removeTrackFromQueue(uriString: String) {
