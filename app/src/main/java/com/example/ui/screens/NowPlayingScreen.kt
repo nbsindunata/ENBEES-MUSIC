@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.EditNote
@@ -118,7 +119,9 @@ fun NowPlayingScreen(
     onSaveManualLyrics: (String, String) -> Unit,
     onImportLrcFile: () -> Unit,
     onDismissLyricsStatus: () -> Unit,
-    onSetSleepTimer: (Int?) -> Unit
+    onSetSleepTimer: (Int?) -> Unit,
+    smartShuffleEnabled: Boolean = true,
+    onToggleSmartShuffle: () -> Unit = {}
 ) {
     BackHandler { onClose() }
 
@@ -525,29 +528,71 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Quick Utility Strip (EQ, Add to Playlist, Sleep Timer, Online Lyrics)
+            // Quick Utility Strip (EQ, Add to Playlist, Smart Shuffle, Sleep Timer)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onOpenEqualizer) {
-                    Icon(Icons.Outlined.Equalizer, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.navEqualizer)
+                TextButton(
+                    onClick = onOpenEqualizer,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Outlined.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.navEqualizer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 TextButton(
                     onClick = { onAddToPlaylist(track) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("now_playing_add_to_playlist")
                 ) {
-                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.navPlaylists)
+                    Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.navPlaylists, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                TextButton(onClick = { showSleepTimerDialog = true }) {
-                    Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onToggleSmartShuffle)
+                        .testTag("now_playing_smart_shuffle_button"),
+                    shape = RoundedCornerShape(50),
+                    color = if (smartShuffleEnabled) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (smartShuffleEnabled) accents.goldAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = strings.smartShuffleLabel,
+                            tint = if (smartShuffleEnabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = strings.smartShuffleLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (smartShuffleEnabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { showSleepTimerDialog = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     val sleepMs = playbackState.sleepTimerRemainingMs
-                    Text(if (sleepMs != null) formatDurationClock(sleepMs) else strings.sleepTimer)
+                    Text(
+                        text = if (sleepMs != null) formatDurationClock(sleepMs) else strings.sleepTimer,
+                        maxLines = 1
+                    )
                 }
             }
         }

@@ -152,6 +152,7 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         val currentSortOption by viewModel.currentSortOption.collectAsStateWithLifecycle()
         val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
         val onlineQuery by viewModel.onlineQuery.collectAsStateWithLifecycle()
+        val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
         val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
         val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
         val resolvingOnlineTrackUri by viewModel.resolvingOnlineTrackUri.collectAsStateWithLifecycle()
@@ -166,6 +167,7 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
 
         var showNowPlaying by remember { mutableStateOf(false) }
+        var initialLanguageDismissed by remember { mutableStateOf(false) }
         var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
         var trackForDetailsDialog by remember { mutableStateOf<TrackEntity?>(null) }
         var trackForEditTagsDialog by remember { mutableStateOf<TrackEntity?>(null) }
@@ -452,7 +454,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     },
                                     onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
                                     onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist,
-                                    onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary
+                                    onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary,
+                                    onlineSuggestions = onlineSuggestions,
+                                    onSelectOnlineSuggestion = viewModel::selectOnlineSuggestion,
+                                    smartShuffleEnabled = preferences.smartShuffleEnabled
                                 )
                             }
 
@@ -576,14 +581,19 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                     onSaveManualLyrics = viewModel::saveManualLyrics,
                     onImportLrcFile = { safLrcLauncher.launch(arrayOf("*/*")) },
                     onDismissLyricsStatus = viewModel::dismissLyricsStatus,
-                    onSetSleepTimer = { viewModel.playerController.setSleepTimerMinutes(it) }
+                    onSetSleepTimer = { viewModel.playerController.setSleepTimerMinutes(it) },
+                    smartShuffleEnabled = preferences.smartShuffleEnabled,
+                    onToggleSmartShuffle = viewModel::toggleSmartShuffle
                 )
             }
         }
 
-        if (!preferences.hasSelectedInitialLanguage) {
+        if (preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed) {
             InitialLanguagePickerDialog(
-                onSelectLanguage = viewModel::selectInitialLanguage
+                onSelectLanguage = { lang ->
+                    initialLanguageDismissed = true
+                    viewModel.selectInitialLanguage(lang)
+                }
             )
         }
 

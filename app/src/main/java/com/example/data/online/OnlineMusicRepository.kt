@@ -128,6 +128,7 @@ class OnlineMusicRepository(
     )
 
     private val searchCache = ConcurrentHashMap<String, CachedSearchEntry>()
+    private val suggestCache = ConcurrentHashMap<String, List<String>>()
 
     private val pipedInstances = listOf(
         "https://pipedapi.kavin.rocks",
@@ -171,7 +172,8 @@ class OnlineMusicRepository(
 
     private data class SoundCloudStreamResult(
         val url: String,
-        val isHls: Boolean
+        val isHls: Boolean,
+        val backupUrls: List<String> = emptyList()
     )
 
     internal data class StreamProbeResult(
@@ -295,16 +297,20 @@ class OnlineMusicRepository(
             queue
         }
 
-        // Immediately include only ready-to-play HTTP/cached tracks so ExoPlayer starts instantly without blocking!
         val immediateQueue = limitedQueue.mapNotNull { item ->
             when {
                 item.stableId == targetStable -> resolvedSelected
-                item.uriString.startsWith("http", ignoreCase = true) &&
-                    !item.uriString.contains("youtube.com/watch", ignoreCase = true) ->
-                    item.copy(canonicalUri = item.stableId)
-                else -> getValidCachedStreamUrl(item.stableId)?.let { cached ->
-                    item.copy(uriString = cached, canonicalUri = item.stableId)
-                }
+                !item.isOnlineStream -> item
+                else -> getValidCachedStreamUrl(item.stableId)
+                    ?.takeIf { !isStreamUrlFailed(it) }
+                    ?.let { cached ->
+                        val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cached, item.mimeType)
+                        item.copy(
+                            uriString = cached,
+                            canonicalUri = item.stableId,
+                            mimeType = if (cachedIsHls) "application/x-mpegURL" else item.mimeType
+                        )
+                    }
             }
         }
 
@@ -338,10 +344,12 @@ class OnlineMusicRepository(
         if (!videoId.isNullOrBlank()) {
             val previousStrategy = selfHealingEngine.getLastStrategy(videoId)
             selfHealingEngine.markVideoPlaybackFailure(videoId, errorCode, errorMessage)
+            val excluded = selfHealingEngine.getFailedStrategies(videoId) + setOfNotNull(previousStrategy)
             val healed = resolveYouTubeStreamTrackResult(
                 videoId = videoId,
                 baseTrack = track.copy(uriString = stableId, canonicalUri = stableId),
-                excludeStrategy = previousStrategy
+                excludeStrategy = previousStrategy,
+                excludeStrategies = excluded
             )
             healed.onSuccess { resolved ->
                 resolvedStreamUrlCache[stableId] = resolved.uriString
@@ -352,8 +360,14 @@ class OnlineMusicRepository(
         if (stableId.startsWith("enbees://soundcloud/")) {
             val scId = stableId.removePrefix("enbees://soundcloud/")
             val scResolved = resolveSoundCloudStreamUrl(scId)
-            if (scResolved != null) {
+            if (scResolved != null && !isStreamUrlFailed(scResolved.url)) {
                 resolvedStreamUrlCache[stableId] = scResolved.url
+                if (scResolved.backupUrls.isNotEmpty()) {
+                    com.example.player.BackupStreamRegistry.registerBackupStreams(
+                        primaryUri = scResolved.url,
+                        backupUrls = scResolved.backupUrls
+                    )
+                }
                 return@withContext Result.success(
                     track.copy(
                         uriString = scResolved.url,
@@ -364,15 +378,60 @@ class OnlineMusicRepository(
             }
         }
 
-        val crossMatch = resolveCrossPlatformAudioMatch(track.copy(uriString = stableId, canonicalUri = stableId))
+        val crossMatch = resolveCrossPlatformAudioMatch(track)
         if (crossMatch != null) {
+            resolvedStreamUrlCache[stableId] = crossMatch.uriString
             return@withContext Result.success(crossMatch.copy(canonicalUri = stableId))
         }
         Result.failure(IllegalStateException(errorMessage ?: "Stream recovery failed"))
     }
 
     /**
-     * Automatically discovers and resolves a similar-genre/artist track when an online queue ends.
+     * Fetches lightweight word & song suggestions as the user types in the online search bar
+     * (YouTube Suggest, JioSaavn Autocomplete, iTunes Music Search) with fast timeouts and memory cache.
+     */
+    suspend fun suggestOnlineQueries(prefix: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = prefix.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val cacheKey = clean.lowercase()
+        suggestCache[cacheKey]?.let { return@withContext it }
+
+        val merged = coroutineScope {
+            val ytTask = async {
+                withTimeoutOrNull(1400L) {
+                    val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encode(clean)}"
+                    httpGet(url, fast = true)?.let { parseYouTubeSuggestResponse(it) }.orEmpty()
+                }.orEmpty()
+            }
+            val saavnTask = async {
+                withTimeoutOrNull(1400L) {
+                    val url = "https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query=${encode(clean)}"
+                    httpGet(url, fast = true)?.let { parseJioSaavnSuggestResponse(it) }.orEmpty()
+                }.orEmpty()
+            }
+            val itunesTask = async {
+                withTimeoutOrNull(1400L) {
+                    val url = "https://itunes.apple.com/search?term=${encode(clean)}&media=music&entity=song&limit=5"
+                    httpGet(url, fast = true)?.let { parseItunesSuggestResponse(it) }.orEmpty()
+                }.orEmpty()
+            }
+            mergeUniqueSuggestions(
+                prefix = clean,
+                ytTask.await(),
+                itunesTask.await(),
+                saavnTask.await(),
+                limit = 7
+            )
+        }
+        if (merged.isNotEmpty()) {
+            suggestCache[cacheKey] = merged
+        }
+        merged
+    }
+
+    /**
+     * Smart Shuffle: discovers and resolves a random track of the same genre as [finishedTrack]
+     * whenever an online search result or playlist finishes.
      */
     suspend fun findSimilarOnlineTrack(
         finishedTrack: TrackEntity,
@@ -382,12 +441,14 @@ class OnlineMusicRepository(
         val cleanTitle = cleanRawTrackTitle(finishedTrack.title)
         val genreHint = detectGenreForTrack(finishedTrack, cleanArtist, cleanTitle)
 
-        val queries = buildList {
-            if (!genreHint.isNullOrBlank() && cleanArtist.isNotBlank()) {
-                add("$cleanArtist $genreHint")
-            }
+        val genreQueries = buildList {
             if (!genreHint.isNullOrBlank()) {
-                add("$genreHint music mix")
+                add("$genreHint songs")
+                add("best $genreHint music")
+                add("$genreHint hits")
+                if (cleanArtist.isNotBlank()) {
+                    add("$cleanArtist $genreHint")
+                }
             }
             if (cleanArtist.isNotBlank()) {
                 add(cleanArtist)
@@ -397,28 +458,41 @@ class OnlineMusicRepository(
             }
         }.distinct()
 
-        for (query in queries) {
-            val bundle = withTimeoutOrNull(4500L) {
+        // Shuffle genre exploration order while prioritizing genuine genre queries
+        val prioritizedQueries = if (!genreHint.isNullOrBlank()) {
+            genreQueries.take(4).shuffled() + genreQueries.drop(4)
+        } else {
+            genreQueries
+        }
+
+        val collectedPool = mutableListOf<TrackEntity>()
+        val seenIds = mutableSetOf<String>()
+
+        for (query in prioritizedQueries.take(3)) {
+            val bundle = withTimeoutOrNull(4200L) {
                 searchUnified(query).getOrNull()
             } ?: continue
 
-            val candidates = bundle.tracks.filter { cand ->
-                val normCandTitle = cleanRawTrackTitle(cand.title).lowercase()
-                val normRefTitle = cleanTitle.lowercase()
-                cand.stableId !in recentlyPlayedStableIds &&
-                    cand.stableId != finishedTrack.stableId &&
-                    cand.uriString != finishedTrack.uriString &&
-                    normCandTitle != normRefTitle &&
-                    cand.durationMs in 45_000L..660_000L
-            }.take(6)
+            val filtered = filterSameGenreCandidates(
+                candidates = bundle.tracks,
+                finishedTrack = finishedTrack,
+                recentlyPlayedStableIds = recentlyPlayedStableIds
+            )
+            for (cand in filtered) {
+                if (seenIds.add(cand.stableId)) {
+                    collectedPool.add(cand)
+                }
+            }
+            if (collectedPool.size >= 10) break
+        }
 
-            for (candidate in candidates) {
-                val resolved = withTimeoutOrNull(5000L) {
-                    resolveSingleTrack(candidate)
-                }
-                if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
-                    return@withContext resolved
-                }
+        val randomizedCandidates = collectedPool.shuffled().take(8)
+        for (candidate in randomizedCandidates) {
+            val resolved = withTimeoutOrNull(5000L) {
+                resolveSingleTrack(candidate)
+            }
+            if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                return@withContext resolved
             }
         }
         null
@@ -429,25 +503,30 @@ class OnlineMusicRepository(
         cleanArtist: String,
         cleanTitle: String
     ): String? {
+        val term = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (term.isNotBlank()) {
+            val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=3"
+            val body = httpGet(url, fast = true)
+            if (body != null) {
+                val itunesGenre = runCatching {
+                    val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
+                    (0 until arr.length()).firstNotNullOfOrNull { idx ->
+                        arr.optJSONObject(idx)?.optString("primaryGenreName")?.trim()?.takeIf {
+                            it.isNotBlank() && !it.equals("Music", ignoreCase = true)
+                        }
+                    }
+                }.getOrNull()
+                if (!itunesGenre.isNullOrBlank()) {
+                    return itunesGenre
+                }
+            }
+        }
+
         val albumLower = track.album.trim().lowercase()
-        val syntheticAlbums = setOf(
-            "musik online", "audius", "soundcloud", "hearthis", "ccmixter",
-            "internet archive", "jiosaavn", "bandcamp", "youtube", "single", ""
-        )
-        if (albumLower !in syntheticAlbums && track.album.length in 3..32) {
-            // Often SoundCloud/Audius/Hearthis stores actual genre in album field
+        if (KNOWN_GENRE_KEYWORDS.any { albumLower.contains(it) }) {
             return track.album.trim()
         }
-        val term = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
-        if (term.isBlank()) return null
-        val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=3"
-        val body = httpGet(url, fast = true) ?: return null
-        return runCatching {
-            val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching null
-            (0 until arr.length()).firstNotNullOfOrNull { idx ->
-                arr.optJSONObject(idx)?.optString("primaryGenreName")?.trim()?.takeIf { it.isNotBlank() }
-            }
-        }.getOrNull()
+        return null
     }
 
     suspend fun preResolveUpcomingTracks(
@@ -455,13 +534,13 @@ class OnlineMusicRepository(
         queue: List<TrackEntity>,
         onTrackResolved: suspend (TrackEntity) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val selectedPos = queue.indexOfFirst { it.uriString == selectedTrack.uriString }.coerceAtLeast(0)
+        val selectedPos = queue.indexOfFirst {
+            it.stableId == selectedTrack.stableId || it.uriString == selectedTrack.uriString
+        }.coerceAtLeast(0)
         val upcomingPending = queue
             .drop(selectedPos + 1)
             .filter { item ->
-                (!item.uriString.startsWith("http", ignoreCase = true) ||
-                    item.uriString.contains("youtube.com/watch", ignoreCase = true)) &&
-                    getValidCachedStreamUrl(item.uriString) == null
+                item.isOnlineStream && getValidCachedStreamUrl(item.stableId) == null
             }
             .take(3)
 
@@ -570,25 +649,39 @@ class OnlineMusicRepository(
     private suspend fun resolveSingleTrackResult(track: TrackEntity): Result<TrackEntity> {
         val stableId = track.stableId
         val uri = track.uriString
-        if (uri.startsWith("http", ignoreCase = true) && !uri.contains("youtube.com/watch", ignoreCase = true)) {
-            return Result.success(track.copy(canonicalUri = stableId))
-        }
+
         getValidCachedStreamUrl(stableId)?.let { cached ->
-            val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cached, track.mimeType)
-            return Result.success(
-                track.copy(
-                    uriString = cached,
-                    canonicalUri = stableId,
-                    mimeType = if (cachedIsHls) "application/x-mpegURL" else track.mimeType
+            if (!isStreamUrlFailed(cached)) {
+                val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cached, track.mimeType)
+                return Result.success(
+                    track.copy(
+                        uriString = cached,
+                        canonicalUri = stableId,
+                        mimeType = if (cachedIsHls) "application/x-mpegURL" else track.mimeType
+                    )
                 )
-            )
+            }
         }
+
+        val isVirtualEnbeesUri = stableId.startsWith("enbees://", ignoreCase = true) ||
+            uri.contains("youtube.com/watch", ignoreCase = true)
+
+        if (!isVirtualEnbeesUri && uri.startsWith("http", ignoreCase = true)) {
+            return resolveDirectHttpOnlineTrack(track, stableId, uri)
+        }
+
         val base = track.copy(uriString = stableId, canonicalUri = stableId)
         val resolvedResult: Result<TrackEntity> = when {
             stableId.startsWith("enbees://soundcloud/") -> {
                 val trackId = stableId.removePrefix("enbees://soundcloud/")
                 val scResolved = resolveSoundCloudStreamUrl(trackId)
                 if (scResolved != null) {
+                    if (scResolved.backupUrls.isNotEmpty()) {
+                        com.example.player.BackupStreamRegistry.registerBackupStreams(
+                            primaryUri = scResolved.url,
+                            backupUrls = scResolved.backupUrls
+                        )
+                    }
                     Result.success(
                         base.copy(
                             uriString = scResolved.url,
@@ -597,7 +690,12 @@ class OnlineMusicRepository(
                         )
                     )
                 } else {
-                    Result.failure(IllegalStateException("SoundCloud audio stream could not be loaded right now."))
+                    val crossFallback = resolveCrossPlatformAudioMatch(track)
+                    if (crossFallback != null) {
+                        Result.success(crossFallback.copy(canonicalUri = stableId))
+                    } else {
+                        Result.failure(IllegalStateException("SoundCloud audio stream could not be loaded right now."))
+                    }
                 }
             }
             stableId.startsWith("enbees://youtube/") || stableId.contains("youtube.com/watch", ignoreCase = true) -> {
@@ -611,6 +709,108 @@ class OnlineMusicRepository(
         val resolvedTrack = resolvedResult.getOrNull() ?: return resolvedResult
         resolvedStreamUrlCache[stableId] = resolvedTrack.uriString
         return Result.success(resolvedTrack)
+    }
+
+    private suspend fun resolveDirectHttpOnlineTrack(
+        track: TrackEntity,
+        stableId: String,
+        uri: String
+    ): Result<TrackEntity> {
+        val candidateUrls = buildList {
+            if (!isStreamUrlFailed(uri)) add(uri)
+            if (uri.contains("saavncdn.com", ignoreCase = true)) {
+                val downgraded160 = uri.replace(Regex("""_320\.mp4$"""), "_160.mp4")
+                val downgraded96 = uri.replace(Regex("""_(?:320|160)\.mp4$"""), "_96.mp4")
+                if (downgraded160 != uri && !isStreamUrlFailed(downgraded160)) add(downgraded160)
+                if (downgraded96 != uri && !isStreamUrlFailed(downgraded96)) add(downgraded96)
+            }
+        }
+
+        val expectHls = track.mimeType.equals("application/x-mpegURL", ignoreCase = true) ||
+            uri.contains(".m3u8", ignoreCase = true)
+
+        var chosenTrack: TrackEntity? = null
+        val backupUrls = mutableListOf<String>()
+
+        for (candidateUrl in candidateUrls) {
+            val headers = buildHeadersForDirectUrl(candidateUrl)
+            val probed = probePlayableStream(
+                url = candidateUrl,
+                userAgent = PLAYBACK_HTTP_USER_AGENT,
+                extraHeaders = headers,
+                expectHls = expectHls
+            )
+            if (probed != null && !isStreamUrlFailed(probed.finalUrl)) {
+                registerHeadersForDirectUrl(probed.finalUrl, PLAYBACK_HTTP_USER_AGENT)
+                if (probed.finalUrl != candidateUrl) {
+                    registerHeadersForDirectUrl(candidateUrl, PLAYBACK_HTTP_USER_AGENT)
+                }
+                if (chosenTrack == null) {
+                    chosenTrack = track.copy(
+                        uriString = probed.finalUrl,
+                        canonicalUri = stableId,
+                        mimeType = if (probed.isHls) "application/x-mpegURL" else track.mimeType
+                    )
+                } else if (probed.finalUrl != chosenTrack.uriString) {
+                    backupUrls.add(probed.finalUrl)
+                }
+            } else {
+                markStreamUrlFailed(candidateUrl)
+            }
+        }
+
+        if (chosenTrack != null) {
+            if (backupUrls.isNotEmpty()) {
+                com.example.player.BackupStreamRegistry.registerBackupStreams(
+                    primaryUri = chosenTrack.uriString,
+                    backupUrls = backupUrls
+                )
+            }
+            resolvedStreamUrlCache[stableId] = chosenTrack.uriString
+            return Result.success(chosenTrack)
+        }
+
+        val crossMatch = resolveCrossPlatformAudioMatch(track)
+        if (crossMatch != null) {
+            val synced = crossMatch.copy(canonicalUri = stableId)
+            resolvedStreamUrlCache[stableId] = synced.uriString
+            return Result.success(synced)
+        }
+        return Result.failure(
+            IllegalStateException("Audio from ${OnlinePlatform.fromTrack(track)?.displayName ?: "this source"} is temporarily unavailable (403/blocked). Try another result.")
+        )
+    }
+
+    private fun buildHeadersForDirectUrl(url: String): Map<String, String> {
+        val lower = url.lowercase()
+        return buildMap {
+            put("User-Agent", PLAYBACK_HTTP_USER_AGENT)
+            if (lower.contains("bcbits.com") || lower.contains("bandcamp.com")) {
+                put("Referer", "https://bandcamp.com/")
+                put("Origin", "https://bandcamp.com")
+            } else if (lower.contains("hearthis.at")) {
+                put("Referer", "https://hearthis.at/")
+            }
+        }
+    }
+
+    private fun registerHeadersForDirectUrl(url: String, userAgent: String) {
+        val lower = url.lowercase()
+        val referer = when {
+            lower.contains("bcbits.com") || lower.contains("bandcamp.com") -> "https://bandcamp.com/"
+            lower.contains("hearthis.at") -> "https://hearthis.at/"
+            else -> null
+        }
+        val origin = when {
+            lower.contains("bcbits.com") || lower.contains("bandcamp.com") -> "https://bandcamp.com"
+            else -> null
+        }
+        StreamHeadersRegistry.registerHeaders(
+            url = url,
+            userAgent = userAgent,
+            referer = referer,
+            origin = origin
+        )
     }
 
     private fun getValidCachedStreamUrl(key: String): String? {
@@ -1536,6 +1736,9 @@ class OnlineMusicRepository(
             }
         }
 
+        var primary: SoundCloudStreamResult? = null
+        val backups = mutableListOf<String>()
+
         for ((transcodingUrl, hintHls) in candidates) {
             val sep = if (transcodingUrl.contains("?")) "&" else "?"
             val streamBody = httpGet("$transcodingUrl${sep}client_id=$clientId", fast = true) ?: continue
@@ -1548,13 +1751,23 @@ class OnlineMusicRepository(
                 url = resolvedUrl,
                 userAgent = PLAYBACK_HTTP_USER_AGENT,
                 expectHls = hintHls
-            ) ?: continue
-            return SoundCloudStreamResult(
-                url = probed.finalUrl,
-                isHls = probed.isHls || hintHls
             )
+            if (probed == null || isStreamUrlFailed(probed.finalUrl)) {
+                markStreamUrlFailed(resolvedUrl)
+                continue
+            }
+            StreamHeadersRegistry.registerHeaders(url = probed.finalUrl, userAgent = PLAYBACK_HTTP_USER_AGENT)
+            if (primary == null) {
+                primary = SoundCloudStreamResult(
+                    url = probed.finalUrl,
+                    isHls = probed.isHls || hintHls
+                )
+            } else if (probed.finalUrl != primary.url) {
+                backups.add(probed.finalUrl)
+                if (backups.size >= 2) break
+            }
         }
-        return null
+        return primary?.copy(backupUrls = backups.distinct())
     }
 
     private suspend fun loadSoundCloudPlaylistTracks(playlistId: String): List<TrackEntity> {
@@ -2067,12 +2280,13 @@ class OnlineMusicRepository(
     private suspend fun resolveYouTubeStreamTrackResult(
         videoId: String,
         baseTrack: TrackEntity,
-        excludeStrategy: YouTubeResolutionStrategy? = null
+        excludeStrategy: YouTubeResolutionStrategy? = null,
+        excludeStrategies: Set<YouTubeResolutionStrategy> = emptySet()
     ): Result<TrackEntity> {
         val stableId = baseTrack.stableId
         var lastError: Throwable? = null
         var lastHint: String? = null
-        val phases = selfHealingEngine.rankedTopLevelPhases(excludeStrategy)
+        val phases = selfHealingEngine.rankedTopLevelPhases(excludeStrategy, excludeStrategies)
         val attemptedInnerTube = java.util.concurrent.atomic.AtomicBoolean(false)
         val attemptedMirrors = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -2082,38 +2296,62 @@ class OnlineMusicRepository(
                 YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR -> {
                     val newPipeRes = youTubeStreamRepository.extractBestAudioStream(videoId)
                     val extracted = newPipeRes.getOrNull()
-                    if (extracted != null && !isStreamUrlFailed(extracted.streamUrl)) {
-                        val isHls = extracted.mimeType.equals("application/x-mpegURL", ignoreCase = true) ||
-                            extracted.streamUrl.contains(".m3u8", ignoreCase = true)
-                        val headers = mapOf("User-Agent" to extracted.userAgent)
-                        val probed = probePlayableStream(
-                            url = extracted.streamUrl,
-                            userAgent = extracted.userAgent,
-                            extraHeaders = headers,
-                            expectHls = isHls
-                        )
-                        if (probed != null && !isStreamUrlFailed(probed.finalUrl)) {
-                            StreamHeadersRegistry.registerHeaders(url = probed.finalUrl, userAgent = extracted.userAgent)
-                            val validBackups = extracted.backupStreamUrls.filter { !isStreamUrlFailed(it) }
-                            if (validBackups.isNotEmpty()) {
+                    if (extracted != null) {
+                        val allUrls = (listOf(extracted.streamUrl) + extracted.backupStreamUrls)
+                            .filter { it.startsWith("http", ignoreCase = true) && !isStreamUrlFailed(it) }
+                            .distinct()
+                        var verifiedPrimaryUrl: String? = null
+                        var verifiedUa = extracted.userAgent
+                        var verifiedIsHls = false
+                        val verifiedBackups = mutableListOf<String>()
+
+                        for (candidateUrl in allUrls) {
+                            val candUa = YouTubeStreamRepository.inferUserAgentForExtractedStream(candidateUrl)
+                            val isHls = candidateUrl.contains(".m3u8", ignoreCase = true) ||
+                                (candidateUrl == extracted.streamUrl && extracted.mimeType.equals("application/x-mpegURL", ignoreCase = true))
+                            val headers = mapOf("User-Agent" to candUa)
+                            val probed = probePlayableStream(
+                                url = candidateUrl,
+                                userAgent = candUa,
+                                extraHeaders = headers,
+                                expectHls = isHls
+                            )
+                            if (probed != null && !isStreamUrlFailed(probed.finalUrl)) {
+                                StreamHeadersRegistry.registerHeaders(url = probed.finalUrl, userAgent = candUa)
+                                if (probed.finalUrl != candidateUrl) {
+                                    StreamHeadersRegistry.registerHeaders(url = candidateUrl, userAgent = candUa)
+                                }
+                                if (verifiedPrimaryUrl == null) {
+                                    verifiedPrimaryUrl = probed.finalUrl
+                                    verifiedUa = candUa
+                                    verifiedIsHls = probed.isHls
+                                } else if (probed.finalUrl != verifiedPrimaryUrl) {
+                                    verifiedBackups.add(probed.finalUrl)
+                                }
+                            } else {
+                                markStreamUrlFailed(candidateUrl)
+                            }
+                        }
+
+                        if (verifiedPrimaryUrl != null) {
+                            if (verifiedBackups.isNotEmpty()) {
                                 com.example.player.BackupStreamRegistry.registerBackupStreams(
-                                    primaryUri = probed.finalUrl,
-                                    backupUrls = validBackups
+                                    primaryUri = verifiedPrimaryUrl,
+                                    backupUrls = verifiedBackups.distinct()
                                 )
                             }
                             selfHealingEngine.recordSuccess(phase, System.currentTimeMillis() - startedAt, videoId)
                             return Result.success(
                                 baseTrack.copy(
-                                    uriString = probed.finalUrl,
+                                    uriString = verifiedPrimaryUrl,
                                     canonicalUri = stableId,
                                     formatLabel = extracted.formatLabel,
-                                    mimeType = if (probed.isHls) "application/x-mpegURL" else extracted.mimeType,
+                                    mimeType = if (verifiedIsHls) "application/x-mpegURL" else extracted.mimeType,
                                     bitrateKbps = extracted.bitrateKbps,
                                     sampleRateHz = extracted.sampleRateHz
                                 )
                             )
                         } else {
-                            markStreamUrlFailed(extracted.streamUrl)
                             selfHealingEngine.recordFailure(phase, FailureDiagnosis.FORBIDDEN_403)
                         }
                     } else {
@@ -2133,15 +2371,33 @@ class OnlineMusicRepository(
                     if (attemptedInnerTube.compareAndSet(false, true)) {
                         val (innerTubeFallback, playabilityHint, winStrategy) = resolveYouTubeViaInnerTube(
                             videoId = videoId,
-                            excludeStrategy = excludeStrategy
+                            excludeStrategy = excludeStrategy,
+                            excludeStrategies = excludeStrategies
                         )
                         if (innerTubeFallback != null && winStrategy != null && !isStreamUrlFailed(innerTubeFallback.url)) {
+                            val referer = if (innerTubeFallback.requiresWebHeaders) "https://www.youtube.com/" else null
+                            val origin = if (innerTubeFallback.requiresWebHeaders) "https://www.youtube.com" else null
                             StreamHeadersRegistry.registerHeaders(
                                 url = innerTubeFallback.url,
                                 userAgent = innerTubeFallback.userAgent,
-                                referer = if (innerTubeFallback.requiresWebHeaders) "https://www.youtube.com/" else null,
-                                origin = if (innerTubeFallback.requiresWebHeaders) "https://www.youtube.com" else null
+                                referer = referer,
+                                origin = origin
                             )
+                            val validBackups = innerTubeFallback.backupUrls.filter { !isStreamUrlFailed(it) && it != innerTubeFallback.url }
+                            validBackups.forEach { bUrl ->
+                                StreamHeadersRegistry.registerHeaders(
+                                    url = bUrl,
+                                    userAgent = innerTubeFallback.userAgent,
+                                    referer = referer,
+                                    origin = origin
+                                )
+                            }
+                            if (validBackups.isNotEmpty()) {
+                                com.example.player.BackupStreamRegistry.registerBackupStreams(
+                                    primaryUri = innerTubeFallback.url,
+                                    backupUrls = validBackups
+                                )
+                            }
                             selfHealingEngine.recordSuccess(winStrategy, System.currentTimeMillis() - startedAt, videoId)
                             return Result.success(
                                 baseTrack.copy(
@@ -2161,15 +2417,36 @@ class OnlineMusicRepository(
                 YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR -> {
                     val webViewExtracted = youTubeWebViewExtractor?.extractAudioStream(videoId)
                     if (webViewExtracted != null && !isStreamUrlFailed(webViewExtracted.streamUrl)) {
+                        val ytCookies = youTubeWebViewExtractor?.getYouTubeCookies()
+                        val extraHeaders = buildMap {
+                            put("Referer", "https://m.youtube.com/")
+                            put("Origin", "https://m.youtube.com")
+                            if (!ytCookies.isNullOrBlank()) {
+                                put("Cookie", ytCookies)
+                            }
+                        }
                         val probed = probePlayableStream(
                             url = webViewExtracted.streamUrl,
                             userAgent = webViewExtracted.userAgent,
-                            extraHeaders = mapOf(
-                                "Referer" to "https://m.youtube.com/",
-                                "Origin" to "https://m.youtube.com"
-                            )
+                            extraHeaders = extraHeaders
                         )
-                        if (probed != null) {
+                        if (probed != null && !isStreamUrlFailed(probed.finalUrl)) {
+                            StreamHeadersRegistry.registerHeaders(
+                                url = probed.finalUrl,
+                                userAgent = webViewExtracted.userAgent,
+                                referer = "https://m.youtube.com/",
+                                origin = "https://m.youtube.com",
+                                cookie = ytCookies
+                            )
+                            if (probed.finalUrl != webViewExtracted.streamUrl) {
+                                StreamHeadersRegistry.registerHeaders(
+                                    url = webViewExtracted.streamUrl,
+                                    userAgent = webViewExtracted.userAgent,
+                                    referer = "https://m.youtube.com/",
+                                    origin = "https://m.youtube.com",
+                                    cookie = ytCookies
+                                )
+                            }
                             selfHealingEngine.recordSuccess(phase, System.currentTimeMillis() - startedAt, videoId)
                             return Result.success(
                                 baseTrack.copy(
@@ -2198,6 +2475,12 @@ class OnlineMusicRepository(
                                 url = mirrorFallback.url,
                                 userAgent = mirrorFallback.userAgent
                             )
+                            if (mirrorFallback.backupUrls.isNotEmpty()) {
+                                com.example.player.BackupStreamRegistry.registerBackupStreams(
+                                    primaryUri = mirrorFallback.url,
+                                    backupUrls = mirrorFallback.backupUrls
+                                )
+                            }
                             selfHealingEngine.recordSuccess(phase, System.currentTimeMillis() - startedAt, videoId)
                             return Result.success(
                                 baseTrack.copy(
@@ -2277,12 +2560,20 @@ class OnlineMusicRepository(
             if (allPool.isEmpty()) return null
 
             val ranked = allPool
+                .filter { candidate ->
+                    candidate.uriString != baseTrack.uriString &&
+                        candidate.stableId != baseTrack.stableId &&
+                        !isStreamUrlFailed(candidate.uriString)
+                }
                 .mapNotNull { candidate ->
                     val score = scoreCrossPlatformMatch(baseTrack, candidate)
                     if (score > 0.0) candidate to score else null
                 }
                 .sortedByDescending { it.second }
                 .take(8)
+
+            var chosenMatch: TrackEntity? = null
+            val verifiedBackups = mutableListOf<String>()
 
             for ((candidate, _) in ranked) {
                 var resolvedHls = false
@@ -2299,32 +2590,49 @@ class OnlineMusicRepository(
                     else -> null
                 } ?: continue
 
-                if (isStreamUrlFailed(playableUri)) continue
+                if (isStreamUrlFailed(playableUri) || playableUri == baseTrack.uriString) continue
 
                 val probed = probePlayableStream(
                     url = playableUri,
                     userAgent = PLAYBACK_HTTP_USER_AGENT,
+                    extraHeaders = buildHeadersForDirectUrl(playableUri),
                     expectHls = resolvedHls || candidate.mimeType.equals("application/x-mpegURL", ignoreCase = true)
                 )
-                if (probed == null) {
+                if (probed == null || isStreamUrlFailed(probed.finalUrl)) {
                     markStreamUrlFailed(playableUri)
                     continue
                 }
 
-                val isHls = probed.isHls || resolvedHls
-                return baseTrack.copy(
-                    uriString = probed.finalUrl,
-                    filePath = candidate.filePath.takeIf { it.startsWith("http") } ?: baseTrack.filePath,
-                    formatLabel = candidate.formatLabel,
-                    mimeType = if (isHls) "application/x-mpegURL" else candidate.mimeType,
-                    bitrateKbps = candidate.bitrateKbps,
-                    sampleRateHz = candidate.sampleRateHz,
-                    bitDepth = candidate.bitDepth,
-                    isLossless = candidate.isLossless,
-                    isHiRes = candidate.isHiRes
+                registerHeadersForDirectUrl(probed.finalUrl, PLAYBACK_HTTP_USER_AGENT)
+                if (probed.finalUrl != playableUri) {
+                    registerHeadersForDirectUrl(playableUri, PLAYBACK_HTTP_USER_AGENT)
+                }
+
+                if (chosenMatch == null) {
+                    val isHls = probed.isHls || resolvedHls
+                    chosenMatch = baseTrack.copy(
+                        uriString = probed.finalUrl,
+                        filePath = candidate.filePath.takeIf { it.startsWith("http") } ?: baseTrack.filePath,
+                        formatLabel = candidate.formatLabel,
+                        mimeType = if (isHls) "application/x-mpegURL" else candidate.mimeType,
+                        bitrateKbps = candidate.bitrateKbps,
+                        sampleRateHz = candidate.sampleRateHz,
+                        bitDepth = candidate.bitDepth,
+                        isLossless = candidate.isLossless,
+                        isHiRes = candidate.isHiRes
+                    )
+                } else if (probed.finalUrl != chosenMatch.uriString) {
+                    verifiedBackups.add(probed.finalUrl)
+                    if (verifiedBackups.size >= 2) break
+                }
+            }
+            if (chosenMatch != null && verifiedBackups.isNotEmpty()) {
+                com.example.player.BackupStreamRegistry.registerBackupStreams(
+                    primaryUri = chosenMatch.uriString,
+                    backupUrls = verifiedBackups.distinct()
                 )
             }
-            return null
+            return chosenMatch
         }
 
         for (query in queriesToTry) {
@@ -2420,12 +2728,14 @@ class OnlineMusicRepository(
         val mimeType: String,
         val bitrateKbps: Int,
         val sampleRateHz: Int,
-        val requiresWebHeaders: Boolean = false
+        val requiresWebHeaders: Boolean = false,
+        val backupUrls: List<String> = emptyList()
     )
 
     private fun resolveYouTubeViaInnerTube(
         videoId: String,
-        excludeStrategy: YouTubeResolutionStrategy? = null
+        excludeStrategy: YouTubeResolutionStrategy? = null,
+        excludeStrategies: Set<YouTubeResolutionStrategy> = emptySet()
     ): Triple<ResolvedStreamInfo?, String?, YouTubeResolutionStrategy?> {
         val visitorData = getOrFetchYouTubeVisitorData()
         val now = System.currentTimeMillis()
@@ -2533,12 +2843,12 @@ class OnlineMusicRepository(
             )
         )
 
-        val orderedStrategies = selfHealingEngine.rankedInnerTubeClientNames(excludeStrategy)
+        val orderedStrategies = selfHealingEngine.rankedInnerTubeClientNames(excludeStrategy, excludeStrategies)
         val cipherOpsLazy = lazy { getOrLoadCipherOps(watchMetaLazy.value.playerJsUrl) }
 
         for (strategy in orderedStrategies) {
             val profile = profileByStrategy[strategy] ?: continue
-            val candidate = runCatching {
+            val candidates = runCatching {
                 val clientJson = JSONObject().apply {
                     put("clientName", profile.clientName)
                     put("clientVersion", profile.clientVersion)
@@ -2596,43 +2906,64 @@ class OnlineMusicRepository(
                     url = profile.endpointUrl,
                     jsonBody = payload.toString(),
                     headers = headers
-                ) ?: return@runCatching null
+                ) ?: return@runCatching emptyList()
 
                 val playerJson = JSONObject(resp)
                 extractPlayabilityReason(playerJson)?.let { lastReason = it }
-                extractBestDirectStreamInfo(
+                extractAllDirectStreamInfos(
                     playerJson = playerJson,
                     userAgent = profile.userAgent,
                     requiresWebHeaders = profile.isWebClient,
                     cipherOpsProvider = { cipherOpsLazy.value }
                 )
-            }.getOrNull()
+            }.getOrDefault(emptyList())
 
-            if (candidate != null && !isStreamUrlFailed(candidate.url)) {
-                val verified = verifyPlayableStream(candidate, null)
-                if (verified != null) return Triple(verified, null, strategy)
-                markStreamUrlFailed(candidate.url)
-                selfHealingEngine.recordFailure(strategy, FailureDiagnosis.FORBIDDEN_403)
+            val verifiedList = mutableListOf<ResolvedStreamInfo>()
+            for (cand in candidates.take(4)) {
+                if (isStreamUrlFailed(cand.url)) continue
+                val verified = verifyPlayableStream(cand, null)
+                if (verified != null) {
+                    verifiedList.add(verified)
+                    if (verifiedList.size >= 3) break
+                } else {
+                    markStreamUrlFailed(cand.url)
+                }
+            }
+            if (verifiedList.isNotEmpty()) {
+                val primary = verifiedList.first()
+                val backups = verifiedList.drop(1).map { it.url }.distinct()
+                return Triple(primary.copy(backupUrls = backups), null, strategy)
             } else {
-                val diag = selfHealingEngine.diagnoseError(message = lastReason)
+                val diag = if (candidates.isNotEmpty()) FailureDiagnosis.FORBIDDEN_403
+                else selfHealingEngine.diagnoseError(message = lastReason)
                 selfHealingEngine.recordFailure(strategy, diag)
             }
         }
         // Final check on watch/embed initialPlayerResponse if InnerTube API calls were gated
         val embeddedPlayerJson = runCatching { watchMetaLazy.value.initialPlayerResponse }.getOrNull()
         if (embeddedPlayerJson != null) {
-            val directInfo = runCatching {
-                extractBestDirectStreamInfo(
+            val directInfos = runCatching {
+                extractAllDirectStreamInfos(
                     playerJson = embeddedPlayerJson,
                     userAgent = desktopUa,
                     requiresWebHeaders = true,
                     cipherOpsProvider = { cipherOpsLazy.value }
                 )
-            }.getOrNull()
-            if (directInfo != null && !isStreamUrlFailed(directInfo.url)) {
-                val verified = verifyPlayableStream(directInfo, null)
-                if (verified != null) return Triple(verified, null, YouTubeResolutionStrategy.INNERTUBE_WEB)
-                markStreamUrlFailed(directInfo.url)
+            }.getOrDefault(emptyList())
+            val verifiedList = mutableListOf<ResolvedStreamInfo>()
+            for (cand in directInfos.take(3)) {
+                if (isStreamUrlFailed(cand.url)) continue
+                val verified = verifyPlayableStream(cand, null)
+                if (verified != null) {
+                    verifiedList.add(verified)
+                } else {
+                    markStreamUrlFailed(cand.url)
+                }
+            }
+            if (verifiedList.isNotEmpty()) {
+                val primary = verifiedList.first()
+                val backups = verifiedList.drop(1).map { it.url }.distinct()
+                return Triple(primary.copy(backupUrls = backups), null, YouTubeResolutionStrategy.INNERTUBE_WEB)
             }
         }
         return Triple(null, lastReason, null)
@@ -2663,10 +2994,12 @@ class OnlineMusicRepository(
             info.url.contains(".m3u8", ignoreCase = true)
         val headers = buildMap {
             put("User-Agent", info.userAgent)
-            if (info.requiresWebHeaders && !activeCookies.isNullOrBlank()) {
+            if (info.requiresWebHeaders) {
                 put("Referer", "https://www.youtube.com/")
                 put("Origin", "https://www.youtube.com")
-                put("Cookie", activeCookies)
+                if (!activeCookies.isNullOrBlank()) {
+                    put("Cookie", activeCookies)
+                }
             }
         }
         val probed = probePlayableStream(info.url, info.userAgent, headers, expectHls = expectHls) ?: return null
@@ -2748,16 +3081,15 @@ class OnlineMusicRepository(
         return raceFirstNonNull(timeoutMs = 5200L, producers = producers)
     }
 
-    private fun extractBestDirectStreamInfo(
+    private fun extractAllDirectStreamInfos(
         playerJson: JSONObject,
         userAgent: String,
         requiresWebHeaders: Boolean = false,
         cipherOpsProvider: () -> List<YouTubeAuthHelper.CipherOp> = { emptyList() }
-    ): ResolvedStreamInfo? {
-        val streamingData = playerJson.optJSONObject("streamingData") ?: return null
+    ): List<ResolvedStreamInfo> {
+        val streamingData = playerJson.optJSONObject("streamingData") ?: return emptyList()
+        val scored = mutableListOf<Pair<Int, ResolvedStreamInfo>>()
         val adaptive = streamingData.optJSONArray("adaptiveFormats")
-        var best: ResolvedStreamInfo? = null
-        var bestScore = -1
         if (adaptive != null) {
             for (i in 0 until adaptive.length()) {
                 val f = adaptive.optJSONObject(i) ?: continue
@@ -2770,9 +3102,8 @@ class OnlineMusicRepository(
                 val isOpus = mime.contains("opus") || mime.contains("webm")
                 val codecBonus = if (mime.contains("mp4") || mime.contains("m4a")) 50_000 else 0
                 val score = rawBitrate + codecBonus
-                if (score > bestScore) {
-                    bestScore = score
-                    best = ResolvedStreamInfo(
+                scored.add(
+                    score to ResolvedStreamInfo(
                         url = resolvedUrl,
                         userAgent = userAgent,
                         formatLabel = if (isOpus) "OPUS" else "AAC",
@@ -2781,10 +3112,24 @@ class OnlineMusicRepository(
                         sampleRateHz = f.optString("audioSampleRate").toIntOrNull() ?: 48000,
                         requiresWebHeaders = requiresWebHeaders
                     )
-                }
+                )
             }
         }
-        if (best != null) return best
+
+        val sortedAdaptive = scored.sortedByDescending { it.first }.map { it.second }.toMutableList()
+
+        // Ensure alternate codec (.m4a vs .opus) is prioritized right after primary for ExoPlayer fallback
+        val ordered = if (sortedAdaptive.size >= 2) {
+            val first = sortedAdaptive.first()
+            val altCodec = sortedAdaptive.firstOrNull { it.formatLabel != first.formatLabel }
+            buildList {
+                add(first)
+                if (altCodec != null) add(altCodec)
+                sortedAdaptive.filterTo(this) { it.url != first.url && it.url != altCodec?.url }
+            }
+        } else {
+            sortedAdaptive
+        }.toMutableList()
 
         val formats = streamingData.optJSONArray("formats")
         if (formats != null) {
@@ -2792,30 +3137,36 @@ class OnlineMusicRepository(
                 val f = formats.optJSONObject(i) ?: continue
                 val resolvedUrl = extractPlayableFormatUrl(f, cipherOpsProvider) ?: continue
                 if (!isDirectPlayableHttpUrl(resolvedUrl)) continue
-                return ResolvedStreamInfo(
-                    url = resolvedUrl,
+                ordered.add(
+                    ResolvedStreamInfo(
+                        url = resolvedUrl,
+                        userAgent = userAgent,
+                        formatLabel = "AAC",
+                        mimeType = "audio/mp4",
+                        bitrateKbps = 96,
+                        sampleRateHz = 44100,
+                        requiresWebHeaders = requiresWebHeaders
+                    )
+                )
+                break
+            }
+        }
+
+        val hlsManifest = streamingData.optString("hlsManifestUrl").trim()
+        if (hlsManifest.startsWith("http", ignoreCase = true)) {
+            ordered.add(
+                ResolvedStreamInfo(
+                    url = hlsManifest,
                     userAgent = userAgent,
                     formatLabel = "AAC",
-                    mimeType = "audio/mp4",
-                    bitrateKbps = 96,
+                    mimeType = "application/x-mpegURL",
+                    bitrateKbps = 128,
                     sampleRateHz = 44100,
                     requiresWebHeaders = requiresWebHeaders
                 )
-            }
-        }
-        val hlsManifest = streamingData.optString("hlsManifestUrl").trim()
-        if (hlsManifest.startsWith("http", ignoreCase = true)) {
-            return ResolvedStreamInfo(
-                url = hlsManifest,
-                userAgent = userAgent,
-                formatLabel = "AAC",
-                mimeType = "application/x-mpegURL",
-                bitrateKbps = 128,
-                sampleRateHz = 44100,
-                requiresWebHeaders = requiresWebHeaders
             )
         }
-        return null
+        return ordered.distinctBy { it.url }
     }
 
     private fun extractPlayableFormatUrl(
@@ -2986,46 +3337,62 @@ class OnlineMusicRepository(
         userAgent: String,
         extraHeaders: Map<String, String> = emptyMap(),
         expectHls: Boolean = false
-    ): StreamProbeResult? = runCatching {
-        if (isStreamUrlFailed(url)) return@runCatching null
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .apply {
-                if (!expectHls && !url.contains(".m3u8", ignoreCase = true)) {
-                    header("Range", "bytes=0-511")
+    ): StreamProbeResult? {
+        if (isStreamUrlFailed(url)) return null
+
+        fun executeProbe(useRangeHeader: Boolean): Pair<Int, StreamProbeResult?> {
+            return runCatching {
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent)
+                    .apply {
+                        if (useRangeHeader) {
+                            header("Range", "bytes=0-511")
+                        }
+                    }
+                    .get()
+                extraHeaders.forEach { (k, v) ->
+                    if (!k.equals("User-Agent", ignoreCase = true)) {
+                        reqBuilder.header(k, v)
+                    }
                 }
-            }
-            .get()
-        extraHeaders.forEach { (k, v) ->
-            if (!k.equals("User-Agent", ignoreCase = true)) {
-                reqBuilder.header(k, v)
-            }
+                fastClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    val bodyStream = resp.body?.byteStream() ?: return@runCatching resp.code to null
+                    val buffer = ByteArray(128)
+                    var readTotal = 0
+                    while (readTotal < buffer.size) {
+                        val n = bodyStream.read(buffer, readTotal, buffer.size - readTotal)
+                        if (n <= 0) break
+                        readTotal += n
+                    }
+                    val eval = evaluateStreamResponse(
+                        code = resp.code,
+                        contentType = contentType,
+                        prefixBytes = buffer,
+                        length = readTotal,
+                        expectHls = expectHls
+                    ) ?: return@runCatching resp.code to null
+                    resp.code to StreamProbeResult(
+                        finalUrl = resp.request.url.toString(),
+                        contentType = contentType,
+                        isHls = eval
+                    )
+                }
+            }.getOrDefault(0 to null)
         }
-        fastClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val contentType = resp.header("Content-Type").orEmpty()
-            val bodyStream = resp.body?.byteStream() ?: return@runCatching null
-            val buffer = ByteArray(128)
-            var readTotal = 0
-            while (readTotal < buffer.size) {
-                val n = bodyStream.read(buffer, readTotal, buffer.size - readTotal)
-                if (n <= 0) break
-                readTotal += n
-            }
-            val eval = evaluateStreamResponse(
-                code = resp.code,
-                contentType = contentType,
-                prefixBytes = buffer,
-                length = readTotal,
-                expectHls = expectHls
-            ) ?: return@runCatching null
-            StreamProbeResult(
-                finalUrl = resp.request.url.toString(),
-                contentType = contentType,
-                isHls = eval
-            )
+
+        // First probe using an un-ranged GET (identical to ExoPlayer OkHttpDataSource.open)
+        // so servers returning 403 on full-stream requests are caught before ExoPlayer sees them.
+        val (firstCode, firstResult) = executeProbe(useRangeHeader = false)
+        if (firstResult != null) return firstResult
+        // Only fall back to a Range probe if the server rejected un-ranged GET with 416/400 (never on 403/401/404)
+        if (firstCode == 416 || firstCode == 400) {
+            val (_, rangedResult) = executeProbe(useRangeHeader = true)
+            if (rangedResult != null) return rangedResult
         }
-    }.getOrNull()
+        return null
+    }
 
     private fun httpGetWithHeaders(url: String, headers: Map<String, String>): String? {
         val reqBuilder = Request.Builder().url(url).get()
@@ -3502,6 +3869,143 @@ class OnlineMusicRepository(
             }
 
             return isHlsBody || isHlsContentType
+        }
+
+        private val KNOWN_GENRE_KEYWORDS = listOf(
+            "pop", "rock", "jazz", "hip hop", "hip-hop", "rap", "r&b", "soul",
+            "electronic", "edm", "dance", "house", "techno", "trance", "indie",
+            "alternative", "metal", "punk", "folk", "acoustic", "classical",
+            "blues", "reggae", "country", "dangdut", "koplo", "lo-fi", "lofi",
+            "ambient", "soundtrack", "k-pop", "j-pop", "latin", "funk", "ballad"
+        )
+
+        private val suggestJsonAdapter by lazy {
+            com.squareup.moshi.Moshi.Builder().build().adapter(Any::class.java)
+        }
+
+        private fun extractCoreTrackTitles(track: TrackEntity): Set<String> = buildSet {
+            val cleaned = cleanRawTrackTitle(track.title).lowercase().trim()
+            if (cleaned.isNotBlank()) add(cleaned)
+            buildCleanSearchCandidates(track.title, track.artist).forEach { (_, extractedTitle) ->
+                val norm = extractedTitle.lowercase().trim()
+                if (norm.isNotBlank()) add(norm)
+            }
+        }
+
+        fun filterSameGenreCandidates(
+            candidates: List<TrackEntity>,
+            finishedTrack: TrackEntity,
+            recentlyPlayedStableIds: Set<String>
+        ): List<TrackEntity> {
+            val refCoreTitles = extractCoreTrackTitles(finishedTrack)
+            return candidates.filter { cand ->
+                val candCoreTitles = extractCoreTrackTitles(cand)
+                cand.stableId !in recentlyPlayedStableIds &&
+                    cand.stableId != finishedTrack.stableId &&
+                    cand.uriString != finishedTrack.uriString &&
+                    candCoreTitles.isNotEmpty() &&
+                    candCoreTitles.none { it in refCoreTitles } &&
+                    (cand.durationMs == 0L || cand.durationMs in 45_000L..660_000L)
+            }
+        }
+
+        fun parseYouTubeSuggestResponse(rawBody: String): List<String> {
+            val trimmed = rawBody.trim()
+            if (trimmed.isBlank()) return emptyList()
+            val jsonText = if (trimmed.startsWith("[")) {
+                trimmed
+            } else {
+                val start = trimmed.indexOf('[')
+                val end = trimmed.lastIndexOf(']')
+                if (start in 0 until end) trimmed.substring(start, end + 1) else return emptyList()
+            }
+            return runCatching {
+                val root = suggestJsonAdapter.fromJson(jsonText) as? List<*> ?: return@runCatching emptyList()
+                val suggestionsArr = root.getOrNull(1) as? List<*> ?: return@runCatching emptyList()
+                buildList {
+                    for (item in suggestionsArr) {
+                        val text = when (item) {
+                            is String -> item
+                            is List<*> -> (item.firstOrNull() as? String).orEmpty()
+                            else -> ""
+                        }.trim()
+                        if (text.isNotBlank()) add(unescapeHtmlEntities(text))
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        fun parseJioSaavnSuggestResponse(rawBody: String): List<String> {
+            val trimmed = rawBody.trim()
+            if (trimmed.isBlank()) return emptyList()
+            return runCatching {
+                val root = suggestJsonAdapter.fromJson(trimmed) as? Map<*, *> ?: return@runCatching emptyList()
+                val out = mutableListOf<String>()
+                val songs = (root["songs"] as? Map<*, *>)?.get("data") as? List<*>
+                if (songs != null) {
+                    for (item in songs.take(5)) {
+                        val s = item as? Map<*, *> ?: continue
+                        val title = unescapeHtmlEntities((s["title"] as? String).orEmpty().trim())
+                        val moreInfo = s["more_info"] as? Map<*, *>
+                        val singers = unescapeHtmlEntities((moreInfo?.get("primary_artists") as? String).orEmpty().trim())
+                        if (title.isNotBlank()) {
+                            if (singers.isNotBlank()) out.add("$title - $singers") else out.add(title)
+                        }
+                    }
+                }
+                val topQuery = (root["topquery"] as? Map<*, *>)?.get("data") as? List<*>
+                if (topQuery != null) {
+                    for (item in topQuery.take(3)) {
+                        val q = item as? Map<*, *> ?: continue
+                        val title = unescapeHtmlEntities((q["title"] as? String).orEmpty().trim())
+                        if (title.isNotBlank()) out.add(title)
+                    }
+                }
+                out
+            }.getOrDefault(emptyList())
+        }
+
+        fun parseItunesSuggestResponse(rawBody: String): List<String> {
+            val trimmed = rawBody.trim()
+            if (trimmed.isBlank()) return emptyList()
+            return runCatching {
+                val root = suggestJsonAdapter.fromJson(trimmed) as? Map<*, *> ?: return@runCatching emptyList()
+                val results = root["results"] as? List<*> ?: return@runCatching emptyList()
+                buildList {
+                    for (item in results.take(5)) {
+                        val obj = item as? Map<*, *> ?: continue
+                        val track = (obj["trackName"] as? String).orEmpty().trim()
+                        val artist = (obj["artistName"] as? String).orEmpty().trim()
+                        if (track.isNotBlank()) {
+                            if (artist.isNotBlank()) add("$track - $artist") else add(track)
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        fun mergeUniqueSuggestions(
+            prefix: String,
+            vararg lists: List<String>,
+            limit: Int = 7
+        ): List<String> {
+            val seen = HashSet<String>()
+            val merged = mutableListOf<String>()
+            val cleanPrefix = prefix.trim().lowercase()
+            val maxLen = lists.maxOfOrNull { it.size } ?: 0
+            for (idx in 0 until maxLen) {
+                for (list in lists) {
+                    if (idx < list.size) {
+                        val item = list[idx].trim().replace(Regex("""\s+"""), " ")
+                        val key = item.lowercase()
+                        if (item.isNotBlank() && key != cleanPrefix && seen.add(key)) {
+                            merged.add(item)
+                            if (merged.size >= limit) return merged
+                        }
+                    }
+                }
+            }
+            return merged
         }
     }
 }

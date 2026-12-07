@@ -54,7 +54,8 @@ class EnbeesPlayerController(
     private val trackDao: TrackDao,
     private val dailyListeningDao: DailyListeningDao,
     private val scope: CoroutineScope,
-    private val onOnlineQueueEnded: (TrackEntity) -> Unit = {},
+    private val onQueueEnded: (TrackEntity) -> Unit = {},
+    private val isSmartShuffleEnabled: () -> Boolean = { true },
     private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false }
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
@@ -115,13 +116,12 @@ class EnbeesPlayerController(
 
             if (playbackState == Player.STATE_ENDED &&
                 currentTrack != null &&
-                currentTrack.isOnlineStream &&
                 c.repeatMode == Player.REPEAT_MODE_OFF &&
                 !c.hasNextMediaItem() &&
                 notifiedQueueEndForStableId != currentTrack.stableId
             ) {
                 notifiedQueueEndForStableId = currentTrack.stableId
-                onOnlineQueueEnded(currentTrack)
+                onQueueEnded(currentTrack)
             }
         }
 
@@ -138,7 +138,10 @@ class EnbeesPlayerController(
             val isCodecReclaimed = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
             val currentTrack = _state.value.currentTrack
             val currentUri = currentTrack?.uriString.orEmpty()
-            val hasBackup = BackupStreamRegistry.hasBackup(currentUri)
+            val stableUri = currentTrack?.stableId.orEmpty()
+            val hasBackup = BackupStreamRegistry.hasBackup(currentUri) ||
+                BackupStreamRegistry.wasRecentlySwitchedToBackup(currentUri) ||
+                BackupStreamRegistry.wasRecentlySwitchedToBackup(stableUri)
             Log.e("EnbeesPlayerController", "onPlayerError caught: code=${error.errorCode}, message=${error.message}, hasBackup=$hasBackup", error)
 
             if (isCodecReclaimed || hasBackup) {
@@ -306,8 +309,17 @@ class EnbeesPlayerController(
         val c = controller ?: return
         if (c.hasNextMediaItem()) {
             c.seekToNextMediaItem()
-        } else if (queueTracks.isNotEmpty()) {
-            c.seekTo(0, 0L)
+        } else {
+            val currentTrack = _state.value.currentTrack
+            if (currentTrack != null &&
+                c.repeatMode == Player.REPEAT_MODE_OFF &&
+                isSmartShuffleEnabled()
+            ) {
+                notifiedQueueEndForStableId = currentTrack.stableId
+                onQueueEnded(currentTrack)
+            } else if (queueTracks.isNotEmpty()) {
+                c.seekTo(0, 0L)
+            }
         }
     }
 

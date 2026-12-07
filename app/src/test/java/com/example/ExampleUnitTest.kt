@@ -769,5 +769,130 @@ class ExampleUnitTest {
         val afterBotCheck = engine.rankedInnerTubeClientNames()
         assertEquals(YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED, afterBotCheck.first())
     }
-}
 
+    @Test
+    fun initialLanguageDefaults_guardAgainstPrematureDialogAndEnableSmartShuffle() {
+        val defaults = UserAudioPreferences()
+        assertFalse(defaults.isLoaded)
+        assertFalse(defaults.hasSelectedInitialLanguage)
+        assertTrue(defaults.smartShuffleEnabled)
+        assertEquals("en", defaults.appLanguageCode)
+    }
+
+    @Test
+    fun historyPlayStrings_containNo100AcrossAllLanguages() {
+        assertEquals("History Play", com.example.ui.SmartPlaylistType.HISTORY_100.title)
+        assertFalse(com.example.ui.SmartPlaylistType.HISTORY_100.subtitle.contains("100"))
+        for (lang in AppLanguage.entries) {
+            val strings = com.example.ui.i18n.stringsFor(lang)
+            assertEquals("History Play", strings.smartHistory100Title)
+            assertFalse("Subtitle for ${lang.code} must not contain 100", strings.smartHistory100Sub.contains("100"))
+        }
+    }
+
+    @Test
+    fun onlineSearchSuggestions_parsersAndMergeHandleYouTubeJioSaavnAndItunes() {
+        val ytFirefoxJson = """["ross",["rossa aku baik saja","rossa ayat ayat cinta","rossa pudar"]]"""
+        val ytParsed = OnlineMusicRepository.parseYouTubeSuggestResponse(ytFirefoxJson)
+        assertEquals(listOf("rossa aku baik saja", "rossa ayat ayat cinta", "rossa pudar"), ytParsed)
+
+        val ytJsonp = """window.google.ac.h(["dewa",[["dewa 19 kangen",0],["dewa 19 pupus",0]]])"""
+        val ytJsonpParsed = OnlineMusicRepository.parseYouTubeSuggestResponse(ytJsonp)
+        assertEquals(listOf("dewa 19 kangen", "dewa 19 pupus"), ytJsonpParsed)
+
+        val saavnJson = """{"songs":{"data":[{"title":"Kangen &amp; Rindu","more_info":{"primary_artists":"Dewa 19"}}]},"topquery":{"data":[{"title":"Dewa 19 Hits"}]}}"""
+        val saavnParsed = OnlineMusicRepository.parseJioSaavnSuggestResponse(saavnJson)
+        assertEquals(listOf("Kangen & Rindu - Dewa 19", "Dewa 19 Hits"), saavnParsed)
+
+        val itunesJson = """{"results":[{"trackName":"Kangen","artistName":"Dewa 19"}]}"""
+        val itunesParsed = OnlineMusicRepository.parseItunesSuggestResponse(itunesJson)
+        assertEquals(listOf("Kangen - Dewa 19"), itunesParsed)
+
+        val merged = OnlineMusicRepository.mergeUniqueSuggestions(
+            prefix = "Kangen - Dewa 19",
+            ytJsonpParsed,
+            itunesParsed,
+            saavnParsed,
+            listOf("DEWA 19 KANGEN")
+        )
+        assertFalse(merged.any { it.equals("Kangen - Dewa 19", ignoreCase = true) })
+        assertEquals(1, merged.count { it.equals("dewa 19 kangen", ignoreCase = true) })
+        assertTrue(merged.contains("Kangen & Rindu - Dewa 19"))
+    }
+
+    @Test
+    fun filterSameGenreCandidates_excludesFinishedAndRecentlyPlayedTracks() {
+        val finished = TrackEntity(
+            uriString = "enbees://youtube/ref1",
+            title = "Coldplay - Yellow (Official Video)",
+            artist = "Coldplay",
+            album = "Parachutes",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 260_000L
+        )
+        val duplicateTitle = TrackEntity(
+            uriString = "https://cdn.example.com/yellow_alt.mp3",
+            title = "Yellow",
+            artist = "Coldplay",
+            album = "Acoustic",
+            folderName = "ONLINE:AUDIUS",
+            durationMs = 240_000L
+        )
+        val recentlyPlayed = TrackEntity(
+            uriString = "enbees://youtube/recent2",
+            title = "Fix You",
+            artist = "Coldplay",
+            album = "X&Y",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 290_000L
+        )
+        val validCandidate = TrackEntity(
+            uriString = "https://cdn.example.com/clocks.flac",
+            title = "Clocks",
+            artist = "Coldplay",
+            album = "Alternative",
+            folderName = "ONLINE:AUDIUS",
+            durationMs = 307_000L
+        )
+
+        val filtered = OnlineMusicRepository.filterSameGenreCandidates(
+            candidates = listOf(finished, duplicateTitle, recentlyPlayed, validCandidate),
+            finishedTrack = finished,
+            recentlyPlayedStableIds = setOf(recentlyPlayed.stableId)
+        )
+        assertEquals(listOf(validCandidate), filtered)
+    }
+
+    @Test
+    fun streamRecoveryGuards_trackRecentBackupSwitchAndExcludedVideoStrategies() {
+        com.example.player.BackupStreamRegistry.clearAll()
+        val uri = "https://cdn.example.com/audio.mp3"
+        com.example.player.BackupStreamRegistry.registerBackupStreams(
+            primaryUri = uri,
+            backupUrls = listOf("https://cdn.example.com/backup.m4a")
+        )
+        assertTrue(com.example.player.BackupStreamRegistry.hasBackup(uri))
+        val popped = com.example.player.BackupStreamRegistry.popNextBackupStream(uri)
+        assertEquals("https://cdn.example.com/backup.m4a", popped)
+        com.example.player.BackupStreamRegistry.markRecentBackupSwitch(uri)
+        assertFalse(com.example.player.BackupStreamRegistry.hasBackup(uri))
+        assertTrue(com.example.player.BackupStreamRegistry.wasRecentlySwitchedToBackup(uri))
+
+        val engine = YouTubeSelfHealingEngine()
+        engine.recordSuccess(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR, 300L, "vid123")
+        engine.markVideoPlaybackFailure("vid123", 2004, "Response code: 403")
+        val failedSet = engine.getFailedStrategies("vid123")
+        assertTrue(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR in failedSet)
+        val remainingPhases = engine.rankedTopLevelPhases(excludeStrategies = failedSet)
+        assertFalse(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR in remainingPhases)
+
+        assertTrue(
+            YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=TVHTML5")
+                .contains("Cobalt")
+        )
+        assertTrue(
+            YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=WEB_EMBEDDED_PLAYER")
+                .contains("Firefox")
+        )
+    }
+}

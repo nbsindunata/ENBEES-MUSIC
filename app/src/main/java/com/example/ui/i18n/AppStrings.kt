@@ -90,6 +90,7 @@ data class AppStrings(
     val playlistSavedFormat: String,
     val autoPlaySimilarHint: String,
     val selfHealingStreamHint: String,
+    val smartShuffleLabel: String = "Smart Shuffle",
     // Playlists
     val playlistsTitle: String,
     val playlistsSubtitle: String,

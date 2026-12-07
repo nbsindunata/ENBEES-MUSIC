@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Public
@@ -53,6 +55,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -141,7 +144,10 @@ fun LibraryScreen(
     onPlayOnlineTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onOpenOnlinePlaylist: (OnlinePlaylistSuggestion) -> Unit,
     onCloseOnlinePlaylist: () -> Unit,
-    onSaveOnlinePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit = { _, _ -> }
+    onSaveOnlinePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit = { _, _ -> },
+    onlineSuggestions: List<String> = emptyList(),
+    onSelectOnlineSuggestion: (String) -> Unit = {},
+    smartShuffleEnabled: Boolean = true
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -357,7 +363,10 @@ fun LibraryScreen(
                 onShowDetails = onShowDetails,
                 onOpenPlaylist = onOpenOnlinePlaylist,
                 onClosePlaylist = onCloseOnlinePlaylist,
-                onSavePlaylist = onSaveOnlinePlaylist
+                onSavePlaylist = onSaveOnlinePlaylist,
+                suggestions = onlineSuggestions,
+                onSelectSuggestion = onSelectOnlineSuggestion,
+                smartShuffleEnabled = smartShuffleEnabled
             )
             return@Column
         }
@@ -840,7 +849,10 @@ private fun OnlineMusicPane(
     onShowDetails: (TrackEntity) -> Unit,
     onOpenPlaylist: (OnlinePlaylistSuggestion) -> Unit,
     onClosePlaylist: () -> Unit,
-    onSavePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit
+    onSavePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit,
+    suggestions: List<String>,
+    onSelectSuggestion: (String) -> Unit,
+    smartShuffleEnabled: Boolean
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -914,7 +926,69 @@ private fun OnlineMusicPane(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        AnimatedVisibility(
+            visible = suggestions.isNotEmpty() && !isSearching && query.isNotBlank()
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+                    .testTag("online_search_suggestions_card"),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f)),
+                tonalElevation = 4.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    suggestions.forEachIndexed { idx, suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                    onSelectSuggestion(suggestion)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("online_suggestion_item_$idx"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = suggestion,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.NorthWest,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (idx < suggestions.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         AnimatedVisibility(visible = resolvingTrackUri != null) {
             Surface(
@@ -1100,7 +1174,8 @@ private fun OnlineMusicPane(
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
                                     runCatching {
-                                        onPlayTrack(track, tracks)
+                                        val targetQueue = if (smartShuffleEnabled) listOf(track) else tracks
+                                        onPlayTrack(track, targetQueue)
                                     }
                                 },
                                 onToggleFavorite = { onToggleFavorite(track) },

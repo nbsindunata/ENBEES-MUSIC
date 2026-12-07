@@ -535,8 +535,10 @@ class YouTubeStreamRepository(
                 "ANDROID" -> "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip"
                 "ANDROID_VR" -> "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
                 "ANDROID_MUSIC" -> "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14) gzip"
+                "ANDROID_CREATOR" -> "com.google.android.apps.youtube.creator/24.47.100 (Linux; U; Android 14; en_US; Pixel 8) gzip"
                 "IOS" -> "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
-                "WEB", "MWEB", "WEB_REMIX" -> NEWPIPE_DESKTOP_USER_AGENT
+                "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                "WEB", "MWEB", "WEB_REMIX", "WEB_EMBEDDED_PLAYER" -> NEWPIPE_DESKTOP_USER_AGENT
                 else -> PLAYBACK_HTTP_USER_AGENT
             }
         }

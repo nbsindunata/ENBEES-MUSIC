@@ -62,7 +62,7 @@ fun indonesianStrings(): AppStrings = AppStrings(
     onlineRetry = "Coba Lagi",
     savePlaylistAction = "Simpan ke Daftar Putar",
     playlistSavedFormat = "Playlist \"%s\" disimpan ke Daftar Putar Anda",
-    autoPlaySimilarHint = "Memutar lagu serupa: %s",
+    autoPlaySimilarHint = "Smart Shuffle • Memutar lagu serupa: %s",
     selfHealingStreamHint = "Memulihkan jalur stream audio secara otomatis...",
     playlistsTitle = "Daftar Putar Cerdas",
     playlistsSubtitle = "Otomatis terkurasi dari format Hi-Res & durasi dengar",
@@ -84,8 +84,8 @@ fun indonesianStrings(): AppStrings = AppStrings(
     smartMostPlayedSub = "Urutan frekuensi pemutaran terbanyak",
     smartRecentTitle = "Baru Disinkronkan",
     smartRecentSub = "Tambahan terbaru di pustaka",
-    smartHistory100Title = "Riwayat 100 Terakhir",
-    smartHistory100Sub = "100 lagu lokal & online terakhir diputar",
+    smartHistory100Title = "History Play",
+    smartHistory100Sub = "Riwayat lagu lokal & online terakhir diputar",
     smartLikedOnlineTitle = "Lagu Online Disukai",
     smartLikedOnlineSub = "Koleksi favorit streaming online Anda",
     eqTitle = "Audiophile DSP",
@@ -163,7 +163,7 @@ fun indonesianStrings(): AppStrings = AppStrings(
         "• Streaming Multi-Platform & Auto-Play Genre Serupa: Mendukung YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, dan Hearthis.at — termasuk putar otomatis lagu bergenre serupa saat antrean selesai.\n" +
         "• Sistem Pemulihan Stream Cerdas (Self-Healing): Mendeteksi error YouTube (403/cipher/codec/bot) dan memindahkan rute pemutaran secara otomatis.\n" +
         "• Login Google Native Sekali Ketuk: Masuk cepat memakai pemilih akun Google bawaan perangkat langsung dari Pengaturan.\n" +
-        "• Daftar Putar Online & Riwayat 100 Lagu: Tambahkan lagu lokal maupun online lewat tombol '+', simpan playlist online langsung ke perpustakaan, kelola Lagu Online Disukai, dan lacak Riwayat 100 Terakhir.\n" +
+        "• Daftar Putar Online & History Play: Tambahkan lagu lokal maupun online lewat tombol '+', simpan playlist online langsung ke perpustakaan, kelola Lagu Online Disukai, dan putar History Play.\n" +
         "• 10 Tema Eksklusif dengan Tipografi Dinamis: Setiap tema memadukan pasangan font yang selaras dengan karakter estetika tema.\n" +
         "• Sistem Multi-Bahasa (Default English + Bahasa Pilihan Awal): Pengaturan awal Bahasa Inggris atau Bahasa Indonesia, plus 6 bahasa lengkap di Pengaturan.",
     enbeesTributeEyebrow = "DEDIKASI DARI ENBEES",
@@ -237,7 +237,7 @@ fun englishStrings(): AppStrings = AppStrings(
     onlineRetry = "Retry",
     savePlaylistAction = "Save to Playlists",
     playlistSavedFormat = "Playlist \"%s\" saved to Your Playlists",
-    autoPlaySimilarHint = "Auto-playing similar track: %s",
+    autoPlaySimilarHint = "Smart Shuffle • Playing similar track: %s",
     selfHealingStreamHint = "Self-healing audio stream route...",
     playlistsTitle = "Smart Playlists",
     playlistsSubtitle = "Automatically curated by Hi-Res format & listening time",
@@ -259,8 +259,8 @@ fun englishStrings(): AppStrings = AppStrings(
     smartMostPlayedSub = "Ranked by total play count",
     smartRecentTitle = "Recently Synced",
     smartRecentSub = "Latest additions to your library",
-    smartHistory100Title = "Last 100 Played",
-    smartHistory100Sub = "Your 100 most recent local & online plays",
+    smartHistory100Title = "History Play",
+    smartHistory100Sub = "Your recently played local & online tracks",
     smartLikedOnlineTitle = "Liked Online Songs",
     smartLikedOnlineSub = "Your favorite online streaming tracks",
     eqTitle = "Audiophile DSP",
@@ -338,7 +338,7 @@ fun englishStrings(): AppStrings = AppStrings(
         "• Unified Multi-Platform Online Streaming & Similar Auto-Play: Seamless search across 8 platforms (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, and Hearthis.at), automatically queuing a similar-genre track when finished.\n" +
         "• Adaptive Self-Healing YouTube Engine: Automatically detects stream errors (403/cipher/codec/bot) and switches to the healthiest playback route seamlessly.\n" +
         "• One-Tap Native Google Sign-In: Instant OS Google account picker integrated inside Settings without passwords or cookies.\n" +
-        "• Unified Online/Offline Playlists & 100-Track History: Quick '+' button on every track, one-tap online playlist saving, Liked Online Songs, and Last 100 Played history.\n" +
+        "• Unified Online/Offline Playlists & History Play: Quick '+' button on every track, one-tap online playlist saving, Liked Online Songs, and History Play.\n" +
         "• 10 Signature Themes with Theme-Matched Typography: Each theme adapts display and body fonts to match its visual character.\n" +
         "• Instant Multi-Language System (Default English + First-Install Picker): Choose English or Indonesian on first launch, with 6 languages anytime in Settings.",
     enbeesTributeEyebrow = "A DEDICATION FROM ENBEES",

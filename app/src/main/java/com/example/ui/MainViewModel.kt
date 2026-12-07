@@ -84,7 +84,7 @@ enum class LibrarySortOption {
 }
 
 enum class SmartPlaylistType(val title: String, val subtitle: String) {
-    HISTORY_100("Last 100 Played", "Your 100 most recently played local & online tracks"),
+    HISTORY_100("History Play", "Your recently played local & online tracks"),
     LIKED_ONLINE("Liked Online Songs", "Your favorite online streaming collection"),
     LONGEST_PLAYED("Longest Played", "Favorites ranked by total listening time"),
     HIRES_MASTER("Hi-Res & Lossless", "Studio-grade FLAC, WAV, ALAC audio"),
@@ -129,7 +129,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         trackDao = trackDao,
         dailyListeningDao = dailyListeningDao,
         scope = viewModelScope,
-        onOnlineQueueEnded = { finishedTrack -> handleOnlineQueueEnded(finishedTrack) },
+        onQueueEnded = { finishedTrack -> handleQueueEnded(finishedTrack) },
+        isSmartShuffleEnabled = { preferences.value.smartShuffleEnabled },
         onRequestStreamHealing = { track, resumePos, errCode, errMsg ->
             handleRequestStreamHealing(track, resumePos, errCode, errMsg)
         }
@@ -161,6 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _onlineQuery = MutableStateFlow("")
     val onlineQuery: StateFlow<String> = _onlineQuery.asStateFlow()
 
+    private val _onlineSearchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val onlineSearchSuggestions: StateFlow<List<String>> = _onlineSearchSuggestions.asStateFlow()
+
     private val _rawOnlineTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
 
     private val _onlinePlaylists = MutableStateFlow<List<OnlinePlaylistSuggestion>>(emptyList())
@@ -191,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val autoFetchedTrackUris = mutableSetOf<String>()
     private var onlineSearchJob: Job? = null
+    private var onlineSuggestJob: Job? = null
     private var preResolveQueueJob: Job? = null
 
     private val _snoozedThresholdMs = MutableStateFlow(0L)
@@ -201,7 +206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updateCheckStatus: StateFlow<UpdateCheckStatus> = _updateCheckStatus.asStateFlow()
 
     val preferences: StateFlow<UserAudioPreferences> = preferencesRepository.preferencesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserAudioPreferences())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserAudioPreferences())
 
     val currentSortOption: StateFlow<LibrarySortOption> = preferences
         .map { LibrarySortOption.fromKey(it.librarySortOption) }
@@ -313,20 +318,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeAutoFetchLyrics()
     }
 
-    private fun handleOnlineQueueEnded(finishedTrack: TrackEntity) {
+    private fun handleQueueEnded(finishedTrack: TrackEntity) {
+        if (!preferences.value.smartShuffleEnabled) return
         autoPlaySimilarJob?.cancel()
         autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val recentIds = last100PlayedTracks.value
                     .take(30)
                     .mapTo(HashSet()) { it.stableId }
-                val similar = onlineMusicRepository.findSimilarOnlineTrack(
+                val onlineSimilar = onlineMusicRepository.findSimilarOnlineTrack(
                     finishedTrack = finishedTrack,
                     recentlyPlayedStableIds = recentIds
                 )
-                if (similar != null) {
-                    val isFav = similar.stableId in favoriteStableIds.value
-                    val readyTrack = similar.copy(isFavorite = isFav)
+                val pickedTrack = onlineSimilar ?: pickLocalSmartShuffleFallback(finishedTrack, recentIds)
+                if (pickedTrack != null) {
+                    val isFav = pickedTrack.stableId in favoriteStableIds.value
+                    val readyTrack = pickedTrack.copy(isFavorite = isFav)
                     withContext(Dispatchers.Main) {
                         playTrack(readyTrack, listOf(readyTrack))
                         val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
@@ -339,9 +346,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w("MainViewModel", "Auto-play similar track skipped: ${t.message}")
+                Log.w("MainViewModel", "Smart shuffle track selection skipped: ${t.message}")
             }
         }
+    }
+
+    private fun pickLocalSmartShuffleFallback(
+        finishedTrack: TrackEntity,
+        recentIds: Set<String>
+    ): TrackEntity? {
+        val pool = allTracks.value.filter {
+            it.stableId != finishedTrack.stableId &&
+                it.uriString != finishedTrack.uriString &&
+                it.stableId !in recentIds
+        }
+        val fallbackPool = pool.ifEmpty {
+            allTracks.value.filter {
+                it.stableId != finishedTrack.stableId && it.uriString != finishedTrack.uriString
+            }
+        }
+        if (fallbackPool.isEmpty()) return null
+        val sameArtistOrAlbum = fallbackPool.filter {
+            (finishedTrack.artist.isNotBlank() && it.artist.equals(finishedTrack.artist, ignoreCase = true)) ||
+                (finishedTrack.album.isNotBlank() && it.album.equals(finishedTrack.album, ignoreCase = true))
+        }
+        return (sameArtistOrAlbum.ifEmpty { fallbackPool }).random()
     }
 
     private fun handleRequestStreamHealing(
@@ -369,6 +398,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     playerController.replaceHealedCurrentTrack(syncedFav, resumePositionMs)
                     _statusBanner.value = strings.selfHealingStreamHint
                 }.onFailure { err ->
+                    Log.w("MainViewModel", "Auto-healing could not recover ${track.stableId}: ${err.message}")
                     playerController.setSelfHealingStatus(
                         healing = false,
                         errorMessage = err.localizedMessage ?: errorMessage ?: "Unable to recover stream."
@@ -661,10 +691,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateOnlineQuery(query: String) {
         _onlineQuery.value = query
+        onlineSuggestJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _onlineSearchSuggestions.value = emptyList()
+            return
+        }
+        onlineSuggestJob = viewModelScope.launch {
+            delay(200L)
+            val suggestions = runCatching {
+                onlineMusicRepository.suggestOnlineQueries(trimmed)
+            }.getOrDefault(emptyList())
+            if (_onlineQuery.value.trim().equals(trimmed, ignoreCase = true)) {
+                _onlineSearchSuggestions.value = suggestions
+            }
+        }
+    }
+
+    fun selectOnlineSuggestion(suggestion: String) {
+        onlineSuggestJob?.cancel()
+        _onlineSearchSuggestions.value = emptyList()
+        _onlineQuery.value = suggestion
+        searchOnlineMusic(suggestion)
+    }
+
+    fun clearOnlineSuggestions() {
+        onlineSuggestJob?.cancel()
+        _onlineSearchSuggestions.value = emptyList()
     }
 
     fun searchOnlineMusic(queryOverride: String? = null) {
         val query = (queryOverride ?: _onlineQuery.value).trim()
+        onlineSuggestJob?.cancel()
+        _onlineSearchSuggestions.value = emptyList()
         onlineSearchJob?.cancel()
         onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
@@ -715,8 +774,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_resolvingOnlineTrackUri.value != null) return
         viewModelScope.launch(Dispatchers.Main) {
-            val needsResolution = !track.uriString.startsWith("http", ignoreCase = true) ||
-                track.uriString.contains("youtube.com/watch", ignoreCase = true)
+            val needsResolution = track.isOnlineStream
             if (needsResolution) {
                 _resolvingOnlineTrackUri.value = track.uriString
             }
@@ -1151,6 +1209,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoFetchLyrics(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoFetchLyrics(enabled) }
+    }
+
+    fun toggleSmartShuffle() {
+        val next = !preferences.value.smartShuffleEnabled
+        viewModelScope.launch { preferencesRepository.setSmartShuffleEnabled(next) }
     }
 
     fun setAppLanguage(language: AppLanguage) {

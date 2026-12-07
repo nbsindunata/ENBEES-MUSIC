@@ -45,6 +45,8 @@ object StreamHeadersRegistry {
     private val originByUrl = ConcurrentHashMap<String, String>()
     private val cookieByUrl = ConcurrentHashMap<String, String>()
     private val userAgentByHost = ConcurrentHashMap<String, String>()
+    private val refererByHost = ConcurrentHashMap<String, String>()
+    private val originByHost = ConcurrentHashMap<String, String>()
     private val cookieByHost = ConcurrentHashMap<String, String>()
 
     fun registerHeaders(
@@ -62,9 +64,15 @@ object StreamHeadersRegistry {
         }
         if (!referer.isNullOrBlank()) {
             refererByUrl[url] = referer
+            if (host.isNotBlank() && !url.contains("googlevideo.com/videoplayback", ignoreCase = true)) {
+                refererByHost[host] = referer
+            }
         }
         if (!origin.isNullOrBlank()) {
             originByUrl[url] = origin
+            if (host.isNotBlank() && !url.contains("googlevideo.com/videoplayback", ignoreCase = true)) {
+                originByHost[host] = origin
+            }
         }
         if (!cookie.isNullOrBlank()) {
             cookieByUrl[url] = cookie
@@ -81,12 +89,18 @@ object StreamHeadersRegistry {
 
     fun getReferer(url: String?): String? {
         if (url.isNullOrBlank()) return null
-        return refererByUrl[url]
+        refererByUrl[url]?.let { return it }
+        if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return refererByHost[host]
     }
 
     fun getOrigin(url: String?): String? {
         if (url.isNullOrBlank()) return null
-        return originByUrl[url]
+        originByUrl[url]?.let { return it }
+        if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return originByHost[host]
     }
 
     fun getCookie(url: String?): String? {
@@ -274,6 +288,8 @@ class PlaybackService : MediaSessionService() {
 
                     if (newMediaItem != null) {
                         try {
+                            BackupStreamRegistry.markRecentBackupSwitch(currentUri)
+                            BackupStreamRegistry.markRecentBackupSwitch(resolvedPlaybackUri)
                             player.replaceMediaItem(currentIndex, newMediaItem)
                             player.seekTo(currentIndex, resumePos)
                             player.prepare()

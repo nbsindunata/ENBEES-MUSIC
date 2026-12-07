@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.enbeesDataStore: DataStore<Preferences> by preferencesDataStore(name = "enbees_settings")
 
@@ -32,9 +34,11 @@ data class UserAudioPreferences(
     val autoFetchLyrics: Boolean = true,
     val appLanguageCode: String = "en",
     val hasSelectedInitialLanguage: Boolean = false,
+    val smartShuffleEnabled: Boolean = true,
     val updateChannel: String = "stable",
     val autoCheckUpdates: Boolean = true,
-    val lastUpdateCheckMs: Long = 0L
+    val lastUpdateCheckMs: Long = 0L,
+    val isLoaded: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -56,6 +60,7 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_FETCH_LYRICS = booleanPreferencesKey("auto_fetch_lyrics")
         val APP_LANGUAGE_CODE = stringPreferencesKey("app_language_code")
         val HAS_SELECTED_INITIAL_LANGUAGE = booleanPreferencesKey("has_selected_initial_language")
+        val SMART_SHUFFLE_ENABLED = booleanPreferencesKey("smart_shuffle_enabled")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
@@ -68,6 +73,9 @@ class PreferencesRepository(private val context: Context) {
         val isDarkFallback = prefs[Keys.DARK_THEME] ?: true
         val savedTheme = prefs[Keys.SELECTED_THEME_ID]
             ?: if (isDarkFallback) "ESPRESSO_GOLD" else "IVORY_CHAMPAGNE"
+        val savedLanguageCode = prefs[Keys.APP_LANGUAGE_CODE]
+        val hasSelectedInitialLang = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE]
+            ?: (savedLanguageCode != null)
         UserAudioPreferences(
             darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
             selectedThemeId = savedTheme,
@@ -83,11 +91,13 @@ class PreferencesRepository(private val context: Context) {
             prioritizeHiResSort = prioritizeHiRes,
             librarySortOption = savedSort,
             autoFetchLyrics = prefs[Keys.AUTO_FETCH_LYRICS] ?: true,
-            appLanguageCode = prefs[Keys.APP_LANGUAGE_CODE] ?: "en",
-            hasSelectedInitialLanguage = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE] ?: false,
+            appLanguageCode = savedLanguageCode ?: "en",
+            hasSelectedInitialLanguage = hasSelectedInitialLang,
+            smartShuffleEnabled = prefs[Keys.SMART_SHUFFLE_ENABLED] ?: true,
             updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            isLoaded = true
         )
     }
 
@@ -163,17 +173,25 @@ class PreferencesRepository(private val context: Context) {
         context.enbeesDataStore.edit { it[Keys.AUTO_FETCH_LYRICS] = enabled }
     }
 
+    suspend fun setSmartShuffleEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit { it[Keys.SMART_SHUFFLE_ENABLED] = enabled }
+    }
+
     suspend fun setAppLanguageCode(code: String) {
-        context.enbeesDataStore.edit {
-            it[Keys.APP_LANGUAGE_CODE] = code
-            it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+        withContext(NonCancellable) {
+            context.enbeesDataStore.edit {
+                it[Keys.APP_LANGUAGE_CODE] = code
+                it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+            }
         }
     }
 
     suspend fun setInitialLanguageSelected(code: String) {
-        context.enbeesDataStore.edit {
-            it[Keys.APP_LANGUAGE_CODE] = code
-            it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+        withContext(NonCancellable) {
+            context.enbeesDataStore.edit {
+                it[Keys.APP_LANGUAGE_CODE] = code
+                it[Keys.HAS_SELECTED_INITIAL_LANGUAGE] = true
+            }
         }
     }
 

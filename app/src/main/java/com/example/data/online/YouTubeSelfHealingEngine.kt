@@ -57,6 +57,7 @@ class YouTubeSelfHealingEngine(
 
     private val metricsByStrategy = ConcurrentHashMap<YouTubeResolutionStrategy, MutableMetrics>()
     private val lastStrategyByVideoId = ConcurrentHashMap<String, YouTubeResolutionStrategy>()
+    private val failedStrategiesByVideoId = ConcurrentHashMap<String, MutableSet<YouTubeResolutionStrategy>>()
     private val healingAttemptCountByVideoId = ConcurrentHashMap<String, AtomicInteger>()
 
     init {
@@ -119,9 +120,14 @@ class YouTubeSelfHealingEngine(
         val diagnosis = diagnoseError(code, message)
         val lastStrategy = lastStrategyByVideoId[videoId]
         if (lastStrategy != null) {
+            failedStrategiesByVideoId.getOrPut(videoId) { ConcurrentHashMap.newKeySet() }.add(lastStrategy)
             recordFailure(lastStrategy, diagnosis)
         }
         return diagnosis
+    }
+
+    fun getFailedStrategies(videoId: String): Set<YouTubeResolutionStrategy> {
+        return failedStrategiesByVideoId[videoId]?.toSet().orEmpty()
     }
 
     fun canAttemptAutoHeal(videoId: String, maxAttempts: Int = 3): Boolean {
@@ -131,41 +137,55 @@ class YouTubeSelfHealingEngine(
 
     fun resetHealingAttempts(videoId: String) {
         healingAttemptCountByVideoId.remove(videoId)
+        failedStrategiesByVideoId.remove(videoId)
     }
 
     fun getLastStrategy(videoId: String): YouTubeResolutionStrategy? = lastStrategyByVideoId[videoId]
 
-    fun rankedTopLevelPhases(excludeStrategy: YouTubeResolutionStrategy? = null): List<YouTubeResolutionStrategy> {
+    fun rankedTopLevelPhases(
+        excludeStrategy: YouTubeResolutionStrategy? = null,
+        excludeStrategies: Set<YouTubeResolutionStrategy> = emptySet()
+    ): List<YouTubeResolutionStrategy> {
         val now = clockMs()
+        val excluded = excludeStrategies + listOfNotNull(excludeStrategy)
         val orderedCandidates = listOf(
             YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR,
             YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR,
-            YouTubeResolutionStrategy.INNERTUBE_IOS,
             YouTubeResolutionStrategy.INNERTUBE_TV_EMBED,
             YouTubeResolutionStrategy.MIRROR_INVIDIOUS,
             YouTubeResolutionStrategy.MIRROR_PIPED,
+            YouTubeResolutionStrategy.INNERTUBE_IOS,
             YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR,
             YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH
         )
-        return orderedCandidates
-            .filter { it != excludeStrategy }
+        val remaining = orderedCandidates
+            .filter { it !in excluded }
             .sortedByDescending { scoreStrategy(it, now) }
+        return if (YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH in remaining) {
+            remaining
+        } else {
+            remaining + YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH
+        }
     }
 
-    fun rankedInnerTubeClientNames(excludeStrategy: YouTubeResolutionStrategy? = null): List<YouTubeResolutionStrategy> {
+    fun rankedInnerTubeClientNames(
+        excludeStrategy: YouTubeResolutionStrategy? = null,
+        excludeStrategies: Set<YouTubeResolutionStrategy> = emptySet()
+    ): List<YouTubeResolutionStrategy> {
         val now = clockMs()
+        val excluded = excludeStrategies + listOfNotNull(excludeStrategy)
         val clients = listOf(
             YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR,
-            YouTubeResolutionStrategy.INNERTUBE_IOS,
             YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED,
             YouTubeResolutionStrategy.INNERTUBE_TVHTML5,
             YouTubeResolutionStrategy.INNERTUBE_TV_EMBED,
             YouTubeResolutionStrategy.INNERTUBE_MWEB,
             YouTubeResolutionStrategy.INNERTUBE_CREATOR,
+            YouTubeResolutionStrategy.INNERTUBE_IOS,
             YouTubeResolutionStrategy.INNERTUBE_WEB
         )
         return clients
-            .filter { it != excludeStrategy }
+            .filter { it !in excluded }
             .sortedByDescending { scoreStrategy(it, now) }
     }
 
@@ -192,13 +212,13 @@ class YouTubeSelfHealingEngine(
         val prior = when (strategy) {
             YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR -> 0.86
             YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR -> 0.84
-            YouTubeResolutionStrategy.INNERTUBE_IOS -> 0.78
-            YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED -> 0.76
-            YouTubeResolutionStrategy.INNERTUBE_TVHTML5 -> 0.75
-            YouTubeResolutionStrategy.INNERTUBE_TV_EMBED -> 0.74
-            YouTubeResolutionStrategy.INNERTUBE_CREATOR -> 0.70
-            YouTubeResolutionStrategy.MIRROR_INVIDIOUS -> 0.68
-            YouTubeResolutionStrategy.MIRROR_PIPED -> 0.65
+            YouTubeResolutionStrategy.INNERTUBE_WEB_EMBEDDED -> 0.78
+            YouTubeResolutionStrategy.INNERTUBE_TVHTML5 -> 0.76
+            YouTubeResolutionStrategy.INNERTUBE_TV_EMBED -> 0.75
+            YouTubeResolutionStrategy.MIRROR_INVIDIOUS -> 0.72
+            YouTubeResolutionStrategy.MIRROR_PIPED -> 0.70
+            YouTubeResolutionStrategy.INNERTUBE_IOS -> 0.66
+            YouTubeResolutionStrategy.INNERTUBE_CREATOR -> 0.65
             YouTubeResolutionStrategy.INNERTUBE_MWEB -> 0.62
             YouTubeResolutionStrategy.INNERTUBE_WEB -> 0.60
             YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR -> 0.56

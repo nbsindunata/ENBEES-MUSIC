@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object BackupStreamRegistry {
     private val backupUrlsByMediaUri = ConcurrentHashMap<String, MutableList<String>>()
+    private val recentBackupSwitchAtMs = ConcurrentHashMap<String, Long>()
 
     fun registerBackupStreams(primaryUri: String, backupUrls: List<String>) {
         if (primaryUri.isBlank() || backupUrls.isEmpty()) return
@@ -36,11 +37,29 @@ object BackupStreamRegistry {
         }
     }
 
+    fun markRecentBackupSwitch(uri: String) {
+        if (uri.isNotBlank()) {
+            recentBackupSwitchAtMs[uri] = System.currentTimeMillis()
+        }
+    }
+
+    fun wasRecentlySwitchedToBackup(uri: String, windowMs: Long = 2500L): Boolean {
+        if (uri.isBlank()) return false
+        val switchedAt = recentBackupSwitchAtMs[uri] ?: return false
+        val within = (System.currentTimeMillis() - switchedAt) <= windowMs
+        if (!within) {
+            recentBackupSwitchAtMs.remove(uri)
+        }
+        return within
+    }
+
     fun clear(currentUri: String) {
         backupUrlsByMediaUri.remove(currentUri)
+        recentBackupSwitchAtMs.remove(currentUri)
     }
 
     fun clearAll() {
         backupUrlsByMediaUri.clear()
+        recentBackupSwitchAtMs.clear()
     }
 }
