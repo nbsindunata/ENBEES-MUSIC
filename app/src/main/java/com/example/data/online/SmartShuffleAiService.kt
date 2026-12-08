@@ -84,6 +84,7 @@ class SmartShuffleAiService {
     private val queuedRecommendations = ArrayDeque<AiTrackRecommendation>()
     private var activeDetectedGenre: String? = null
     private var activeDetectedLanguage: String? = null
+    private var activeAnchorKey: String? = null
     private val roundCounter = AtomicInteger(0)
 
     fun resetSession() {
@@ -91,6 +92,7 @@ class SmartShuffleAiService {
             queuedRecommendations.clear()
             activeDetectedGenre = null
             activeDetectedLanguage = null
+            activeAnchorKey = null
         }
     }
 
@@ -106,8 +108,12 @@ class SmartShuffleAiService {
         }
     }
 
-    fun peekCachedSessionPlan(excludedTitlesAndArtists: Set<String>): SmartShuffleAiPlan? {
+    fun peekCachedSessionPlan(
+        anchorKey: String,
+        excludedTitlesAndArtists: Set<String>
+    ): SmartShuffleAiPlan? {
         synchronized(lock) {
+            if (activeAnchorKey != null && activeAnchorKey != anchorKey) return null
             val genre = activeDetectedGenre ?: return null
             val language = activeDetectedLanguage ?: return null
             val remaining = queuedRecommendations.filterNot { rec ->
@@ -127,49 +133,70 @@ class SmartShuffleAiService {
         seedTrack: TrackEntity,
         recentlyPlayedTitles: List<String>,
         excludedCoreTitles: Set<String>,
-        useCachedPoolIfAvailable: Boolean = true
+        useCachedPoolIfAvailable: Boolean = true,
+        playlistSeedTracks: List<TrackEntity> = emptyList()
     ): Result<SmartShuffleAiPlan> {
+        val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(seedTrack.title).ifBlank { seedTrack.title.trim() }
+        val cleanArtist = OnlineMusicRepository.cleanRawArtist(seedTrack.artist).ifBlank { seedTrack.artist.trim() }
+        val anchorKey = "${seedTrack.stableId}|${playlistSeedTracks.take(3).joinToString(",") { it.stableId }}"
+
         if (useCachedPoolIfAvailable) {
-            peekCachedSessionPlan(excludedCoreTitles)?.let { cached ->
+            peekCachedSessionPlan(anchorKey, excludedCoreTitles)?.let { cached ->
                 return Result.success(cached)
             }
         }
 
-        val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(seedTrack.title).ifBlank { seedTrack.title.trim() }
-        val cleanArtist = OnlineMusicRepository.cleanRawArtist(seedTrack.artist).ifBlank { seedTrack.artist.trim() }
         val round = roundCounter.incrementAndGet()
 
         val recentExclusionLines = recentlyPlayedTitles
             .filter { it.isNotBlank() }
             .distinct()
-            .take(45)
+            .take(50)
             .joinToString("\n") { "- $it" }
 
+        val playlistContextLines = playlistSeedTracks
+            .filter { it.stableId != seedTrack.stableId }
+            .distinctBy { it.stableId }
+            .take(5)
+            .mapNotNull { t ->
+                val tTitle = OnlineMusicRepository.cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
+                val tArtist = OnlineMusicRepository.cleanRawArtist(t.artist)
+                if (tTitle.isBlank()) null
+                else if (tArtist.isNotBlank()) "- $tTitle by $tArtist"
+                else "- $tTitle"
+            }
+            .joinToString("\n")
+
         val prompt = buildString {
-            appendLine("You are an expert musicologist and radio DJ for Enbees Music.")
-            appendLine("Analyze the seed song below and recommend 8 real, widely available songs for continuous all-day Smart Shuffle playback.")
+            appendLine("You are Spotify's Smart Shuffle & Song Radio music curator for Enbees Music.")
+            appendLine("Your job is to pick 8 seamless, cohesive follow-up tracks so the user gets a true Spotify Smart Shuffle experience — never abrupt genre jumps, never random mismatches.")
             appendLine()
-            appendLine("Seed Song:")
+            appendLine("Primary Anchor Song (Do NOT drift away from this vibe):")
             appendLine("- Title: $cleanTitle")
             appendLine("- Artist: ${cleanArtist.ifBlank { "Unknown" }}")
             if (seedTrack.album.isNotBlank()) {
                 appendLine("- Album/Context: ${seedTrack.album}")
             }
-            if (activeDetectedLanguage != null && activeDetectedGenre != null && useCachedPoolIfAvailable) {
-                appendLine("- Ongoing Session Language: $activeDetectedLanguage")
-                appendLine("- Ongoing Session Genre: $activeDetectedGenre")
+            if (playlistContextLines.isNotBlank()) {
+                appendLine()
+                appendLine("Playlist Context Tracks (keep the radio cohesive with this playlist's overall sound):")
+                appendLine(playlistContextLines)
             }
-            appendLine("- Session Exploration Round: $round")
+            if (activeAnchorKey == anchorKey && activeDetectedLanguage != null && activeDetectedGenre != null && useCachedPoolIfAvailable) {
+                appendLine("- Locked Session Language: $activeDetectedLanguage")
+                appendLine("- Locked Session Genre & Mood: $activeDetectedGenre")
+            }
+            appendLine("- Continuous Radio Round: $round")
             appendLine()
-            appendLine("Strict Rules:")
-            appendLine("1. Identify the exact primary vocal language of the seed song (e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental if no vocals).")
-            appendLine("2. Identify the exact primary music genre & sub-vibe of the seed song.")
-            appendLine("3. EVERY SINGLE ONE of the 8 recommended songs MUST have the EXACT SAME vocal language as detectedLanguage (do NOT mix Indonesian with English, or Japanese with English, etc.) AND belong to the same/closely matching genre.")
-            appendLine("4. Recommend real, well-known playable songs by varied artists in that language + genre so a listener can play nonstop all day without repetition.")
-            appendLine("5. Do NOT include the seed song itself, covers/remixes of the seed song, or any song from the excluded list below.")
+            appendLine("Strict Spotify Smart Shuffle Rules:")
+            appendLine("1. Accurately identify detectedLanguage (primary vocal language of the anchor song, e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental) and detectedGenre (specific subgenre + mood/tempo, e.g., 'Indonesian Acoustic Pop Ballad', 'Indie Folk Pop', 'Modern R&B Soul').")
+            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, mood, energy level, tempo, and vocal style.")
+            appendLine("3. Order the 8 recommendations from closest immediate Spotify Song Radio matches (#1-#4: artists & tracks fans of the anchor song play right next to it) to fresh-but-cohesive neighbors (#5-#8), across varied artists (max 2 songs by the anchor artist).")
+            appendLine("4. Use exact, clean official studio song titles & artist names so live music search finds the real studio audio cleanly. Avoid mashups, slowed/reverb edits, nightcore, DJ remixes, or karaoke unless the anchor song itself is one.")
+            appendLine("5. NEVER include the anchor song, live/acoustic duplicates of excluded tracks, or anything from the Excluded list below.")
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()
-                appendLine("Excluded Recently Played Songs:")
+                appendLine("Excluded Recently Played / Queued Songs:")
                 appendLine(recentExclusionLines)
             }
         }
@@ -197,6 +224,7 @@ class SmartShuffleAiService {
 
             val finalPlan = parsed.copy(recommendations = filteredRecs)
             synchronized(lock) {
+                activeAnchorKey = anchorKey
                 if (finalPlan.detectedGenre.isNotBlank()) {
                     activeDetectedGenre = finalPlan.detectedGenre
                 }

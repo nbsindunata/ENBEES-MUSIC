@@ -460,19 +460,23 @@ class OnlineMusicRepository(
         finishedTrack: TrackEntity,
         recentlyPlayedTracks: List<TrackEntity> = emptyList(),
         extraExcludedStableIds: Set<String> = emptySet(),
-        useCachedAiPool: Boolean = true
+        useCachedAiPool: Boolean = true,
+        anchorTrack: TrackEntity = finishedTrack,
+        playlistSeedTracks: List<TrackEntity> = emptyList()
     ): SmartShuffleOutcome = withContext(Dispatchers.IO) {
         val excludedStableIds = buildSet {
             addAll(extraExcludedStableIds)
             recentlyPlayedTracks.forEach { add(it.stableId) }
             add(finishedTrack.stableId)
+            add(anchorTrack.stableId)
         }
         val excludedCoreTitles = buildSet {
             addAll(extractCoreTrackTitles(finishedTrack))
+            addAll(extractCoreTrackTitles(anchorTrack))
             recentlyPlayedTracks.forEach { addAll(extractCoreTrackTitles(it)) }
         }
         val recentTitleArtistList = recentlyPlayedTracks
-            .take(45)
+            .take(50)
             .mapNotNull { t ->
                 val titlePart = cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
                 val artistPart = cleanRawArtist(t.artist)
@@ -487,10 +491,11 @@ class OnlineMusicRepository(
 
         val aiPlanResult = runCatching {
             smartShuffleAiService.getSmartShufflePlan(
-                seedTrack = finishedTrack,
+                seedTrack = anchorTrack,
                 recentlyPlayedTitles = recentTitleArtistList,
                 excludedCoreTitles = excludedCoreTitles,
-                useCachedPoolIfAvailable = useCachedAiPool
+                useCachedPoolIfAvailable = useCachedAiPool,
+                playlistSeedTracks = playlistSeedTracks
             )
         }.getOrElse { Result.failure(it) }
 
@@ -506,10 +511,16 @@ class OnlineMusicRepository(
             aiGenreHint = aiPlan.detectedGenre.takeIf { it.isNotBlank() }
             val expectedLanguage = TrackLanguage.fromLabel(aiLanguageHint)
                 .takeIf { it != TrackLanguage.UNKNOWN }
-                ?: detectTrackLanguageHint(finishedTrack)
+                ?: detectTrackLanguageHint(anchorTrack)
 
-            val aiCandidates = aiPlan.recommendations.shuffled().take(5)
-            for (rec in aiCandidates) {
+            // Spotify Radio feel: keep immediate sonic neighbors near the front with gentle variety among top 4
+            val orderedRecs = if (aiPlan.recommendations.size > 4) {
+                aiPlan.recommendations.take(4).shuffled() + aiPlan.recommendations.drop(4)
+            } else {
+                aiPlan.recommendations.shuffled()
+            }
+
+            for (rec in orderedRecs.take(6)) {
                 smartShuffleAiService.markRecommendationUsed(rec.title, rec.artist)
                 val query = listOf(rec.artist, rec.title).filter { it.isNotBlank() }.joinToString(" ").trim()
                 if (query.isBlank()) continue
@@ -524,19 +535,31 @@ class OnlineMusicRepository(
                     recentlyPlayedStableIds = excludedStableIds,
                     recentlyPlayedCoreTitles = excludedCoreTitles,
                     expectedLanguage = expectedLanguage
-                )
+                ).filter { cand ->
+                    isAcceptableAiSearchMatch(
+                        recTitle = rec.title,
+                        recArtist = rec.artist,
+                        candidate = cand,
+                        anchorTrack = anchorTrack
+                    )
+                }
+
+                if (filtered.isEmpty()) continue
 
                 val recTitleTokens = tokenizeForMatch(rec.title)
                 val recArtistTokens = tokenizeForMatch(rec.artist)
                 val rankedMatches = filtered.sortedByDescending { cand ->
-                    val tScore = tokenOverlapScore(recTitleTokens, tokenizeForMatch(cand.title))
+                    val tScore = tokenOverlapScore(recTitleTokens, tokenizeForMatch(cleanRawTrackTitle(cand.title)))
                     val aScore = if (recArtistTokens.isNotEmpty()) {
-                        tokenOverlapScore(recArtistTokens, tokenizeForMatch(cand.artist))
+                        maxOf(
+                            tokenOverlapScore(recArtistTokens, tokenizeForMatch(cand.artist)),
+                            tokenOverlapScore(recArtistTokens, tokenizeForMatch(cand.title))
+                        )
                     } else 0.0
                     val langBonus = if (expectedLanguage != TrackLanguage.UNKNOWN &&
                         detectTrackLanguageHint(cand) == expectedLanguage
                     ) 0.6 else 0.0
-                    (tScore * 2.5) + (aScore * 1.4) + langBonus
+                    (tScore * 2.8) + (aScore * 1.6) + langBonus
                 }
 
                 for (candidate in rankedMatches.take(2)) {
@@ -560,49 +583,36 @@ class OnlineMusicRepository(
             }
         }
 
-        // Heuristic fallback across live catalogs keeping language & genre aligned
-        val cleanArtist = cleanRawArtist(finishedTrack.artist)
-        val cleanTitle = cleanRawTrackTitle(finishedTrack.title)
+        // Heuristic fallback anchored on original anchorTrack keeping language & genre aligned
+        val cleanArtist = cleanRawArtist(anchorTrack.artist)
+        val cleanTitle = cleanRawTrackTitle(anchorTrack.title)
         val detectedLang = TrackLanguage.fromLabel(aiLanguageHint)
             .takeIf { it != TrackLanguage.UNKNOWN }
-            ?: detectTrackLanguageHint(finishedTrack)
-        val genreHint = aiGenreHint ?: detectGenreForTrack(finishedTrack, cleanArtist, cleanTitle)
+            ?: detectTrackLanguageHint(anchorTrack)
+        val genreHint = aiGenreHint ?: detectGenreForTrack(anchorTrack, cleanArtist, cleanTitle)
 
         val langQueryPrefix = detectedLang.queryKeyword
         val genreQueries = buildList {
+            if (cleanArtist.isNotBlank()) {
+                add("$cleanArtist popular songs")
+                add("$cleanArtist")
+            }
             if (!genreHint.isNullOrBlank() && langQueryPrefix.isNotBlank()) {
                 add("$langQueryPrefix $genreHint songs")
                 add("$genreHint $langQueryPrefix music")
-                add("best $langQueryPrefix $genreHint hits")
             }
             if (!genreHint.isNullOrBlank()) {
                 add("$genreHint songs")
-                add("best $genreHint music")
-                if (cleanArtist.isNotBlank()) {
-                    add("$cleanArtist $genreHint")
-                }
-            }
-            if (cleanArtist.isNotBlank() && langQueryPrefix.isNotBlank()) {
-                add("$cleanArtist $langQueryPrefix songs")
-            }
-            if (cleanArtist.isNotBlank()) {
-                add(cleanArtist)
             }
             if (cleanTitle.isNotBlank()) {
                 add(cleanTitle)
             }
         }.distinct()
 
-        val prioritizedQueries = if (!genreHint.isNullOrBlank()) {
-            genreQueries.take(4).shuffled() + genreQueries.drop(4)
-        } else {
-            genreQueries
-        }
-
         val collectedPool = mutableListOf<TrackEntity>()
         val seenIds = mutableSetOf<String>()
 
-        for (query in prioritizedQueries.take(3)) {
+        for (query in genreQueries.take(3)) {
             val bundle = withTimeoutOrNull(4200L) {
                 searchUnified(query).getOrNull()
             } ?: continue
@@ -622,7 +632,21 @@ class OnlineMusicRepository(
             if (collectedPool.size >= 10) break
         }
 
-        val randomizedCandidates = collectedPool.shuffled().take(8)
+        val anchorArtistTokens = tokenizeForMatch(cleanArtist)
+        val prioritizedPool = collectedPool.sortedByDescending { cand ->
+            val artistBonus = if (anchorArtistTokens.isNotEmpty()) {
+                tokenOverlapScore(anchorArtistTokens, tokenizeForMatch("${cand.artist} ${cand.title}"))
+            } else 0.0
+            val langBonus = if (detectedLang != TrackLanguage.UNKNOWN && detectTrackLanguageHint(cand) == detectedLang) 1.0 else 0.0
+            artistBonus * 2.0 + langBonus
+        }
+
+        val randomizedCandidates = if (prioritizedPool.size > 4) {
+            prioritizedPool.take(4).shuffled() + prioritizedPool.drop(4).take(4)
+        } else {
+            prioritizedPool.shuffled()
+        }
+
         for (candidate in randomizedCandidates) {
             val resolved = withTimeoutOrNull(5000L) {
                 resolveSingleTrack(candidate)
@@ -784,6 +808,10 @@ class OnlineMusicRepository(
             }
         }
         return bestMatch
+    }
+
+    suspend fun resolveTrackForDownload(track: TrackEntity): Result<TrackEntity> = withContext(Dispatchers.IO) {
+        resolveSingleTrackResult(track)
     }
 
     private suspend fun resolveSingleTrack(track: TrackEntity): TrackEntity? {
@@ -4197,6 +4225,50 @@ class OnlineMusicRepository(
             return filtered.sortedByDescending { cand ->
                 if (detectTrackLanguageHint(cand) == expectedLanguage) 1 else 0
             }
+        }
+
+        private val UNWANTED_SMART_SHUFFLE_TAGS = listOf(
+            "slowed", "reverb", "nightcore", "8d audio", "karaoke", "sped up",
+            "chipmunk", "reaction", "tutorial", "full album", "mashup",
+            "megamix", "1 hour", "breakbeat", "koplo remix", "dj remix"
+        )
+
+        fun isAcceptableAiSearchMatch(
+            recTitle: String,
+            recArtist: String,
+            candidate: TrackEntity,
+            anchorTrack: TrackEntity
+        ): Boolean {
+            val cleanRecTitle = cleanRawTrackTitle(recTitle).lowercase().trim()
+            val cleanCandTitle = cleanRawTrackTitle(candidate.title).lowercase().trim()
+            if (cleanRecTitle.isBlank() || cleanCandTitle.isBlank()) return false
+
+            val anchorLower = "${anchorTrack.title} ${recTitle}".lowercase()
+            val candLower = "${candidate.title} ${candidate.album}".lowercase()
+            if (UNWANTED_SMART_SHUFFLE_TAGS.any { tag -> candLower.contains(tag) && !anchorLower.contains(tag) }) {
+                return false
+            }
+
+            val recTitleTokens = tokenizeForMatch(cleanRecTitle)
+            val candTitleTokens = tokenizeForMatch(cleanCandTitle)
+            val titleOverlap = tokenOverlapScore(recTitleTokens, candTitleTokens)
+            val titleSubstringMatch = (cleanRecTitle.length >= 4 && cleanCandTitle.contains(cleanRecTitle)) ||
+                (cleanCandTitle.length >= 4 && cleanRecTitle.contains(cleanCandTitle))
+
+            if (titleOverlap < 0.50 && !titleSubstringMatch) {
+                return false
+            }
+
+            val cleanRecArtist = cleanRawArtist(recArtist).lowercase().trim()
+            val recArtistTokens = tokenizeForMatch(cleanRecArtist)
+            if (recArtistTokens.isNotEmpty() && titleOverlap < 0.85) {
+                val candCombinedTokens = tokenizeForMatch("${candidate.artist} ${candidate.title}")
+                val artistOverlap = tokenOverlapScore(recArtistTokens, candCombinedTokens)
+                if (artistOverlap < 0.34) {
+                    return false
+                }
+            }
+            return true
         }
 
         fun parseYouTubeSuggestResponse(rawBody: String): List<String> {

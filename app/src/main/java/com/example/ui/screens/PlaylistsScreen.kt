@@ -90,6 +90,8 @@ fun PlaylistsScreen(
     val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
     val mostPlayedTracks by viewModel.mostPlayedTracks.collectAsStateWithLifecycle()
     val recentTracks by viewModel.recentlyAddedTracks.collectAsStateWithLifecycle()
+    val downloadingProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
+    val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
 
     var selectedSmartType by remember { mutableStateOf<SmartPlaylistType?>(null) }
     var selectedCustomPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
@@ -136,7 +138,10 @@ fun PlaylistsScreen(
             onAddToPlaylist = onAddToPlaylist,
             onShowDetails = onShowDetails,
             onEditTags = onEditTags,
-            onRemoveFromPlaylist = {}
+            onRemoveFromPlaylist = {},
+            downloadingProgress = downloadingProgress,
+            downloadedTrackIds = downloadedTrackIds,
+            onDownloadTrack = viewModel::downloadOnlineTrack
         )
         return
     }
@@ -159,7 +164,10 @@ fun PlaylistsScreen(
             onAddToPlaylist = onAddToPlaylist,
             onShowDetails = onShowDetails,
             onEditTags = onEditTags,
-            onRemoveFromPlaylist = { track -> viewModel.removeTrackFromPlaylist(pl.id, track.stableId) }
+            onRemoveFromPlaylist = { track -> viewModel.removeTrackFromPlaylist(pl.id, track.stableId) },
+            downloadingProgress = downloadingProgress,
+            downloadedTrackIds = downloadedTrackIds,
+            onDownloadTrack = viewModel::downloadOnlineTrack
         )
         return
     }
@@ -492,7 +500,10 @@ private fun PlaylistDetailContent(
     onAddToPlaylist: (TrackEntity) -> Unit,
     onShowDetails: (TrackEntity) -> Unit,
     onEditTags: (TrackEntity) -> Unit,
-    onRemoveFromPlaylist: (TrackEntity) -> Unit
+    onRemoveFromPlaylist: (TrackEntity) -> Unit,
+    downloadingProgress: Map<String, Int> = emptyMap(),
+    downloadedTrackIds: Set<String> = emptySet(),
+    onDownloadTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     Column(
@@ -588,7 +599,10 @@ private fun PlaylistDetailContent(
                             onShowDetails = { onShowDetails(track) },
                             subtitleOverride = playedHint,
                             modifier = Modifier.weight(1f),
-                            onEditTags = { onEditTags(track) }
+                            onEditTags = { onEditTags(track) },
+                            downloadProgress = downloadingProgress[track.stableId],
+                            isDownloaded = track.stableId in downloadedTrackIds,
+                            onDownloadClick = if (track.isOnlineStream) { { onDownloadTrack(track) } } else null
                         )
                         if (isRemovable) {
                             IconButton(onClick = { onRemoveFromPlaylist(track) }) {

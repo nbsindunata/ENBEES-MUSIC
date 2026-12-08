@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -147,7 +148,10 @@ fun LibraryScreen(
     onSaveOnlinePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit = { _, _ -> },
     onlineSuggestions: List<String> = emptyList(),
     onSelectOnlineSuggestion: (String) -> Unit = {},
-    smartShuffleEnabled: Boolean = true
+    smartShuffleEnabled: Boolean = true,
+    downloadingTrackProgress: Map<String, Int> = emptyMap(),
+    downloadedTrackIds: Set<String> = emptySet(),
+    onDownloadOnlineTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -366,7 +370,10 @@ fun LibraryScreen(
                 onSavePlaylist = onSaveOnlinePlaylist,
                 suggestions = onlineSuggestions,
                 onSelectSuggestion = onSelectOnlineSuggestion,
-                smartShuffleEnabled = smartShuffleEnabled
+                smartShuffleEnabled = smartShuffleEnabled,
+                downloadingTrackProgress = downloadingTrackProgress,
+                downloadedTrackIds = downloadedTrackIds,
+                onDownloadTrack = onDownloadOnlineTrack
             )
             return@Column
         }
@@ -852,7 +859,10 @@ private fun OnlineMusicPane(
     onSavePlaylist: (OnlinePlaylistSuggestion, List<TrackEntity>) -> Unit,
     suggestions: List<String>,
     onSelectSuggestion: (String) -> Unit,
-    smartShuffleEnabled: Boolean
+    smartShuffleEnabled: Boolean,
+    downloadingTrackProgress: Map<String, Int>,
+    downloadedTrackIds: Set<String>,
+    onDownloadTrack: (TrackEntity) -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -1182,7 +1192,10 @@ private fun OnlineMusicPane(
                                 onAddToPlaylist = { onAddToPlaylist(track) },
                                 onShowDetails = { onShowDetails(track) },
                                 isOnlineStream = true,
-                                isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId
+                                isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId,
+                                downloadProgress = downloadingTrackProgress[track.stableId],
+                                isDownloaded = track.stableId in downloadedTrackIds,
+                                onDownloadClick = { onDownloadTrack(track) }
                             )
                         }
                     }
@@ -1222,7 +1235,10 @@ private fun OnlineMusicPane(
                 },
                 onToggleFavorite = onToggleFavorite,
                 onAddToPlaylist = onAddToPlaylist,
-                onShowDetails = onShowDetails
+                onShowDetails = onShowDetails,
+                downloadingTrackProgress = downloadingTrackProgress,
+                downloadedTrackIds = downloadedTrackIds,
+                onDownloadTrack = onDownloadTrack
             )
         }
     }
@@ -1354,7 +1370,10 @@ private fun OnlinePlaylistBottomSheetContent(
     onPlayTrack: (TrackEntity) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onAddToPlaylist: (TrackEntity) -> Unit,
-    onShowDetails: (TrackEntity) -> Unit
+    onShowDetails: (TrackEntity) -> Unit,
+    downloadingTrackProgress: Map<String, Int>,
+    downloadedTrackIds: Set<String>,
+    onDownloadTrack: (TrackEntity) -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -1363,6 +1382,7 @@ private fun OnlinePlaylistBottomSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1539,7 +1559,10 @@ private fun OnlinePlaylistBottomSheetContent(
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         onShowDetails = { onShowDetails(track) },
                         isOnlineStream = true,
-                        isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId
+                        isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId,
+                        downloadProgress = downloadingTrackProgress[track.stableId],
+                        isDownloaded = track.stableId in downloadedTrackIds,
+                        onDownloadClick = { onDownloadTrack(track) }
                     )
                 }
             }

@@ -91,6 +91,11 @@ data class AppStrings(
     val autoPlaySimilarHint: String,
     val selfHealingStreamHint: String,
     val smartShuffleLabel: String = "Smart Shuffle",
+    val downloadOffline: String = "Download",
+    val downloadedOffline: String = "Saved Offline",
+    val downloadingProgressFormat: String = "Downloading %d%%",
+    val downloadCompleteFormat: String = "Saved to Music/Enbees Music: %s",
+    val downloadFailedFormat: String = "Download failed: %s",
     // Playlists
     val playlistsTitle: String,
     val playlistsSubtitle: String,

@@ -26,7 +26,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -192,7 +194,10 @@ fun TrackRowItem(
     onEditTags: (() -> Unit)? = null,
     onRemoveFromList: (() -> Unit)? = null,
     isOnlineStream: Boolean = track.isOnlineStream,
-    isResolvingStream: Boolean = false
+    isResolvingStream: Boolean = false,
+    downloadProgress: Int? = null,
+    isDownloaded: Boolean = false,
+    onDownloadClick: (() -> Unit)? = null
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -355,6 +360,30 @@ fun TrackRowItem(
                 )
             }
 
+            // Online download button for saving tracks to Music/Enbees Music
+            if (isOnlineStream && onDownloadClick != null) {
+                IconButton(
+                    onClick = { if (downloadProgress == null) onDownloadClick() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("download_track_${track.stableId.hashCode()}")
+                ) {
+                    if (downloadProgress != null) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = accents.goldAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                            contentDescription = if (isDownloaded) strings.downloadedOffline else strings.downloadOffline,
+                            tint = if (isDownloaded) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
@@ -370,6 +399,32 @@ fun TrackRowItem(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
+                    if (isOnlineStream && onDownloadClick != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when {
+                                        downloadProgress != null && downloadProgress >= 0 ->
+                                            String.format(strings.downloadingProgressFormat, downloadProgress)
+                                        downloadProgress != null -> strings.downloadOffline
+                                        isDownloaded -> strings.downloadedOffline
+                                        else -> strings.downloadOffline
+                                    }
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                                    contentDescription = null,
+                                    tint = if (isDownloaded) accents.goldAccent else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                if (downloadProgress == null) onDownloadClick()
+                            }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(strings.addToPlaylist) },
                         leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },

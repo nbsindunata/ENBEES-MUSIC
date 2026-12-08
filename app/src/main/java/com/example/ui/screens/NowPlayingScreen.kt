@@ -5,20 +5,26 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,7 +44,9 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -121,7 +129,10 @@ fun NowPlayingScreen(
     onDismissLyricsStatus: () -> Unit,
     onSetSleepTimer: (Int?) -> Unit,
     smartShuffleEnabled: Boolean = true,
-    onToggleSmartShuffle: () -> Unit = {}
+    onToggleSmartShuffle: () -> Unit = {},
+    downloadProgress: Int? = null,
+    isDownloaded: Boolean = false,
+    onDownloadTrack: ((TrackEntity) -> Unit)? = null
 ) {
     BackHandler { onClose() }
 
@@ -170,8 +181,8 @@ fun NowPlayingScreen(
                     )
                 )
             )
-            .statusBarsPadding()
-            .padding(bottom = 18.dp)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(bottom = 12.dp)
     ) {
         Column(
             modifier = Modifier
@@ -241,18 +252,25 @@ fun NowPlayingScreen(
             ) {
                 AnimatedContent(targetState = showLyricsPane, label = "artwork_or_lyrics") { isLyrics ->
                     if (!isLyrics) {
-                        Column(
+                        BoxWithConstraints(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            contentAlignment = Alignment.Center
                         ) {
-                            AlbumArtImage(
-                                track = track,
-                                modifier = Modifier
-                                    .size(280.dp),
-                                cornerRadius = 28.dp
-                            )
-                            Spacer(modifier = Modifier.height(22.dp))
+                            val artSide = (minOf(maxWidth, maxHeight) - 52.dp).coerceIn(150.dp, 280.dp)
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                AlbumArtImage(
+                                    track = track,
+                                    modifier = Modifier
+                                        .size(artSide)
+                                        .sizeIn(maxWidth = 280.dp, maxHeight = 280.dp)
+                                        .aspectRatio(1f),
+                                    cornerRadius = 26.dp
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -341,6 +359,7 @@ fun NowPlayingScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     } else {
                         LyricsCenterPanel(
@@ -528,15 +547,18 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Quick Utility Strip (EQ, Add to Playlist, Smart Shuffle, Sleep Timer)
+            // Quick Utility Strip (EQ, Playlists, Smart Shuffle, Download for Online, Sleep Timer)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = onOpenEqualizer,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Outlined.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -544,8 +566,10 @@ fun NowPlayingScreen(
                 }
                 TextButton(
                     onClick = { onAddToPlaylist(track) },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    modifier = Modifier.testTag("now_playing_add_to_playlist")
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("now_playing_add_to_playlist")
                 ) {
                     Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -553,6 +577,7 @@ fun NowPlayingScreen(
                 }
                 Surface(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onToggleSmartShuffle)
                         .testTag("now_playing_smart_shuffle_button"),
@@ -564,7 +589,7 @@ fun NowPlayingScreen(
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -582,9 +607,63 @@ fun NowPlayingScreen(
                         )
                     }
                 }
+                if (isOnlineTrack && onDownloadTrack != null) {
+                    val isBusy = downloadProgress != null
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(enabled = !isBusy) { onDownloadTrack(track) }
+                            .testTag("now_playing_download_button"),
+                        shape = RoundedCornerShape(50),
+                        color = if (isDownloaded) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (isDownloaded || isBusy) accents.goldAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = accents.goldAccent
+                                )
+                                Text(
+                                    text = if (downloadProgress != null && downloadProgress >= 0) {
+                                        String.format(strings.downloadingProgressFormat, downloadProgress)
+                                    } else {
+                                        strings.downloadOffline
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accents.goldSoft,
+                                    maxLines = 1
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                                    contentDescription = strings.downloadOffline,
+                                    tint = if (isDownloaded) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isDownloaded) strings.downloadedOffline else strings.downloadOffline,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isDownloaded) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
                 TextButton(
                     onClick = { showSleepTimerDialog = true },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
