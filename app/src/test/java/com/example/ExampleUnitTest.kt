@@ -1000,4 +1000,118 @@ class ExampleUnitTest {
         )
         assertEquals(listOf(indoCandidate), filtered)
     }
+
+    @Test
+    fun onlineTrackDownloader_sanitizesFilenamesDetectsFormatsAndParsesHls() {
+        val cleaned = com.example.data.online.OnlineTrackDownloader.sanitizeFileName(
+            artist = "Tulus / Official",
+            title = "Hati-Hati di Jalan (Official Video) [HD]",
+            extension = "mp3"
+        )
+        assertEquals("Tulus Official - Hati-Hati di Jalan.mp3", cleaned)
+
+        val noDupArtist = com.example.data.online.OnlineTrackDownloader.sanitizeFileName(
+            artist = "Dewa 19",
+            title = "Dewa 19 - Kangen",
+            extension = "flac"
+        )
+        assertEquals("Dewa 19 - Kangen.flac", noDupArtist)
+
+        val flacMeta = com.example.data.online.OnlineTrackDownloader.resolveAudioFormatMeta(
+            streamUrl = "https://cdn.example.com/track/song_master.flac?token=abc",
+            contentType = "application/octet-stream",
+            track = TrackEntity(uriString = "u", title = "Song", artist = "A", album = "B")
+        )
+        assertEquals("flac", flacMeta.extension)
+        assertEquals("audio/flac", flacMeta.mimeType)
+        assertEquals("FLAC", flacMeta.formatLabel)
+
+        val mp3Meta = com.example.data.online.OnlineTrackDownloader.resolveAudioFormatMeta(
+            streamUrl = "https://cdn.example.com/stream?id=42",
+            contentType = "audio/mpeg",
+            track = TrackEntity(uriString = "u", title = "Song", artist = "A", album = "B")
+        )
+        assertEquals("mp3", mp3Meta.extension)
+        assertEquals("MP3", mp3Meta.formatLabel)
+
+        val m3u8 = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init/audio_init.mp4"
+            #EXTINF:4.0,
+            seg_001.m4s
+            #EXTINF:4.0,
+            https://cdn.example.com/hls/seg_002.m4s
+        """.trimIndent()
+        val parsed = com.example.data.online.OnlineTrackDownloader.parseM3u8Playlist(
+            playlistUrl = "https://cdn.example.com/hls/media.m3u8",
+            content = m3u8
+        )
+        assertEquals("https://cdn.example.com/hls/init/audio_init.mp4", parsed.initSegmentUrl)
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/hls/seg_001.m4s",
+                "https://cdn.example.com/hls/seg_002.m4s"
+            ),
+            parsed.segmentUrls
+        )
+    }
+
+    @Test
+    fun smartShuffle_isAcceptableAiSearchMatch_filtersUnrelatedAndRemixes() {
+        val anchor = TrackEntity(
+            uriString = "enbees://youtube/anchor1",
+            title = "Monokrom",
+            artist = "Tulus",
+            album = "Monokrom",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val validYoutubeHit = TrackEntity(
+            uriString = "enbees://youtube/hit1",
+            title = "Fiersa Besari - Celengan Rindu (Official Lyric Video)",
+            artist = "Fiersa Besari",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val wrongSongSameArtistOrVibe = TrackEntity(
+            uriString = "enbees://youtube/wrong1",
+            title = "Tutorial Gitar Pemula Kunci Dasar",
+            artist = "Channel Lain",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val slowedRemix = TrackEntity(
+            uriString = "enbees://youtube/slowed1",
+            title = "Celengan Rindu (Slowed + Reverb Nightcore)",
+            artist = "Fiersa Besari",
+            album = "Remix",
+            folderName = "ONLINE:YOUTUBE"
+        )
+
+        assertTrue(
+            OnlineMusicRepository.isAcceptableAiSearchMatch(
+                recTitle = "Celengan Rindu",
+                recArtist = "Fiersa Besari",
+                candidate = validYoutubeHit,
+                anchorTrack = anchor
+            )
+        )
+        assertFalse(
+            OnlineMusicRepository.isAcceptableAiSearchMatch(
+                recTitle = "Celengan Rindu",
+                recArtist = "Fiersa Besari",
+                candidate = wrongSongSameArtistOrVibe,
+                anchorTrack = anchor
+            )
+        )
+        assertFalse(
+            OnlineMusicRepository.isAcceptableAiSearchMatch(
+                recTitle = "Celengan Rindu",
+                recArtist = "Fiersa Besari",
+                candidate = slowedRemix,
+                anchorTrack = anchor
+            )
+        )
+    }
 }
+

@@ -24,6 +24,7 @@ import com.example.data.online.GoogleAccountState
 import com.example.data.online.GoogleAuthManager
 import com.example.data.online.OnlineMusicRepository
 import com.example.data.online.OnlinePlaylistSuggestion
+import com.example.data.online.OnlineTrackDownloader
 import com.example.data.online.SmartShuffleSelectionResult
 import com.example.data.online.YouTubeStreamRepository
 import com.example.data.scanner.MusicLibraryScanner
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -121,11 +123,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = MusicLibraryScanner(application, trackDao)
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
     private val onlineMusicRepository = OnlineMusicRepository(application)
+    private val trackDownloader = OnlineTrackDownloader(application, onlineMusicRepository)
     val googleAuthManager = GoogleAuthManager(application)
 
     private var autoPlaySimilarJob: Job? = null
     private var smartShuffleLookaheadJob: Job? = null
     private var streamHealingJob: Job? = null
+    private var smartShuffleAnchorTrack: TrackEntity? = null
+    private var smartShufflePlaylistSeeds: List<TrackEntity> = emptyList()
     private val smartShuffleSessionExcludedIds = java.util.Collections.synchronizedSet(HashSet<String>())
     private val smartShuffleTrackLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -270,6 +275,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _downloadingTrackProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val downloadingTrackProgress: StateFlow<Map<String, Int>> = _downloadingTrackProgress.asStateFlow()
+
+    private val _completedDownloadedStableIds = MutableStateFlow<Set<String>>(emptySet())
+
+    private val knownOnlineTracks: StateFlow<List<TrackEntity>> = combine(
+        onlineTracks,
+        selectedPlaylistTracks,
+        last100PlayedTracks,
+        likedOnlineTracks
+    ) { searchList, playlistList, historyList, likedList ->
+        (searchList + playlistList + historyList + likedList)
+            .filter { it.isOnlineStream }
+            .distinctBy { it.stableId }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadedTrackIds: StateFlow<Set<String>> = combine(
+        _completedDownloadedStableIds,
+        allTracks,
+        knownOnlineTracks
+    ) { manualIds, localTracks, onlinePool ->
+        val enbeesLocal = localTracks.filter {
+            it.folderName.equals(OnlineTrackDownloader.ENBEES_MUSIC_FOLDER, ignoreCase = true)
+        }
+        if (enbeesLocal.isEmpty()) {
+            manualIds
+        } else {
+            val localKeys = enbeesLocal.mapTo(HashSet()) { buildDownloadMatchKey(it.title, it.artist) }
+            val localTitleOnlyKeys = enbeesLocal
+                .filter { cleanDownloadArtist(it.artist).isBlank() }
+                .mapTo(HashSet()) { cleanDownloadTitle(it.title) }
+            buildSet {
+                addAll(manualIds)
+                for (online in onlinePool) {
+                    val key = buildDownloadMatchKey(online.title, online.artist)
+                    val titleOnly = cleanDownloadTitle(online.title)
+                    if (key in localKeys || (titleOnly.isNotBlank() && titleOnly in localTitleOnlyKeys)) {
+                        add(online.stableId)
+                    }
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val filteredTracks: StateFlow<List<TrackEntity>> = combine(
         allTracks,
         hiResTracks,
@@ -336,9 +385,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun resetSmartShuffleSession() {
         autoPlaySimilarJob?.cancel()
         smartShuffleLookaheadJob?.cancel()
+        smartShuffleAnchorTrack = null
+        smartShufflePlaylistSeeds = emptyList()
         smartShuffleSessionExcludedIds.clear()
         smartShuffleTrackLabels.clear()
         onlineMusicRepository.smartShuffleAiService.resetSession()
+    }
+
+    private fun setSmartShuffleSeedAnchor(track: TrackEntity, queue: List<TrackEntity>) {
+        smartShuffleAnchorTrack = track
+        smartShufflePlaylistSeeds = if (queue.size > 1) {
+            queue.filter { it.stableId != track.stableId }.take(8)
+        } else {
+            emptyList()
+        }
     }
 
     private fun observeSmartShuffleLookahead() {
@@ -363,15 +423,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!trigger.enabled || trigger.repeatMode != Player.REPEAT_MODE_OFF) {
                     return@collectLatest
                 }
-                if (trigger.currentIndex < 0 || trigger.currentIndex != trigger.queueSize - 1) {
+                val remainingAhead = trigger.queueSize - 1 - trigger.currentIndex
+                if (trigger.currentIndex < 0 || remainingAhead >= 2) {
                     return@collectLatest
                 }
-                delay(1300L)
+                delay(450L)
+                // If playing an online playlist, give preResolveQueueJob a moment to append playlist tracks first
+                if (smartShufflePlaylistSeeds.isNotEmpty() && preResolveQueueJob?.isActive == true) {
+                    var waitedMs = 0L
+                    while (preResolveQueueJob?.isActive == true && waitedMs < 2400L) {
+                        delay(250L)
+                        waitedMs += 250L
+                    }
+                }
                 val latestPlayback = playbackState.value
+                val latestRemaining = latestPlayback.queue.size - 1 - latestPlayback.currentIndex
                 if (!preferences.value.smartShuffleEnabled ||
                     latestPlayback.repeatMode != Player.REPEAT_MODE_OFF ||
                     latestPlayback.currentTrack?.stableId != seedTrack.stableId ||
-                    latestPlayback.currentIndex != latestPlayback.queue.lastIndex
+                    latestPlayback.currentIndex < 0 ||
+                    latestRemaining >= 2
                 ) {
                     return@collectLatest
                 }
@@ -379,7 +450,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 smartShuffleLookaheadJob?.cancel()
                 smartShuffleLookaheadJob = launch(Dispatchers.IO) {
                     try {
-                        val nextInfo = resolveNextSmartShuffleCandidate(seedTrack)
+                        val anchor = smartShuffleAnchorTrack ?: seedTrack
+                        val nextInfo = resolveNextSmartShuffleCandidate(
+                            seedTrack = seedTrack,
+                            anchorTrack = anchor,
+                            playlistSeedTracks = smartShufflePlaylistSeeds
+                        )
                         if (nextInfo.aiErrorMessage != null && nextInfo.pickedTrack == null) {
                             withContext(Dispatchers.Main) {
                                 _statusBanner.value = nextInfo.aiErrorMessage
@@ -387,10 +463,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val nextTrack = nextInfo.pickedTrack ?: return@launch
                         val currentNow = playbackState.value
+                        val currentRemaining = currentNow.queue.size - 1 - currentNow.currentIndex
                         if (!preferences.value.smartShuffleEnabled ||
                             currentNow.repeatMode != Player.REPEAT_MODE_OFF ||
                             currentNow.currentTrack?.stableId != seedTrack.stableId ||
-                            currentNow.currentIndex != currentNow.queue.lastIndex
+                            currentNow.currentIndex < 0 ||
+                            currentRemaining >= 2
                         ) {
                             return@launch
                         }
@@ -401,11 +479,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             detectedGenre = nextInfo.detectedGenre
                         )
                         playerController.appendSmartShuffleTrackIfMissing(nextTrack)
-                        if (nextInfo.aiErrorMessage != null) {
-                            withContext(Dispatchers.Main) {
-                                _statusBanner.value = "AI fallback active (${nextInfo.aiErrorMessage})"
-                            }
-                        }
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
@@ -454,13 +527,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val aiErrorMessage: String? = null
     )
 
-    private suspend fun resolveNextSmartShuffleCandidate(seedTrack: TrackEntity): ResolvedSmartShuffleCandidate {
+    private suspend fun resolveNextSmartShuffleCandidate(
+        seedTrack: TrackEntity,
+        anchorTrack: TrackEntity = seedTrack,
+        playlistSeedTracks: List<TrackEntity> = emptyList()
+    ): ResolvedSmartShuffleCandidate {
         val historyTracks = last100PlayedTracks.value
         val currentQueue = playbackState.value.queue
         val combinedRecent = (historyTracks + currentQueue).distinctBy { it.stableId }
         val extraExcluded = buildSet {
             addAll(smartShuffleSessionExcludedIds)
             add(seedTrack.stableId)
+            add(anchorTrack.stableId)
             currentQueue.forEach { add(it.stableId) }
             historyTracks.forEach { add(it.stableId) }
         }
@@ -469,10 +547,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             finishedTrack = seedTrack,
             recentlyPlayedTracks = combinedRecent,
             extraExcludedStableIds = extraExcluded,
-            useCachedAiPool = true
+            useCachedAiPool = true,
+            anchorTrack = anchorTrack,
+            playlistSeedTracks = playlistSeedTracks
         )
         val onlineSelection: SmartShuffleSelectionResult? = outcome.selection
-        val picked = onlineSelection?.track ?: pickLocalSmartShuffleFallback(seedTrack, extraExcluded)
+        val picked = onlineSelection?.track ?: pickLocalSmartShuffleFallback(anchorTrack, extraExcluded)
         val readyTrack = picked?.let {
             val isFav = it.stableId in favoriteStableIds.value
             it.copy(isFavorite = isFav)
@@ -491,7 +571,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoPlaySimilarJob?.cancel()
         autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val nextInfo = resolveNextSmartShuffleCandidate(finishedTrack)
+                val anchor = smartShuffleAnchorTrack ?: finishedTrack
+                val nextInfo = resolveNextSmartShuffleCandidate(
+                    seedTrack = finishedTrack,
+                    anchorTrack = anchor,
+                    playlistSeedTracks = smartShufflePlaylistSeeds
+                )
                 val readyTrack = nextInfo.pickedTrack
                 if (readyTrack != null) {
                     smartShuffleSessionExcludedIds.add(readyTrack.stableId)
@@ -504,11 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.Main) {
                         startControllerQueue(readyTrack, listOf(readyTrack))
                         val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
-                        _statusBanner.value = if (nextInfo.aiErrorMessage != null) {
-                            "${String.format(strings.autoPlaySimilarHint, label)} • AI note: ${nextInfo.aiErrorMessage}"
-                        } else {
-                            String.format(strings.autoPlaySimilarHint, label)
-                        }
+                        _statusBanner.value = String.format(strings.autoPlaySimilarHint, label)
                     }
                 } else if (nextInfo.aiErrorMessage != null) {
                     withContext(Dispatchers.Main) {
@@ -528,7 +609,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 smartShuffleSessionExcludedIds.add(failedTrack.stableId)
-                val nextInfo = resolveNextSmartShuffleCandidate(failedTrack)
+                val anchor = smartShuffleAnchorTrack ?: failedTrack
+                val nextInfo = resolveNextSmartShuffleCandidate(
+                    seedTrack = failedTrack,
+                    anchorTrack = anchor,
+                    playlistSeedTracks = smartShufflePlaylistSeeds
+                )
                 val readyTrack = nextInfo.pickedTrack
                 if (readyTrack != null) {
                     smartShuffleSessionExcludedIds.add(readyTrack.stableId)
@@ -1010,6 +1096,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_resolvingOnlineTrackUri.value != null) return
         resetSmartShuffleSession()
+        setSmartShuffleSeedAnchor(track, queue)
         viewModelScope.launch(Dispatchers.Main) {
             val needsResolution = track.isOnlineStream
             if (needsResolution) {
@@ -1147,8 +1234,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusBanner.value = null
     }
 
+    fun downloadOnlineTrack(track: TrackEntity) {
+        if (!track.isOnlineStream) return
+        val key = track.stableId
+        if (_downloadingTrackProgress.value.containsKey(key)) return
+
+        _downloadingTrackProgress.update { it + (key to 0) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val result = trackDownloader.downloadTrackToDeviceMusic(track) { pct ->
+                    _downloadingTrackProgress.update { it + (key to pct) }
+                }
+                val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+                result.onSuccess { downloaded ->
+                    trackDao.upsertTrack(downloaded.localTrack)
+                    _completedDownloadedStableIds.update { it + key }
+                    if (hasAudioPermission.value) {
+                        runCatching { scanner.syncMediaStoreLibrary() }
+                    }
+                    withContext(Dispatchers.Main) {
+                        _statusBanner.value = String.format(strings.downloadCompleteFormat, downloaded.localTrack.title)
+                    }
+                }.onFailure { err ->
+                    Log.e("MainViewModel", "Download failed for ${track.title}: ${err.message}", err)
+                    val msg = err.localizedMessage ?: "Network error"
+                    withContext(Dispatchers.Main) {
+                        _statusBanner.value = String.format(strings.downloadFailedFormat, msg)
+                    }
+                }
+            } finally {
+                _downloadingTrackProgress.update { it - key }
+            }
+        }
+    }
+
+    private fun cleanDownloadTitle(rawTitle: String): String {
+        return OnlineMusicRepository.cleanRawTrackTitle(rawTitle)
+            .ifBlank { rawTitle }
+            .lowercase()
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun cleanDownloadArtist(rawArtist: String): String {
+        val cleaned = OnlineMusicRepository.cleanRawArtist(rawArtist).trim()
+        return if (cleaned.equals("Artis Online", ignoreCase = true) ||
+            cleaned.equals("Artis Tidak Diketahui", ignoreCase = true)
+        ) {
+            ""
+        } else {
+            cleaned.lowercase().replace(Regex("""\s+"""), " ").trim()
+        }
+    }
+
+    private fun buildDownloadMatchKey(title: String, artist: String): String {
+        return "${cleanDownloadArtist(artist)}|${cleanDownloadTitle(title)}"
+    }
+
     fun playTrack(track: TrackEntity, queue: List<TrackEntity> = filteredTracks.value) {
         resetSmartShuffleSession()
+        setSmartShuffleSeedAnchor(track, queue)
         startControllerQueue(track, queue)
     }
 
@@ -1455,6 +1600,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleSmartShuffle() {
         val next = !preferences.value.smartShuffleEnabled
+        if (next && smartShuffleAnchorTrack == null) {
+            playbackState.value.currentTrack?.let { current ->
+                setSmartShuffleSeedAnchor(current, playbackState.value.queue)
+            }
+        }
         viewModelScope.launch { preferencesRepository.setSmartShuffleEnabled(next) }
     }
 

@@ -419,7 +419,7 @@ class OnlineTrackDownloader(
             var destFile = File(targetDir, fileName)
             if (destFile.exists()) {
                 val base = fileName.substringBeforeLast('.')
-                val ext = fileName.substringAfterLast('.', meta.extension)
+                val ext = fileName.substringAfterLast('.', "m4a")
                 destFile = File(targetDir, "${base}_${System.currentTimeMillis() % 10000}.$ext")
             }
             val os = FileOutputStream(destFile)

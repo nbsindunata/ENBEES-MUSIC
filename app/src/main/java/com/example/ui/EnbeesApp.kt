@@ -161,6 +161,8 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         val isLoadingPlaylistTracks by viewModel.isLoadingPlaylistTracks.collectAsStateWithLifecycle()
         val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
         val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
+        val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
+        val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
         val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
         val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
         val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
@@ -457,7 +459,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary,
                                     onlineSuggestions = onlineSuggestions,
                                     onSelectOnlineSuggestion = viewModel::selectOnlineSuggestion,
-                                    smartShuffleEnabled = preferences.smartShuffleEnabled
+                                    smartShuffleEnabled = preferences.smartShuffleEnabled,
+                                    downloadingTrackProgress = downloadingTrackProgress,
+                                    downloadedTrackIds = downloadedTrackIds,
+                                    onDownloadOnlineTrack = viewModel::downloadOnlineTrack
                                 )
                             }
 
@@ -583,7 +588,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                     onDismissLyricsStatus = viewModel::dismissLyricsStatus,
                     onSetSleepTimer = { viewModel.playerController.setSleepTimerMinutes(it) },
                     smartShuffleEnabled = preferences.smartShuffleEnabled,
-                    onToggleSmartShuffle = viewModel::toggleSmartShuffle
+                    onToggleSmartShuffle = viewModel::toggleSmartShuffle,
+                    downloadProgress = playbackState.currentTrack?.let { downloadingTrackProgress[it.stableId] },
+                    isDownloaded = playbackState.currentTrack?.let { it.stableId in downloadedTrackIds } == true,
+                    onDownloadTrack = viewModel::downloadOnlineTrack
                 )
             }
         }
