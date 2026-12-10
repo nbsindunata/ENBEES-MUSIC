@@ -62,36 +62,43 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
-import com.example.ui.MainViewModel
-import com.example.ui.SmartPlaylistType
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.viewmodel.SmartPlaylistType
+import kotlinx.coroutines.flow.Flow
 
 @Composable
 fun PlaylistsScreen(
-    viewModel: MainViewModel,
+    customPlaylists: List<PlaylistEntity>,
+    last100PlayedTracks: List<TrackEntity>,
+    likedOnlineTracks: List<TrackEntity>,
+    longestTracks: List<TrackEntity>,
+    hiResTracks: List<TrackEntity>,
+    favoriteTracks: List<TrackEntity>,
+    mostPlayedTracks: List<TrackEntity>,
+    recentTracks: List<TrackEntity>,
+    downloadingProgress: Map<String, Int>,
+    downloadedTrackIds: Set<String>,
     currentTrackUri: String?,
+    observePlaylistTracks: (Long) -> Flow<List<TrackEntity>>,
+    observePlaylistTrackCount: (Long) -> Flow<Int>,
+    onPlaySmartPlaylist: (SmartPlaylistType) -> Unit,
+    onPlayCustomPlaylist: (Long) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onDeletePlaylist: (Long) -> Unit,
+    onRemoveFromPlaylist: (Long, String) -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onAddToPlaylist: (TrackEntity) -> Unit,
     onShowDetails: (TrackEntity) -> Unit,
-    onEditTags: (TrackEntity) -> Unit
+    onEditTags: (TrackEntity) -> Unit,
+    onDownloadTrack: (TrackEntity) -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
-    val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
-    val last100PlayedTracks by viewModel.last100PlayedTracks.collectAsStateWithLifecycle()
-    val likedOnlineTracks by viewModel.likedOnlineTracks.collectAsStateWithLifecycle()
-    val longestTracks by viewModel.longestPlayedTracks.collectAsStateWithLifecycle()
-    val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
-    val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
-    val mostPlayedTracks by viewModel.mostPlayedTracks.collectAsStateWithLifecycle()
-    val recentTracks by viewModel.recentlyAddedTracks.collectAsStateWithLifecycle()
-    val downloadingProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
-    val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
 
     var selectedSmartType by remember { mutableStateOf<SmartPlaylistType?>(null) }
     var selectedCustomPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
@@ -140,14 +147,14 @@ fun PlaylistsScreen(
             onRemoveFromPlaylist = {},
             downloadingProgress = downloadingProgress,
             downloadedTrackIds = downloadedTrackIds,
-            onDownloadTrack = viewModel::downloadOnlineTrack
+            onDownloadTrack = onDownloadTrack
         )
         return
     }
 
     if (selectedCustomPlaylist != null) {
         val pl = selectedCustomPlaylist!!
-        val tracks by viewModel.observePlaylistTracks(pl.id)
+        val tracks by observePlaylistTracks(pl.id)
             .collectAsStateWithLifecycle(initialValue = emptyList())
         PlaylistDetailContent(
             title = pl.name,
@@ -162,10 +169,10 @@ fun PlaylistsScreen(
             onAddToPlaylist = onAddToPlaylist,
             onShowDetails = onShowDetails,
             onEditTags = onEditTags,
-            onRemoveFromPlaylist = { track -> viewModel.removeTrackFromPlaylist(pl.id, track.stableId) },
+            onRemoveFromPlaylist = { track -> onRemoveFromPlaylist(pl.id, track.stableId) },
             downloadingProgress = downloadingProgress,
             downloadedTrackIds = downloadedTrackIds,
-            onDownloadTrack = viewModel::downloadOnlineTrack
+            onDownloadTrack = onDownloadTrack
         )
         return
     }
@@ -207,7 +214,6 @@ fun PlaylistsScreen(
             }
         }
 
-        // Smart Auto-Playlists Carousel
         item {
             val smartCards = listOf(
                 Triple(SmartPlaylistType.HISTORY_100, Icons.Outlined.History, last100PlayedTracks.size),
@@ -229,13 +235,12 @@ fun PlaylistsScreen(
                         icon = icon,
                         trackCount = count,
                         onOpen = { selectedSmartType = type },
-                        onPlay = { viewModel.playSmartPlaylist(type) }
+                        onPlay = { onPlaySmartPlaylist(type) }
                     )
                 }
             }
         }
 
-        // Custom Playlists Section Header
         item {
             Row(
                 modifier = Modifier
@@ -285,7 +290,7 @@ fun PlaylistsScreen(
             }
         } else {
             items(customPlaylists, key = { it.id }) { pl ->
-                val count by viewModel.observePlaylistTrackCount(pl.id)
+                val count by observePlaylistTrackCount(pl.id)
                     .collectAsStateWithLifecycle(initialValue = 0)
 
                 Surface(
@@ -331,7 +336,7 @@ fun PlaylistsScreen(
                         }
                         if (count > 0) {
                             IconButton(
-                                onClick = { viewModel.playCustomPlaylist(pl.id) },
+                                onClick = { onPlayCustomPlaylist(pl.id) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("play_custom_playlist_${pl.id}")
@@ -344,7 +349,7 @@ fun PlaylistsScreen(
                             }
                         }
                         IconButton(
-                            onClick = { viewModel.deletePlaylist(pl.id) },
+                            onClick = { onDeletePlaylist(pl.id) },
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
@@ -379,7 +384,7 @@ fun PlaylistsScreen(
                 Button(
                     onClick = {
                         if (name.isNotBlank()) {
-                            viewModel.createPlaylist(name)
+                            onCreatePlaylist(name)
                             showCreateDialog = false
                         }
                     },

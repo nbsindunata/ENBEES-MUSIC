@@ -5,13 +5,15 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcParser
 import com.example.data.online.FailureDiagnosis
-import com.example.data.online.OnlineMusicRepository
-import com.example.data.online.OnlinePlatform
 import com.example.data.online.YouTubeResolutionStrategy
 import com.example.data.online.YouTubeSelfHealingEngine
-import com.example.data.online.YouTubeStreamRepository
-import com.example.player.EnbeesPlayerController
-import com.example.ui.LibrarySortOption
+import com.example.player.AudioPlayerManager
+import com.example.repository.OnlinePlatform
+import com.example.repository.OnlinePlaylistSuggestion
+import com.example.repository.OnlineSearchFilter
+import com.example.repository.OnlineStreamRepository
+import com.example.viewmodel.LibrarySortOption
+import com.example.viewmodel.SmartPlaylistType
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.indonesianStrings
 import com.example.ui.i18n.themeDisplayInfo
@@ -37,40 +39,40 @@ import javax.crypto.spec.SecretKeySpec
 class ExampleUnitTest {
     @Test
     fun youTubeStreamRepository_initializesNewPipeAndParsesUrlsAndErrors() {
-        val repo = YouTubeStreamRepository()
-        repo.ensureInitialized()
+        val repo = OnlineStreamRepository()
+        repo.ensureNewPipeInitialized()
         assertTrue(NewPipe.getDownloader() != null)
         assertEquals("YouTube", ServiceList.YouTube.serviceInfo.name)
 
         assertEquals(
             "dQw4w9WgXcQ",
-            YouTubeStreamRepository.extractVideoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123")
+            OnlineStreamRepository.extractVideoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123")
         )
         assertEquals(
             "dQw4w9WgXcQ",
-            YouTubeStreamRepository.extractVideoIdFromUrl("https://youtu.be/dQw4w9WgXcQ?si=abc")
+            OnlineStreamRepository.extractVideoIdFromUrl("https://youtu.be/dQw4w9WgXcQ?si=abc")
         )
         assertEquals(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            YouTubeStreamRepository.toYouTubeWatchUrl("enbees://youtube/dQw4w9WgXcQ")
+            OnlineStreamRepository.toYouTubeWatchUrl("enbees://youtube/dQw4w9WgXcQ")
         )
 
-        val androidUa = YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=ANDROID")
+        val androidUa = OnlineStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=ANDROID")
         assertTrue(androidUa.contains("com.google.android.youtube"))
 
-        val recaptchaMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+        val recaptchaMsg = OnlineStreamRepository.toFriendlyErrorMessage(
             ReCaptchaException("captcha", "https://youtube.com"),
             isSearch = false
         )
         assertTrue(recaptchaMsg.contains("CAPTCHA", ignoreCase = true))
 
-        val ageMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+        val ageMsg = OnlineStreamRepository.toFriendlyErrorMessage(
             AgeRestrictedContentException("18+"),
             isSearch = false
         )
         assertTrue(ageMsg.contains("usia", ignoreCase = true))
 
-        val ioMsg = YouTubeStreamRepository.toFriendlyErrorMessage(
+        val ioMsg = OnlineStreamRepository.toFriendlyErrorMessage(
             IOException("timeout"),
             isSearch = true
         )
@@ -173,7 +175,7 @@ class ExampleUnitTest {
             isHiRes = true
         )
 
-        val sorted = OnlineMusicRepository.sortByHighestAudioQuality(listOf(mp3Low, aac320, flac16, flacHiRes))
+        val sorted = OnlineStreamRepository.sortByHighestAudioQuality(listOf(mp3Low, aac320, flac16, flacHiRes))
         assertEquals(listOf(flacHiRes, flac16, aac320, mp3Low), sorted)
     }
 
@@ -185,16 +187,16 @@ class ExampleUnitTest {
         cipher.init(Cipher.ENCRYPT_MODE, keySpec)
         val encryptedB64 = Base64.getEncoder().encodeToString(cipher.doFinal(plainUrl.toByteArray(Charsets.UTF_8)))
 
-        val decrypted320 = OnlineMusicRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = true)
+        val decrypted320 = OnlineStreamRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = true)
         assertEquals("https://aac.saavncdn.com/123/sample_track_320.mp4", decrypted320)
 
-        val decrypted160 = OnlineMusicRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = false)
+        val decrypted160 = OnlineStreamRepository.decryptJioSaavnUrl(encryptedB64, prefer320 = false)
         assertEquals("https://aac.saavncdn.com/123/sample_track_160.mp4", decrypted160)
     }
 
     @Test
     fun buildCleanSearchCandidates_parsesArtistDashTitleAndStripsTags() {
-        val candidates = OnlineMusicRepository.buildCleanSearchCandidates(
+        val candidates = OnlineStreamRepository.buildCleanSearchCandidates(
             rawTitle = "01 - Coldplay - Yellow (Official Audio) [HD].flac",
             rawArtist = "Artis Online"
         )
@@ -264,7 +266,7 @@ class ExampleUnitTest {
         val botError = org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException(
             "Got error: \"Sign in to confirm that you're not a bot\""
         )
-        val botMsg = YouTubeStreamRepository.toFriendlyErrorMessage(botError, isSearch = false)
+        val botMsg = OnlineStreamRepository.toFriendlyErrorMessage(botError, isSearch = false)
         assertTrue(
             botMsg.contains("verification", ignoreCase = true) ||
                 botMsg.contains("recovery", ignoreCase = true)
@@ -273,7 +275,7 @@ class ExampleUnitTest {
         val deletedError = org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException(
             "This video is unavailable"
         )
-        val deletedMsg = YouTubeStreamRepository.toFriendlyErrorMessage(deletedError, isSearch = false)
+        val deletedMsg = OnlineStreamRepository.toFriendlyErrorMessage(deletedError, isSearch = false)
         assertTrue(
             deletedMsg.contains("unavailable", ignoreCase = true) ||
                 deletedMsg.contains("removed", ignoreCase = true)
@@ -284,17 +286,17 @@ class ExampleUnitTest {
     fun cleanRawTrackTitle_stripsPipeOfficialAndOstSuffixes() {
         assertEquals(
             "Rossa - Ayat Ayat Cinta",
-            OnlineMusicRepository.cleanRawTrackTitle("Rossa - Ayat Ayat Cinta | Official Music Video")
+            OnlineStreamRepository.cleanRawTrackTitle("Rossa - Ayat Ayat Cinta | Official Music Video")
         )
         assertEquals(
             "Rossa - Aku Baik Saja",
-            OnlineMusicRepository.cleanRawTrackTitle("Rossa - Aku Baik Saja OST. Takdir Cinta")
+            OnlineStreamRepository.cleanRawTrackTitle("Rossa - Aku Baik Saja OST. Takdir Cinta")
         )
     }
 
     @Test
     fun scoreCrossPlatformMatch_prefersExactOriginalAndRejectsRemix() {
-        val repo = OnlineMusicRepository()
+        val repo = OnlineStreamRepository()
         val ytRef = TrackEntity(
             uriString = "enbees://youtube/a_QUsz48A-o",
             title = "Rossa - Aku Baik Saja OST. Takdir Cinta",
@@ -480,7 +482,7 @@ class ExampleUnitTest {
             bitrateKbps = 320
         )
 
-        val sorted = OnlineMusicRepository.sortBySearchRelevanceThenQuality(
+        val sorted = OnlineStreamRepository.sortBySearchRelevanceThenQuality(
             tracks = listOf(unrelatedHiRes, youtubeCopy, remixCopy, soundCloudCopy, audiusFlacCopy),
             query = "Rossa Ayat Ayat Cinta"
         )
@@ -647,72 +649,72 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun onlineMusicRepository_evaluateStreamResponse_rejectsHtmlJson416AndDetectsHls() {
+    fun onlineStreamRepository_evaluateStreamResponse_rejectsHtmlJson416AndDetectsHls() {
         val htmlBytes = "<!DOCTYPE html><html><body>Error</body></html>".toByteArray()
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "text/html", htmlBytes, htmlBytes.size))
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mpeg", htmlBytes, htmlBytes.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "text/html", htmlBytes, htmlBytes.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "audio/mpeg", htmlBytes, htmlBytes.size))
 
         val jsonBytes = """{"error":"not available"}""".toByteArray()
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "application/json", jsonBytes, jsonBytes.size))
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mp4", jsonBytes, jsonBytes.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "application/json", jsonBytes, jsonBytes.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "audio/mp4", jsonBytes, jsonBytes.size))
 
         val audioBytes = byteArrayOf(0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70)
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(416, "audio/mp4", audioBytes, audioBytes.size))
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "audio/mp4", audioBytes, 0))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(416, "audio/mp4", audioBytes, audioBytes.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "audio/mp4", audioBytes, 0))
 
         val plainError = "Not found".toByteArray()
-        assertNull(OnlineMusicRepository.evaluateStreamResponse(200, "text/plain", plainError, plainError.size))
+        assertNull(OnlineStreamRepository.evaluateStreamResponse(200, "text/plain", plainError, plainError.size))
 
         val hlsManifest = "#EXTM3U\n#EXT-X-VERSION:3\n".toByteArray()
-        assertEquals(true, OnlineMusicRepository.evaluateStreamResponse(200, "text/plain", hlsManifest, hlsManifest.size))
+        assertEquals(true, OnlineStreamRepository.evaluateStreamResponse(200, "text/plain", hlsManifest, hlsManifest.size))
         assertEquals(
             true,
-            OnlineMusicRepository.evaluateStreamResponse(200, "application/vnd.apple.mpegurl", hlsManifest, hlsManifest.size, expectHls = true)
+            OnlineStreamRepository.evaluateStreamResponse(200, "application/vnd.apple.mpegurl", hlsManifest, hlsManifest.size, expectHls = true)
         )
 
         assertEquals(
             false,
-            OnlineMusicRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = false)
+            OnlineStreamRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = false)
         )
         assertNull(
-            OnlineMusicRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = true)
+            OnlineStreamRepository.evaluateStreamResponse(206, "audio/mp4", audioBytes, audioBytes.size, expectHls = true)
         )
     }
 
     @Test
-    fun enbeesPlayerController_isHlsMediaSource_detectsSoundCloudHlsAndM3u8() {
+    fun audioPlayerManager_isHlsMediaSource_detectsSoundCloudHlsAndM3u8() {
         assertTrue(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://cf-hls-media.sndcdn.com/playlist/abc.128.mp3?Policy=1",
                 null
             )
         )
         assertTrue(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://cf-hls-opus-media.sndcdn.com/playlist/xyz.64.opus?Policy=1",
                 null
             )
         )
         assertTrue(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://example.com/audio/master.m3u8?token=123",
                 null
             )
         )
         assertTrue(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://cdn.example.com/stream",
                 "application/x-mpegURL"
             )
         )
         assertFalse(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://cf-media.sndcdn.com/track.128.mp3?Policy=1",
                 "audio/mpeg"
             )
         )
         assertFalse(
-            EnbeesPlayerController.isHlsMediaSource(
+            AudioPlayerManager.isHlsMediaSource(
                 "https://cdn.example.com/audio.flac",
                 "audio/flac"
             )
@@ -721,7 +723,7 @@ class ExampleUnitTest {
 
     @Test
     fun scoreCrossPlatformMatch_matchesDashArtistTitleAndLabelUploader() {
-        val repo = OnlineMusicRepository()
+        val repo = OnlineStreamRepository()
         val ytTrack = TrackEntity(
             uriString = "enbees://youtube/test123",
             title = "Dewa 19 - Kangen (Official Music Video)",
@@ -781,8 +783,8 @@ class ExampleUnitTest {
 
     @Test
     fun historyPlayStrings_containNo100AcrossAllLanguages() {
-        assertEquals("History Play", com.example.ui.SmartPlaylistType.HISTORY_100.title)
-        assertFalse(com.example.ui.SmartPlaylistType.HISTORY_100.subtitle.contains("100"))
+        assertEquals("History Play", SmartPlaylistType.HISTORY_100.title)
+        assertFalse(SmartPlaylistType.HISTORY_100.subtitle.contains("100"))
         for (lang in AppLanguage.entries) {
             val strings = com.example.ui.i18n.stringsFor(lang)
             assertEquals("History Play", strings.smartHistory100Title)
@@ -793,22 +795,22 @@ class ExampleUnitTest {
     @Test
     fun onlineSearchSuggestions_parsersAndMergeHandleYouTubeJioSaavnAndItunes() {
         val ytFirefoxJson = """["ross",["rossa aku baik saja","rossa ayat ayat cinta","rossa pudar"]]"""
-        val ytParsed = OnlineMusicRepository.parseYouTubeSuggestResponse(ytFirefoxJson)
+        val ytParsed = OnlineStreamRepository.parseYouTubeSuggestResponse(ytFirefoxJson)
         assertEquals(listOf("rossa aku baik saja", "rossa ayat ayat cinta", "rossa pudar"), ytParsed)
 
         val ytJsonp = """window.google.ac.h(["dewa",[["dewa 19 kangen",0],["dewa 19 pupus",0]]])"""
-        val ytJsonpParsed = OnlineMusicRepository.parseYouTubeSuggestResponse(ytJsonp)
+        val ytJsonpParsed = OnlineStreamRepository.parseYouTubeSuggestResponse(ytJsonp)
         assertEquals(listOf("dewa 19 kangen", "dewa 19 pupus"), ytJsonpParsed)
 
         val saavnJson = """{"songs":{"data":[{"title":"Kangen &amp; Rindu","more_info":{"primary_artists":"Dewa 19"}}]},"topquery":{"data":[{"title":"Dewa 19 Hits"}]}}"""
-        val saavnParsed = OnlineMusicRepository.parseJioSaavnSuggestResponse(saavnJson)
+        val saavnParsed = OnlineStreamRepository.parseJioSaavnSuggestResponse(saavnJson)
         assertEquals(listOf("Kangen & Rindu - Dewa 19", "Dewa 19 Hits"), saavnParsed)
 
         val itunesJson = """{"results":[{"trackName":"Kangen","artistName":"Dewa 19"}]}"""
-        val itunesParsed = OnlineMusicRepository.parseItunesSuggestResponse(itunesJson)
+        val itunesParsed = OnlineStreamRepository.parseItunesSuggestResponse(itunesJson)
         assertEquals(listOf("Kangen - Dewa 19"), itunesParsed)
 
-        val merged = OnlineMusicRepository.mergeUniqueSuggestions(
+        val merged = OnlineStreamRepository.mergeUniqueSuggestions(
             prefix = "Kangen - Dewa 19",
             ytJsonpParsed,
             itunesParsed,
@@ -855,7 +857,7 @@ class ExampleUnitTest {
             durationMs = 307_000L
         )
 
-        val filtered = OnlineMusicRepository.filterSameGenreCandidates(
+        val filtered = OnlineStreamRepository.filterSameGenreCandidates(
             candidates = listOf(finished, duplicateTitle, recentlyPlayed, validCandidate),
             finishedTrack = finished,
             recentlyPlayedStableIds = setOf(recentlyPlayed.stableId)
@@ -887,11 +889,11 @@ class ExampleUnitTest {
         assertFalse(YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR in remainingPhases)
 
         assertTrue(
-            YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=TVHTML5")
+            OnlineStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=TVHTML5")
                 .contains("Cobalt")
         )
         assertTrue(
-            YouTubeStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=WEB_EMBEDDED_PLAYER")
+            OnlineStreamRepository.inferUserAgentForExtractedStream("https://rr1.googlevideo.com/videoplayback?c=WEB_EMBEDDED_PLAYER")
                 .contains("Firefox")
         )
     }
@@ -971,32 +973,32 @@ class ExampleUnitTest {
         )
 
         assertEquals(
-            OnlineMusicRepository.TrackLanguage.INDONESIAN,
-            OnlineMusicRepository.detectTrackLanguageHint(indoSeed)
+            OnlineStreamRepository.TrackLanguage.INDONESIAN,
+            OnlineStreamRepository.detectTrackLanguageHint(indoSeed)
         )
         assertEquals(
-            OnlineMusicRepository.TrackLanguage.INDONESIAN,
-            OnlineMusicRepository.detectTrackLanguageHint(indoCandidate)
+            OnlineStreamRepository.TrackLanguage.INDONESIAN,
+            OnlineStreamRepository.detectTrackLanguageHint(indoCandidate)
         )
         assertEquals(
-            OnlineMusicRepository.TrackLanguage.ENGLISH,
-            OnlineMusicRepository.detectTrackLanguageHint(engCandidate)
+            OnlineStreamRepository.TrackLanguage.ENGLISH,
+            OnlineStreamRepository.detectTrackLanguageHint(engCandidate)
         )
         assertEquals(
-            OnlineMusicRepository.TrackLanguage.JAPANESE,
-            OnlineMusicRepository.detectTrackLanguageHint(jpTrack)
+            OnlineStreamRepository.TrackLanguage.JAPANESE,
+            OnlineStreamRepository.detectTrackLanguageHint(jpTrack)
         )
         assertEquals(
-            OnlineMusicRepository.TrackLanguage.KOREAN,
-            OnlineMusicRepository.detectTrackLanguageHint(krTrack)
+            OnlineStreamRepository.TrackLanguage.KOREAN,
+            OnlineStreamRepository.detectTrackLanguageHint(krTrack)
         )
 
-        val filtered = OnlineMusicRepository.filterSameGenreAndLanguageCandidates(
+        val filtered = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
             candidates = listOf(engCandidate, duplicateHistoryCandidate, indoCandidate),
             finishedTrack = indoSeed,
             recentlyPlayedStableIds = emptySet(),
             recentlyPlayedCoreTitles = setOf("kangen"),
-            expectedLanguage = OnlineMusicRepository.TrackLanguage.INDONESIAN
+            expectedLanguage = OnlineStreamRepository.TrackLanguage.INDONESIAN
         )
         assertEquals(listOf(indoCandidate), filtered)
     }
@@ -1089,7 +1091,7 @@ class ExampleUnitTest {
         )
 
         assertTrue(
-            OnlineMusicRepository.isAcceptableAiSearchMatch(
+            OnlineStreamRepository.isAcceptableAiSearchMatch(
                 recTitle = "Celengan Rindu",
                 recArtist = "Fiersa Besari",
                 candidate = validYoutubeHit,
@@ -1097,7 +1099,7 @@ class ExampleUnitTest {
             )
         )
         assertFalse(
-            OnlineMusicRepository.isAcceptableAiSearchMatch(
+            OnlineStreamRepository.isAcceptableAiSearchMatch(
                 recTitle = "Celengan Rindu",
                 recArtist = "Fiersa Besari",
                 candidate = wrongSongSameArtistOrVibe,
@@ -1105,7 +1107,7 @@ class ExampleUnitTest {
             )
         )
         assertFalse(
-            OnlineMusicRepository.isAcceptableAiSearchMatch(
+            OnlineStreamRepository.isAcceptableAiSearchMatch(
                 recTitle = "Celengan Rindu",
                 recArtist = "Fiersa Besari",
                 candidate = slowedRemix,
@@ -1141,9 +1143,9 @@ class ExampleUnitTest {
             durationMs = 305_000L
         )
 
-        assertTrue(OnlineMusicRepository.isSameCoreSong(onlineYt, downloadedLocal))
-        assertFalse(OnlineMusicRepository.isSameCoreSong(onlineYt, differentSongSameArtist))
-        assertFalse(OnlineMusicRepository.isSameCoreSong(downloadedLocal, differentSongSameArtist))
+        assertTrue(OnlineStreamRepository.isSameCoreSong(onlineYt, downloadedLocal))
+        assertFalse(OnlineStreamRepository.isSameCoreSong(onlineYt, differentSongSameArtist))
+        assertFalse(OnlineStreamRepository.isSameCoreSong(downloadedLocal, differentSongSameArtist))
     }
 
     @Test
@@ -1166,7 +1168,7 @@ class ExampleUnitTest {
             isHiRes = true,
             bitrateKbps = 2400
         )
-        val scPlaylist = com.example.data.online.OnlinePlaylistSuggestion(
+        val scPlaylist = OnlinePlaylistSuggestion(
             id = "pl1",
             title = "Chill Mix",
             creator = "DJ",
@@ -1178,29 +1180,29 @@ class ExampleUnitTest {
         val tracks = listOf(ytTrack, archiveFlac)
         val playlists = listOf(scPlaylist)
 
-        val (hiResOnly, hiResPl) = OnlineMusicRepository.filterOnlineSearchResults(
+        val (hiResOnly, hiResPl) = OnlineStreamRepository.filterOnlineSearchResults(
             tracks = tracks,
             playlists = playlists,
-            filter = com.example.data.online.OnlineSearchFilter.HIRES_LOSSLESS,
+            filter = OnlineSearchFilter.HIRES_LOSSLESS,
             selectedPlatform = null,
             downloadedIds = setOf(ytTrack.stableId)
         )
         assertEquals(listOf(archiveFlac), hiResOnly)
         assertTrue(hiResPl.isEmpty())
 
-        val (savedOnly, _) = OnlineMusicRepository.filterOnlineSearchResults(
+        val (savedOnly, _) = OnlineStreamRepository.filterOnlineSearchResults(
             tracks = tracks,
             playlists = playlists,
-            filter = com.example.data.online.OnlineSearchFilter.DOWNLOADED,
+            filter = OnlineSearchFilter.DOWNLOADED,
             selectedPlatform = null,
             downloadedIds = setOf(ytTrack.stableId)
         )
         assertEquals(listOf(ytTrack), savedOnly)
 
-        val (plTracks, plOnly) = OnlineMusicRepository.filterOnlineSearchResults(
+        val (plTracks, plOnly) = OnlineStreamRepository.filterOnlineSearchResults(
             tracks = tracks,
             playlists = playlists,
-            filter = com.example.data.online.OnlineSearchFilter.PLAYLISTS_ONLY,
+            filter = OnlineSearchFilter.PLAYLISTS_ONLY,
             selectedPlatform = OnlinePlatform.SOUNDCLOUD,
             downloadedIds = emptySet()
         )

@@ -9,18 +9,34 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.DailyListeningDao
 import com.example.data.local.DailyListeningEntity
 import com.example.data.local.TrackDao
 import com.example.data.local.TrackEntity
-import com.example.data.online.OnlineMusicRepository
+import com.example.data.scanner.AlbumArtResolver
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,9 +47,158 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+const val PLAYBACK_HTTP_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+enum class RepeatModeOption {
+    OFF,
+    ALL,
+    ONE
+}
+
+object PowerDataSaverConfig {
+    @Volatile
+    var isPowerDataSaverEnabled: Boolean = false
+}
+
+object StreamHeadersRegistry {
+    private val userAgentByUrl = ConcurrentHashMap<String, String>()
+    private val refererByUrl = ConcurrentHashMap<String, String>()
+    private val originByUrl = ConcurrentHashMap<String, String>()
+    private val cookieByUrl = ConcurrentHashMap<String, String>()
+    private val userAgentByHost = ConcurrentHashMap<String, String>()
+    private val refererByHost = ConcurrentHashMap<String, String>()
+    private val originByHost = ConcurrentHashMap<String, String>()
+    private val cookieByHost = ConcurrentHashMap<String, String>()
+
+    fun registerHeaders(
+        url: String,
+        userAgent: String? = null,
+        referer: String? = null,
+        origin: String? = null,
+        cookie: String? = null
+    ) {
+        if (url.isBlank()) return
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        if (!userAgent.isNullOrBlank()) {
+            userAgentByUrl[url] = userAgent
+            if (host.isNotBlank()) userAgentByHost[host] = userAgent
+        }
+        if (!referer.isNullOrBlank()) {
+            refererByUrl[url] = referer
+            if (host.isNotBlank() && !url.contains("googlevideo.com/videoplayback", ignoreCase = true)) {
+                refererByHost[host] = referer
+            }
+        }
+        if (!origin.isNullOrBlank()) {
+            originByUrl[url] = origin
+            if (host.isNotBlank() && !url.contains("googlevideo.com/videoplayback", ignoreCase = true)) {
+                originByHost[host] = origin
+            }
+        }
+        if (!cookie.isNullOrBlank()) {
+            cookieByUrl[url] = cookie
+            if (host.isNotBlank()) cookieByHost[host] = cookie
+        }
+    }
+
+    fun getUserAgent(url: String?): String {
+        if (url.isNullOrBlank()) return PLAYBACK_HTTP_USER_AGENT
+        userAgentByUrl[url]?.let { return it }
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return userAgentByHost[host] ?: PLAYBACK_HTTP_USER_AGENT
+    }
+
+    fun getReferer(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        refererByUrl[url]?.let { return it }
+        if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return refererByHost[host]
+    }
+
+    fun getOrigin(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        originByUrl[url]?.let { return it }
+        if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return originByHost[host]
+    }
+
+    fun getCookie(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        cookieByUrl[url]?.let { return it }
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return cookieByHost[host]
+    }
+}
+
+@UnstableApi
+private object AudioStreamCacheHolder {
+    private const val MAX_CACHE_BYTES = 96L * 1024L * 1024L
+
+    @Volatile
+    private var instance: SimpleCache? = null
+
+    fun getOrCreate(context: Context): SimpleCache {
+        return instance ?: synchronized(this) {
+            instance ?: run {
+                val cacheDir = File(context.applicationContext.cacheDir, "enbees_stream_cache")
+                if (!cacheDir.exists()) cacheDir.mkdirs()
+                SimpleCache(
+                    cacheDir,
+                    LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+                    StandaloneDatabaseProvider(context.applicationContext)
+                ).also { instance = it }
+            }
+        }
+    }
+}
+
+private object HighThroughputStreamingHttpClient {
+    val instance: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 8
+        }
+        OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val url = original.url.toString()
+                val builder = original.newBuilder()
+                    .header("User-Agent", StreamHeadersRegistry.getUserAgent(url))
+                    .header("Connection", "keep-alive")
+                StreamHeadersRegistry.getReferer(url)?.takeIf { original.header("Referer") == null }
+                    ?.let { builder.header("Referer", it) }
+                StreamHeadersRegistry.getOrigin(url)?.takeIf { original.header("Origin") == null }
+                    ?.let { builder.header("Origin", it) }
+                StreamHeadersRegistry.getCookie(url)?.takeIf { original.header("Cookie") == null }
+                    ?.let { builder.header("Cookie", it) }
+                chain.proceed(builder.build())
+            }
+            .build()
+    }
+}
 
 data class PlaybackUiState(
     val currentTrack: TrackEntity? = null,
@@ -45,17 +210,20 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
     val sessionListenedMs: Long = 0L,
     val sleepTimerRemainingMs: Long? = null,
     val errorMessage: String? = null
 )
 
-class EnbeesPlayerController(
+class AudioPlayerManager(
     private val context: Context,
     private val trackDao: TrackDao,
     private val dailyListeningDao: DailyListeningDao,
     private val scope: CoroutineScope,
+    private val isSameCoreSong: (TrackEntity, TrackEntity) -> Boolean = { a, b ->
+        a.stableId == b.stableId || a.uriString == b.uriString
+    },
     private val onQueueEnded: (TrackEntity) -> Unit = {},
     private val isSmartShuffleEnabled: () -> Boolean = { true },
     private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false }
@@ -73,15 +241,18 @@ class EnbeesPlayerController(
     private var lastStartedStableId: String? = null
     private var notifiedQueueEndForStableId: String? = null
 
+    private fun Int.toRepeatModeOption(): RepeatModeOption = when (this) {
+        Player.REPEAT_MODE_ALL -> RepeatModeOption.ALL
+        Player.REPEAT_MODE_ONE -> RepeatModeOption.ONE
+        else -> RepeatModeOption.OFF
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             lastTickTimeMs = System.currentTimeMillis()
             val c = controller
             val buffering = c?.playbackState == Player.STATE_BUFFERING
-            _state.value = _state.value.copy(
-                isPlaying = isPlaying,
-                isBuffering = buffering
-            )
+            _state.value = _state.value.copy(isPlaying = isPlaying, isBuffering = buffering)
             if (isPlaying || buffering) {
                 startProgressLoop()
             } else {
@@ -126,11 +297,7 @@ class EnbeesPlayerController(
                 isSelfHealing = if (playbackState == Player.STATE_READY) false else _state.value.isSelfHealing
             )
 
-            if (c.isPlaying || buffering) {
-                startProgressLoop()
-            } else {
-                stopProgressLoop()
-            }
+            if (c.isPlaying || buffering) startProgressLoop() else stopProgressLoop()
 
             if (playbackState == Player.STATE_ENDED &&
                 currentTrack != null &&
@@ -148,38 +315,31 @@ class EnbeesPlayerController(
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
-            _state.value = _state.value.copy(repeatMode = repeatMode)
+            _state.value = _state.value.copy(repeatMode = repeatMode.toRepeatModeOption())
         }
 
         @OptIn(UnstableApi::class)
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            val isCodecReclaimed = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+        override fun onPlayerError(error: PlaybackException) {
+            val isCodecReclaimed = error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
             val currentTrack = _state.value.currentTrack
             val currentUri = currentTrack?.uriString.orEmpty()
             val stableUri = currentTrack?.stableId.orEmpty()
             val hasBackup = BackupStreamRegistry.hasBackup(currentUri) ||
                 BackupStreamRegistry.wasRecentlySwitchedToBackup(currentUri) ||
                 BackupStreamRegistry.wasRecentlySwitchedToBackup(stableUri)
-            Log.e("EnbeesPlayerController", "onPlayerError caught: code=${error.errorCode}, message=${error.message}, hasBackup=$hasBackup", error)
 
-            if (isCodecReclaimed || hasBackup) {
-                return
-            }
+            if (isCodecReclaimed || hasBackup) return
 
             if (currentTrack != null && currentTrack.isOnlineStream) {
                 val resumePos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
-                val healingStarted = onRequestStreamHealing(
-                    currentTrack,
-                    resumePos,
-                    error.errorCode,
-                    error.message
-                )
+                val healingStarted = onRequestStreamHealing(currentTrack, resumePos, error.errorCode, error.message)
                 if (healingStarted) {
                     _state.value = _state.value.copy(isSelfHealing = true, errorMessage = null)
                     return
                 }
             }
 
+            Log.e(TAG, "Player error code=${error.errorCode}", error)
             _state.value = _state.value.copy(
                 isSelfHealing = false,
                 errorMessage = "Audio playback failed: ${error.localizedMessage ?: "Unsupported stream or network error"}"
@@ -207,14 +367,12 @@ class EnbeesPlayerController(
         if (count <= 0) {
             _state.value = _state.value.copy(
                 shuffleEnabled = mediaController.shuffleModeEnabled,
-                repeatMode = mediaController.repeatMode
+                repeatMode = mediaController.repeatMode.toRepeatModeOption()
             )
             return
         }
 
-        val reconstructedQueue = (0 until count).map { i ->
-            mediaController.getMediaItemAt(i).toTrackEntity()
-        }
+        val reconstructedQueue = (0 until count).map { i -> mediaController.getMediaItemAt(i).toTrackEntity() }
         queueTracks = reconstructedQueue
         val idx = mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
         val current = reconstructedQueue[idx]
@@ -234,12 +392,11 @@ class EnbeesPlayerController(
             positionMs = pos,
             durationMs = dur,
             shuffleEnabled = mediaController.shuffleModeEnabled,
-            repeatMode = mediaController.repeatMode
+            repeatMode = mediaController.repeatMode.toRepeatModeOption()
         )
 
         scope.launch(Dispatchers.IO) {
-            val dbTrack = trackDao.getTrackByUri(current.stableId)
-                ?: trackDao.getTrackByUri(current.uriString)
+            val dbTrack = trackDao.getTrackByUri(current.stableId) ?: trackDao.getTrackByUri(current.uriString)
             if (dbTrack != null) {
                 val merged = current.copy(
                     isFavorite = dbTrack.isFavorite,
@@ -247,24 +404,15 @@ class EnbeesPlayerController(
                     totalPlayedMs = dbTrack.totalPlayedMs,
                     lastPlayedAtMs = dbTrack.lastPlayedAtMs
                 )
-                val updatedQueue = queueTracks.map {
-                    if (it.stableId == current.stableId) merged else it
-                }
+                val updatedQueue = queueTracks.map { if (it.stableId == current.stableId) merged else it }
                 queueTracks = updatedQueue
                 if (_state.value.currentTrack?.stableId == current.stableId) {
-                    _state.value = _state.value.copy(
-                        currentTrack = merged,
-                        queue = updatedQueue
-                    )
+                    _state.value = _state.value.copy(currentTrack = merged, queue = updatedQueue)
                 }
             }
         }
 
-        if (isPlaying || isBuffering) {
-            startProgressLoop()
-        } else {
-            stopProgressLoop()
-        }
+        if (isPlaying || isBuffering) startProgressLoop() else stopProgressLoop()
     }
 
     fun disconnect() {
@@ -278,9 +426,7 @@ class EnbeesPlayerController(
 
     fun playQueue(tracks: List<TrackEntity>, startIndex: Int = 0) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post {
-                playQueue(tracks, startIndex)
-            }
+            Handler(Looper.getMainLooper()).post { playQueue(tracks, startIndex) }
             return
         }
         if (tracks.isEmpty()) return
@@ -299,28 +445,23 @@ class EnbeesPlayerController(
                 errorMessage = null
             )
 
-            // Persist initial play start immediately for online/offline history tracking
             val stable = targetTrack.stableId
             if (stable != lastStartedStableId) {
                 lastStartedStableId = stable
                 scope.launch(Dispatchers.IO) {
-                    if (targetTrack.isOnlineStream) {
-                        trackDao.upsertOnlineTrackPreservingStats(targetTrack)
-                    }
+                    if (targetTrack.isOnlineStream) trackDao.upsertOnlineTrackPreservingStats(targetTrack)
                     trackDao.recordTrackStarted(stable, System.currentTimeMillis())
                 }
             }
 
-            val c = controller
-            if (c != null) {
-                val mediaItems = tracks.map { it.toMediaItem() }
-                c.setMediaItems(mediaItems, safeIndex, 0L)
+            controller?.let { c ->
+                c.setMediaItems(tracks.map { it.toMediaItem() }, safeIndex, 0L)
                 c.prepare()
                 c.play()
                 startProgressLoop()
             }
         } catch (t: Throwable) {
-            Log.e("EnbeesPlayerController", "Failed to start playback in ExoPlayer: ${t.message}", t)
+            Log.e(TAG, "Failed to start playback: ${t.message}", t)
             _state.value = _state.value.copy(
                 errorMessage = "Unable to start audio: ${t.localizedMessage ?: "Player error"}"
             )
@@ -329,9 +470,7 @@ class EnbeesPlayerController(
 
     fun replaceHealedCurrentTrack(healedTrack: TrackEntity, resumePositionMs: Long) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post {
-                replaceHealedCurrentTrack(healedTrack, resumePositionMs)
-            }
+            Handler(Looper.getMainLooper()).post { replaceHealedCurrentTrack(healedTrack, resumePositionMs) }
             return
         }
         val c = controller ?: return
@@ -351,7 +490,7 @@ class EnbeesPlayerController(
             c.prepare()
             c.play()
         }.onFailure { t ->
-            Log.e("EnbeesPlayerController", "Failed to swap healed stream: ${t.message}", t)
+            Log.e(TAG, "Failed to swap healed stream: ${t.message}", t)
             _state.value = _state.value.copy(
                 isSelfHealing = false,
                 errorMessage = "Recovered stream failed to start."
@@ -370,13 +509,10 @@ class EnbeesPlayerController(
         val c = controller ?: return
         if (c.isPlaying) {
             c.pause()
+        } else if (c.playbackState == Player.STATE_IDLE && queueTracks.isNotEmpty()) {
+            playQueue(queueTracks, _state.value.currentIndex.coerceAtLeast(0))
         } else {
-            if (c.playbackState == Player.STATE_IDLE && queueTracks.isNotEmpty()) {
-                val idx = _state.value.currentIndex.coerceAtLeast(0)
-                playQueue(queueTracks, idx)
-            } else {
-                c.play()
-            }
+            c.play()
         }
     }
 
@@ -385,8 +521,9 @@ class EnbeesPlayerController(
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _state.value = _state.value.copy(positionMs = positionMs.coerceAtLeast(0L))
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.value = _state.value.copy(positionMs = clamped)
     }
 
     fun skipNext() {
@@ -395,10 +532,7 @@ class EnbeesPlayerController(
             c.seekToNextMediaItem()
         } else {
             val currentTrack = _state.value.currentTrack
-            if (currentTrack != null &&
-                c.repeatMode == Player.REPEAT_MODE_OFF &&
-                isSmartShuffleEnabled()
-            ) {
+            if (currentTrack != null && c.repeatMode == Player.REPEAT_MODE_OFF && isSmartShuffleEnabled()) {
                 notifiedQueueEndForStableId = currentTrack.stableId
                 onQueueEnded(currentTrack)
             } else if (queueTracks.size > 1 || (queueTracks.isNotEmpty() && c.repeatMode != Player.REPEAT_MODE_OFF)) {
@@ -470,9 +604,7 @@ class EnbeesPlayerController(
             queue = queueTracks,
             currentTrack = if (current != null && (current.stableId == updated.stableId || current.uriString == updated.uriString)) {
                 updated
-            } else {
-                current
-            }
+            } else current
         )
     }
 
@@ -483,20 +615,14 @@ class EnbeesPlayerController(
 
     fun appendSmartShuffleTrackIfMissing(track: TrackEntity) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post {
-                appendSmartShuffleTrackIfMissing(track)
-            }
+            Handler(Looper.getMainLooper()).post { appendSmartShuffleTrackIfMissing(track) }
             return
         }
         if (track.uriString.isBlank()) return
         if (queueTracks.any {
-                it.stableId == track.stableId ||
-                    it.uriString == track.uriString ||
-                    OnlineMusicRepository.isSameCoreSong(it, track)
+                it.stableId == track.stableId || it.uriString == track.uriString || isSameCoreSong(it, track)
             }
-        ) {
-            return
-        }
+        ) return
         queueTracks = queueTracks + track
         _state.value = _state.value.copy(queue = queueTracks)
         controller?.addMediaItem(track.toMediaItem())
@@ -522,9 +648,7 @@ class EnbeesPlayerController(
             return
         }
         val wasCurrent = _state.value.currentTrack?.let { it.uriString == uriString || it.stableId == uriString } == true
-        if (c != null && idx < c.mediaItemCount) {
-            c.removeMediaItem(idx)
-        }
+        if (c != null && idx < c.mediaItemCount) c.removeMediaItem(idx)
         if (wasCurrent) {
             val nextIdx = idx.coerceIn(0, newQueue.lastIndex)
             val nextTrack = newQueue[nextIdx]
@@ -537,10 +661,7 @@ class EnbeesPlayerController(
             )
         } else {
             val newCurrIdx = newQueue.indexOfFirst { it.stableId == _state.value.currentTrack?.stableId }
-            _state.value = _state.value.copy(
-                queue = newQueue,
-                currentIndex = newCurrIdx
-            )
+            _state.value = _state.value.copy(queue = newQueue, currentIndex = newCurrIdx)
         }
     }
 
@@ -567,9 +688,7 @@ class EnbeesPlayerController(
                         val delta = (now - lastTickTimeMs).coerceIn(0L, 1500L)
                         newSessionMs += delta
                         pendingUnflushedMs += delta
-                        if (pendingUnflushedMs >= 4000L) {
-                            flushAccumulatedListeningTime()
-                        }
+                        if (pendingUnflushedMs >= 4000L) flushAccumulatedListeningTime()
                     }
                     lastTickTimeMs = now
 
@@ -599,9 +718,7 @@ class EnbeesPlayerController(
         val now = System.currentTimeMillis()
         val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
         scope.launch(Dispatchers.IO) {
-            if (current.isOnlineStream) {
-                trackDao.upsertOnlineTrackPreservingStats(current)
-            }
+            if (current.isOnlineStream) trackDao.upsertOnlineTrackPreservingStats(current)
             trackDao.addPlayedDuration(stableId, delta, now)
             val existingDaily = dailyListeningDao.getByDateKey(dateKey)
             dailyListeningDao.upsertDaily(
@@ -614,8 +731,7 @@ class EnbeesPlayerController(
     }
 
     private fun TrackEntity.toMediaItem(): MediaItem {
-        val artworkBytes = com.example.data.scanner.AlbumArtResolver.peekMemory(uriString)
-            ?: com.example.data.scanner.AlbumArtResolver.peekMemory(stableId)
+        val artworkBytes = AlbumArtResolver.peekMemory(uriString) ?: AlbumArtResolver.peekMemory(stableId)
         val artworkUri = when {
             filePath.startsWith("http", ignoreCase = true) -> Uri.parse(filePath)
             albumId > 0L -> Uri.parse("content://media/external/audio/albumart/$albumId")
@@ -661,15 +777,11 @@ class EnbeesPlayerController(
             }
             .build()
 
-        val isHls = isHlsMediaSource(uriString, mimeType)
-
         return MediaItem.Builder()
             .setMediaId(stableId)
             .setUri(Uri.parse(uriString))
             .apply {
-                if (isHls) {
-                    setMimeType(MimeTypes.APPLICATION_M3U8)
-                }
+                if (isHlsMediaSource(uriString, mimeType)) setMimeType(MimeTypes.APPLICATION_M3U8)
             }
             .setMediaMetadata(metadata)
             .build()
@@ -678,32 +790,23 @@ class EnbeesPlayerController(
     private fun MediaItem.toTrackEntity(): TrackEntity {
         val extras = mediaMetadata.extras
         val localUri = localConfiguration?.uri?.toString().orEmpty()
-        val uriStr = extras?.getString(EXTRA_URI_STRING)?.takeIf { it.isNotBlank() }
-            ?: localUri.ifBlank { mediaId }
-        val canonical = extras?.getString(EXTRA_CANONICAL_URI)?.takeIf { it.isNotBlank() }
-            ?: mediaId.ifBlank { uriStr }
-        val metaTitle = extras?.getString(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-            ?: mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
-            ?: "Enbees Track"
-        val metaArtist = extras?.getString(EXTRA_ARTIST)?.takeIf { it.isNotBlank() }
-            ?: mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }
-            ?: "Artis Tidak Diketahui"
-        val metaAlbum = extras?.getString(EXTRA_ALBUM)?.takeIf { it.isNotBlank() }
-            ?: mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }
-            ?: "Enbees Music"
-        val metaFilePath = extras?.getString(EXTRA_FILE_PATH)?.takeIf { it.isNotBlank() }
-            ?: mediaMetadata.artworkUri?.toString().orEmpty()
+        val uriStr = extras?.getString(EXTRA_URI_STRING)?.takeIf { it.isNotBlank() } ?: localUri.ifBlank { mediaId }
+        val canonical = extras?.getString(EXTRA_CANONICAL_URI)?.takeIf { it.isNotBlank() } ?: mediaId.ifBlank { uriStr }
         return TrackEntity(
             uriString = uriStr,
             canonicalUri = canonical,
             mediaStoreId = extras?.getLong(EXTRA_MEDIA_STORE_ID, 0L) ?: 0L,
-            title = metaTitle,
-            artist = metaArtist,
-            album = metaAlbum,
+            title = extras?.getString(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+                ?: mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Enbees Track",
+            artist = extras?.getString(EXTRA_ARTIST)?.takeIf { it.isNotBlank() }
+                ?: mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Artis Tidak Diketahui",
+            album = extras?.getString(EXTRA_ALBUM)?.takeIf { it.isNotBlank() }
+                ?: mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() } ?: "Enbees Music",
             albumId = extras?.getLong(EXTRA_ALBUM_ID, 0L) ?: 0L,
             durationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
             folderName = extras?.getString(EXTRA_FOLDER_NAME)?.ifBlank { "Internal" } ?: "Internal",
-            filePath = metaFilePath,
+            filePath = extras?.getString(EXTRA_FILE_PATH)?.takeIf { it.isNotBlank() }
+                ?: mediaMetadata.artworkUri?.toString().orEmpty(),
             fileSizeBytes = extras?.getLong(EXTRA_FILE_SIZE_BYTES, 0L) ?: 0L,
             mimeType = extras?.getString(EXTRA_MIME_TYPE).orEmpty(),
             formatLabel = extras?.getString(EXTRA_FORMAT_LABEL)?.ifBlank { "AUDIO" } ?: "AUDIO",
@@ -720,6 +823,7 @@ class EnbeesPlayerController(
     }
 
     companion object {
+        private const val TAG = "AudioPlayerManager"
         private const val EXTRA_URI_STRING = "enbees_uri"
         private const val EXTRA_CANONICAL_URI = "enbees_canonical_uri"
         private const val EXTRA_MEDIA_STORE_ID = "enbees_ms_id"
@@ -754,6 +858,129 @@ class EnbeesPlayerController(
                 url.contains("cf-hls-media.sndcdn.com") ||
                 url.contains("cf-hls-opus-media.sndcdn.com") ||
                 (url.contains("sndcdn.com") && url.contains("/playlist/"))
+        }
+
+        @OptIn(UnstableApi::class)
+        fun createConfiguredExoPlayer(context: Context): ExoPlayer {
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
+
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+
+            val maxBufferMs = if (PowerDataSaverConfig.isPowerDataSaverEnabled) 25_000 else 45_000
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, maxBufferMs, 200, 600)
+                .setTargetBufferBytes(20 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(20_000, false)
+                .build()
+
+            val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+                .setInitialBitrateEstimate(15_000_000L)
+                .build()
+
+            val okHttpFactory = OkHttpDataSource.Factory(HighThroughputStreamingHttpClient.instance)
+                .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
+            val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(context, okHttpFactory)
+            val cachedUpstreamFactory: DataSource.Factory = runCatching {
+                val streamCache = AudioStreamCacheHolder.getOrCreate(context)
+                CacheDataSource.Factory()
+                    .setCache(streamCache)
+                    .setUpstreamDataSourceFactory(upstreamFactory)
+                    .setCacheWriteDataSinkFactory(
+                        CacheDataSink.Factory()
+                            .setCache(streamCache)
+                            .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
+                    )
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            }.getOrElse { upstreamFactory }
+
+            return ExoPlayer.Builder(context, renderersFactory)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(cachedUpstreamFactory))
+                .setLoadControl(loadControl)
+                .setBandwidthMeter(bandwidthMeter)
+                .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+        }
+
+        @OptIn(UnstableApi::class)
+        fun handleServicePlayerError(
+            context: Context,
+            player: ExoPlayer,
+            error: PlaybackException,
+            lastRecoveredMediaId: String?,
+            recoveryCount: Int
+        ): Pair<String?, Int> {
+            val currentMediaItem = player.currentMediaItem
+            val resolvedPlaybackUri = currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+            val currentUri = currentMediaItem?.requestMetadata?.mediaUri?.toString()
+                ?.takeIf { it.isNotBlank() }
+                ?: resolvedPlaybackUri.ifBlank { currentMediaItem?.mediaId.orEmpty() }
+
+            val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(context) }.getOrNull()
+            if (streamCache != null) {
+                listOf(resolvedPlaybackUri, currentUri)
+                    .distinct()
+                    .filter { it.startsWith("http", ignoreCase = true) }
+                    .forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
+            }
+
+            val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
+                ?: BackupStreamRegistry.popNextBackupStream(resolvedPlaybackUri)
+            if (!nextBackupUrl.isNullOrBlank()) {
+                val currentIndex = player.currentMediaItemIndex
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val resumePlay = player.playWhenReady
+                val newMediaItem = currentMediaItem?.buildUpon()
+                    ?.setMediaId(currentUri)
+                    ?.setUri(Uri.parse(nextBackupUrl))
+                    ?.apply {
+                        if (isHlsMediaSource(nextBackupUrl, null)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                    }
+                    ?.build()
+
+                if (newMediaItem != null) {
+                    runCatching {
+                        BackupStreamRegistry.markRecentBackupSwitch(currentUri)
+                        BackupStreamRegistry.markRecentBackupSwitch(resolvedPlaybackUri)
+                        player.replaceMediaItem(currentIndex, newMediaItem)
+                        player.seekTo(currentIndex, resumePos)
+                        player.prepare()
+                        if (resumePlay) player.play()
+                        return lastRecoveredMediaId to recoveryCount
+                    }.onFailure { t ->
+                        Log.e(TAG, "Backup stream switch failed: ${t.message}", t)
+                    }
+                }
+            }
+
+            val isDecodeError =
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+
+            if (isDecodeError && player.mediaItemCount > 0) {
+                val currentId = player.currentMediaItem?.mediaId
+                val resetCount = if (currentId != lastRecoveredMediaId) 0 else recoveryCount
+                if (resetCount < 2) {
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    val resumePlay = player.playWhenReady
+                    runCatching {
+                        player.stop()
+                        player.seekTo(resumePos)
+                        player.prepare()
+                        if (resumePlay) player.play()
+                    }.onFailure { t ->
+                        Log.e(TAG, "Decoder recovery failed: ${t.message}", t)
+                    }
+                    return currentId to (resetCount + 1)
+                }
+            }
+            return lastRecoveredMediaId to recoveryCount
         }
     }
 }

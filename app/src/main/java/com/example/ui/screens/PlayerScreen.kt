@@ -90,27 +90,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.Player
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsSyncHint
-import com.example.data.online.OnlineMusicRepository
-import com.example.player.EqualizerUiState
-import com.example.player.PlaybackUiState
-import com.example.ui.LyricsUiStatus
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.FormatSpecBadge
 import com.example.ui.formatDurationClock
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.viewmodel.EqUiState
+import com.example.viewmodel.LyricsUiStatus
+import com.example.viewmodel.PlaybackRepeatMode
+import com.example.viewmodel.PlayerUiState
 
 @Composable
-fun NowPlayingScreen(
-    playbackState: PlaybackUiState,
-    equalizerState: EqualizerUiState,
+fun PlayerScreen(
+    playbackState: PlayerUiState,
+    equalizerState: EqUiState,
     lyrics: LyricsEntity?,
     lyricsStatus: LyricsUiStatus,
     isAutoFetchingLyrics: Boolean,
@@ -138,7 +137,8 @@ fun NowPlayingScreen(
     onDownloadTrack: ((TrackEntity) -> Unit)? = null,
     isAiSyncingLyrics: Boolean = false,
     onAiResyncLyrics: (TrackEntity, LyricsSyncHint) -> Unit = { _, _ -> },
-    onShiftLyricsTiming: (TrackEntity, Long) -> Unit = { _, _ -> }
+    onShiftLyricsTiming: (TrackEntity, Long) -> Unit = { _, _ -> },
+    onSuggestLyricsQuery: (TrackEntity) -> String = { it.title }
 ) {
     BackHandler { onClose() }
 
@@ -150,8 +150,7 @@ fun NowPlayingScreen(
     }
 
     val track = playbackState.currentTrack ?: return
-    val isOnlineTrack = track.uriString.startsWith("http", ignoreCase = true) ||
-        track.folderName.startsWith("ONLINE:", ignoreCase = true)
+    val isOnlineTrack = track.isOnlineStream
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var showLyricsPane by remember { mutableStateOf(false) }
@@ -198,7 +197,6 @@ fun NowPlayingScreen(
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -249,7 +247,6 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Center Stage: Artwork OR Synced Lyrics
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -278,95 +275,95 @@ fun NowPlayingScreen(
                                     artSizePx = 512
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FormatSpecBadge(track = track)
-                                if (isAutoFetchingLyrics && lyrics == null) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { showLyricsPane = true },
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FormatSpecBadge(track = track)
+                                    if (isAutoFetchingLyrics && lyrics == null) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { showLyricsPane = true },
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                                         ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(10.dp),
-                                                strokeWidth = 1.5.dp,
-                                                color = accents.goldAccent
-                                            )
-                                            Text(
-                                                text = strings.autoFetchingLyricsHint,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = accents.goldSoft
-                                            )
-                                        }
-                                    }
-                                } else if (lyrics != null) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { showLyricsPane = true }
-                                            .testTag("lyrics_available_chip"),
-                                        color = accents.hiResGoldBg,
-                                        border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.6f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Lyrics,
-                                                contentDescription = null,
-                                                tint = accents.goldAccent,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = strings.lyricsAvailable,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = accents.goldSoft
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                showLyricsPane = true
-                                                onFetchOnlineLyrics(track)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(10.dp),
+                                                    strokeWidth = 1.5.dp,
+                                                    color = accents.goldAccent
+                                                )
+                                                Text(
+                                                    text = strings.autoFetchingLyricsHint,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accents.goldSoft
+                                                )
                                             }
-                                            .testTag("artwork_fetch_online_lyrics_chip"),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.5f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        }
+                                    } else if (lyrics != null) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { showLyricsPane = true }
+                                                .testTag("lyrics_available_chip"),
+                                            color = accents.hiResGoldBg,
+                                            border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.6f))
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CloudDownload,
-                                                contentDescription = null,
-                                                tint = accents.goldAccent,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = strings.fetchOnlineLyrics,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = accents.goldSoft
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Lyrics,
+                                                    contentDescription = null,
+                                                    tint = accents.goldAccent,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = strings.lyricsAvailable,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accents.goldSoft
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    showLyricsPane = true
+                                                    onFetchOnlineLyrics(track)
+                                                }
+                                                .testTag("artwork_fetch_online_lyrics_chip"),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(0.5.dp, accents.goldAccent.copy(alpha = 0.5f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.CloudDownload,
+                                                    contentDescription = null,
+                                                    tint = accents.goldAccent,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = strings.fetchOnlineLyrics,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accents.goldSoft
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
                         }
                     } else {
                         LyricsCenterPanel(
@@ -388,7 +385,6 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Track Info + Favorite
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -427,7 +423,6 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Seekbar
             Slider(
                 value = currentSliderValue,
                 onValueChange = {
@@ -467,7 +462,6 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Main Transport Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -540,13 +534,13 @@ fun NowPlayingScreen(
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = if (playbackState.repeatMode == Player.REPEAT_MODE_ONE) {
+                        imageVector = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
                             Icons.Filled.RepeatOne
                         } else {
                             Icons.Filled.Repeat
                         },
                         contentDescription = "Ulangi",
-                        tint = if (playbackState.repeatMode != Player.REPEAT_MODE_OFF) {
+                        tint = if (playbackState.repeatMode != PlaybackRepeatMode.OFF) {
                             accents.goldAccent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -557,7 +551,6 @@ fun NowPlayingScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Quick Utility Strip (EQ, Playlists, Smart Shuffle, Download for Online, Sleep Timer)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -687,7 +680,6 @@ fun NowPlayingScreen(
         }
     }
 
-    // Online Lyrics Candidates Picker Dialog
     if (lyricsStatus is LyricsUiStatus.Candidates) {
         AlertDialog(
             onDismissRequest = onDismissLyricsStatus,
@@ -726,15 +718,8 @@ fun NowPlayingScreen(
     }
 
     if (showOnlineSearchDialog) {
-        val defaultPair = remember(track.uriString, track.title, track.artist) {
-            OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist).firstOrNull()
-        }
-        val initialQuery = remember(defaultPair, track.title, track.artist) {
-            if (defaultPair != null) {
-                listOf(defaultPair.first, defaultPair.second).filter { it.isNotBlank() }.joinToString(" ").trim()
-            } else {
-                OnlineMusicRepository.cleanRawTrackTitle(track.title)
-            }
+        val initialQuery = remember(track.uriString, track.title, track.artist) {
+            onSuggestLyricsQuery(track)
         }
         var query by remember(track.uriString, initialQuery) { mutableStateOf(initialQuery) }
         AlertDialog(
@@ -885,7 +870,6 @@ private fun LyricsCenterPanel(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Lyrics Action Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

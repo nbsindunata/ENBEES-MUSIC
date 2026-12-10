@@ -3,7 +3,7 @@ package com.example.data.lyrics
 import android.util.Log
 import com.example.data.local.TrackEntity
 import com.example.data.online.GeminiAiRunner
-import com.example.data.online.OnlineMusicRepository
+import com.example.repository.OnlineStreamRepository
 import com.google.firebase.ai.type.Schema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -53,8 +53,8 @@ class LyricsAiSyncService {
             return Result.failure(IllegalArgumentException("No lyrics available to synchronize."))
         }
 
-        val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(track.title).ifBlank { track.title }
-        val cleanArtist = OnlineMusicRepository.cleanRawArtist(track.artist).ifBlank { track.artist }
+        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(track.title).ifBlank { track.title }
+        val cleanArtist = OnlineStreamRepository.cleanRawArtist(track.artist).ifBlank { track.artist }
         val noteLang = if (appLanguageCode.equals("id", ignoreCase = true)) "Indonesian" else "English"
 
         val hintInstruction = when (hint) {

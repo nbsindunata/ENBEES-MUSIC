@@ -2,6 +2,7 @@ package com.example.data.online
 
 import android.util.Log
 import com.example.data.local.TrackEntity
+import com.example.repository.OnlineStreamRepository
 import com.google.firebase.ai.type.Schema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -63,12 +64,12 @@ class SmartShuffleAiService {
     }
 
     fun markRecommendationUsed(title: String, artist: String) {
-        val normTitle = OnlineMusicRepository.cleanRawTrackTitle(title).lowercase().trim()
-        val normArtist = OnlineMusicRepository.cleanRawArtist(artist).lowercase().trim()
+        val normTitle = OnlineStreamRepository.cleanRawTrackTitle(title).lowercase().trim()
+        val normArtist = OnlineStreamRepository.cleanRawArtist(artist).lowercase().trim()
         synchronized(lock) {
             queuedRecommendations.removeAll { rec ->
-                val rTitle = OnlineMusicRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
-                val rArtist = OnlineMusicRepository.cleanRawArtist(rec.artist).lowercase().trim()
+                val rTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val rArtist = OnlineStreamRepository.cleanRawArtist(rec.artist).lowercase().trim()
                 rTitle == normTitle && (normArtist.isBlank() || rArtist.isBlank() || rArtist == normArtist)
             }
         }
@@ -83,7 +84,7 @@ class SmartShuffleAiService {
             val genre = activeDetectedGenre ?: return null
             val language = activeDetectedLanguage ?: return null
             val remaining = queuedRecommendations.filterNot { rec ->
-                val normTitle = OnlineMusicRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val normTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
                 normTitle in excludedTitlesAndArtists
             }
             if (remaining.size < 2) return null
@@ -102,8 +103,8 @@ class SmartShuffleAiService {
         useCachedPoolIfAvailable: Boolean = true,
         playlistSeedTracks: List<TrackEntity> = emptyList()
     ): Result<SmartShuffleAiPlan> {
-        val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(seedTrack.title).ifBlank { seedTrack.title.trim() }
-        val cleanArtist = OnlineMusicRepository.cleanRawArtist(seedTrack.artist).ifBlank { seedTrack.artist.trim() }
+        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(seedTrack.title).ifBlank { seedTrack.title.trim() }
+        val cleanArtist = OnlineStreamRepository.cleanRawArtist(seedTrack.artist).ifBlank { seedTrack.artist.trim() }
         val anchorKey = "${seedTrack.stableId}|${playlistSeedTracks.take(3).joinToString(",") { it.stableId }}"
 
         if (useCachedPoolIfAvailable) {
@@ -122,8 +123,8 @@ class SmartShuffleAiService {
             .distinctBy { it.stableId }
             .take(5)
             .mapNotNull { t ->
-                val tTitle = OnlineMusicRepository.cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
-                val tArtist = OnlineMusicRepository.cleanRawArtist(t.artist)
+                val tTitle = OnlineStreamRepository.cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
+                val tArtist = OnlineStreamRepository.cleanRawArtist(t.artist)
                 if (tTitle.isBlank()) null
                 else if (tArtist.isNotBlank()) "- $tTitle by $tArtist"
                 else "- $tTitle"
@@ -173,7 +174,7 @@ class SmartShuffleAiService {
                 ?: return Result.failure(IllegalStateException("Unable to parse Gemini AI Smart Shuffle recommendations."))
 
             val filteredRecs = parsed.recommendations.filter { rec ->
-                val normTitle = OnlineMusicRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val normTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
                 normTitle.isNotBlank() &&
                     normTitle != cleanTitle.lowercase().trim() &&
                     normTitle !in excludedCoreTitles
@@ -224,7 +225,7 @@ class SmartShuffleAiService {
                         language = language
                     )
                 }.distinctBy {
-                    "${OnlineMusicRepository.cleanRawTrackTitle(it.title).lowercase()}|${OnlineMusicRepository.cleanRawArtist(it.artist).lowercase()}"
+                    "${OnlineStreamRepository.cleanRawTrackTitle(it.title).lowercase()}|${OnlineStreamRepository.cleanRawArtist(it.artist).lowercase()}"
                 }
                 if (recommendations.isEmpty() && detectedGenre.isBlank() && detectedLanguage.isBlank()) {
                     return@runCatching null

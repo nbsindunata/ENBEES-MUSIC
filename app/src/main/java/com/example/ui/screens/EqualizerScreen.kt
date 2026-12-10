@@ -63,16 +63,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.EqPresetEntity
-import com.example.player.EqBandUi
-import com.example.player.EqualizerUiState
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.viewmodel.EqBandState
+import com.example.viewmodel.EqUiState
 import kotlin.math.roundToInt
 
 @Composable
 fun EqualizerScreen(
-    eqState: EqualizerUiState,
+    eqState: EqUiState,
     presets: List<EqPresetEntity>,
     onToggleEnabled: (Boolean) -> Unit,
     onToggleBitPerfect: (Boolean) -> Unit,
@@ -431,7 +431,7 @@ fun EqualizerScreen(
 
 @Composable
 private fun EqResponseCurveCanvas(
-    bands: List<EqBandUi>,
+    bands: List<EqBandState>,
     minDb: Float,
     maxDb: Float,
     isActive: Boolean,
@@ -502,7 +502,7 @@ private fun EqResponseCurveCanvas(
 
 @Composable
 private fun VerticalEqFader(
-    band: EqBandUi,
+    band: EqBandState,
     minDb: Float,
     maxDb: Float,
     enabled: Boolean,

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,14 +83,19 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
-import com.example.data.online.OnlinePlatform
-import com.example.data.scanner.AlbumArtResolver
 import com.example.ui.formatDurationClock
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.formatSampleRateKhz
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
 import com.example.ui.theme.LocalEnbeesAccents
+
+interface TrackArtworkLoader {
+    fun peekMemory(uriString: String?): ByteArray?
+    suspend fun loadArtworkBytes(context: Context, track: TrackEntity): ByteArray?
+}
+
+val LocalTrackArtworkLoader = staticCompositionLocalOf<TrackArtworkLoader?> { null }
 
 @Composable
 fun RemoteArtworkBox(
@@ -219,16 +226,17 @@ fun AlbumArtImage(
 ) {
     val accents = LocalEnbeesAccents.current
     val context = LocalContext.current
+    val artworkLoader = LocalTrackArtworkLoader.current
     val remoteArtUrl = remember(track?.filePath) {
         track?.filePath?.takeIf { it.startsWith("http", ignoreCase = true) }
     }
     val artBytes by produceState<ByteArray?>(
-        initialValue = AlbumArtResolver.peekMemory(track?.uriString),
+        initialValue = artworkLoader?.peekMemory(track?.uriString),
         key1 = track?.uriString,
         key2 = remoteArtUrl
     ) {
         value = if (track != null && remoteArtUrl == null) {
-            AlbumArtResolver.getArtworkBytes(context, track)
+            artworkLoader?.loadArtworkBytes(context, track)
         } else null
     }
 
@@ -316,7 +324,7 @@ fun TrackRowItem(
     val strings = LocalAppStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
     val onlinePlatform = remember(track.folderName) {
-        if (isOnlineStream) OnlinePlatform.fromTrack(track) else null
+        if (isOnlineStream) OnlineSourceBrand.fromFolderName(track.folderName) else null
     }
 
     Surface(
@@ -445,7 +453,6 @@ fun TrackRowItem(
                 }
             }
 
-            // Favorite heart button for all tracks (local & online)
             IconButton(
                 onClick = onToggleFavorite,
                 modifier = Modifier
@@ -459,7 +466,6 @@ fun TrackRowItem(
                 )
             }
 
-            // Quick "+" Add to Playlist button on EVERY offline & online search/library row
             IconButton(
                 onClick = onAddToPlaylist,
                 modifier = Modifier
@@ -473,7 +479,6 @@ fun TrackRowItem(
                 )
             }
 
-            // Online download button for saving tracks to Music/Enbees Music
             if (isOnlineStream && onDownloadClick != null) {
                 IconButton(
                     onClick = { if (downloadProgress == null) onDownloadClick() },
@@ -862,7 +867,7 @@ fun AudioDetailsDialog(
 ) {
     val strings = LocalAppStrings.current
     val sizeLabel = if (track.isOnlineStream || track.fileSizeBytes <= 0L) {
-        OnlinePlatform.fromTrack(track)?.displayName ?: "Online Stream"
+        OnlineSourceBrand.fromFolderName(track.folderName)?.displayName ?: "Online Stream"
     } else {
         String.format("%.2f MB", track.fileSizeBytes / (1024.0 * 1024.0))
     }

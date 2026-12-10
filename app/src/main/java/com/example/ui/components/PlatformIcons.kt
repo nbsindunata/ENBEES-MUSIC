@@ -23,27 +23,49 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.online.OnlinePlatform
+
+enum class OnlineSourceBrand(val displayName: String) {
+    ARCHIVE("Internet Archive"),
+    CCMIXTER("ccMixter"),
+    JIOSAAVN("JioSaavn"),
+    AUDIUS("Audius"),
+    HEARTHIS("Hearthis"),
+    BANDCAMP("Bandcamp"),
+    SOUNDCLOUD("SoundCloud"),
+    YOUTUBE("YouTube");
+
+    companion object {
+        fun fromKey(key: String?): OnlineSourceBrand? {
+            if (key.isNullOrBlank()) return null
+            return entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+        }
+
+        fun fromFolderName(folderName: String?): OnlineSourceBrand? {
+            if (folderName.isNullOrBlank() || !folderName.startsWith("ONLINE:", ignoreCase = true)) return null
+            return fromKey(folderName.substringAfter(':'))
+        }
+    }
+}
 
 @Composable
 fun PlatformAppIconBadge(
-    platform: OnlinePlatform,
+    platform: OnlineSourceBrand,
     modifier: Modifier = Modifier,
     size: Dp = 28.dp
 ) {
     val bgColor = when (platform) {
-        OnlinePlatform.YOUTUBE -> Color(0xFFFF0033)
-        OnlinePlatform.SOUNDCLOUD -> Color(0xFFFF5500)
-        OnlinePlatform.ARCHIVE -> Color(0xFF2B2B2B)
-        OnlinePlatform.AUDIUS -> Color(0xFF7E1BCC)
-        OnlinePlatform.HEARTHIS -> Color(0xFFE63946)
-        OnlinePlatform.CCMIXTER -> Color(0xFF0E7C7B)
-        OnlinePlatform.JIOSAAVN -> Color(0xFF19B58F)
-        OnlinePlatform.BANDCAMP -> Color(0xFF1DA0C3)
+        OnlineSourceBrand.YOUTUBE -> Color(0xFFFF0033)
+        OnlineSourceBrand.SOUNDCLOUD -> Color(0xFFFF5500)
+        OnlineSourceBrand.ARCHIVE -> Color(0xFF2B2B2B)
+        OnlineSourceBrand.AUDIUS -> Color(0xFF7E1BCC)
+        OnlineSourceBrand.HEARTHIS -> Color(0xFFE63946)
+        OnlineSourceBrand.CCMIXTER -> Color(0xFF0E7C7B)
+        OnlineSourceBrand.JIOSAAVN -> Color(0xFF19B58F)
+        OnlineSourceBrand.BANDCAMP -> Color(0xFF1DA0C3)
     }
 
     val borderColor = when (platform) {
-        OnlinePlatform.ARCHIVE -> Color(0xFF8C8C8C).copy(alpha = 0.7f)
+        OnlineSourceBrand.ARCHIVE -> Color(0xFF8C8C8C).copy(alpha = 0.7f)
         else -> Color.White.copy(alpha = 0.16f)
     }
 
@@ -66,7 +88,7 @@ fun PlatformAppIconBadge(
                 val w = this.size.width
                 val h = this.size.height
                 when (platform) {
-                    OnlinePlatform.YOUTUBE -> {
+                    OnlineSourceBrand.YOUTUBE -> {
                         val playPath = Path().apply {
                             moveTo(w * 0.34f, h * 0.22f)
                             lineTo(w * 0.78f, h * 0.50f)
@@ -75,7 +97,7 @@ fun PlatformAppIconBadge(
                         }
                         drawPath(playPath, color = Color.White)
                     }
-                    OnlinePlatform.SOUNDCLOUD -> {
+                    OnlineSourceBrand.SOUNDCLOUD -> {
                         val barHeights = listOf(0.32f, 0.48f, 0.62f, 0.72f)
                         val barWidth = w * 0.085f
                         barHeights.forEachIndexed { index, frac ->
@@ -104,7 +126,7 @@ fun PlatformAppIconBadge(
                             size = Size(w * 0.28f, h * 0.22f)
                         )
                     }
-                    OnlinePlatform.ARCHIVE -> {
+                    OnlineSourceBrand.ARCHIVE -> {
                         val stroke = (w * 0.08f).coerceAtLeast(1.2f)
                         val roof = Path().apply {
                             moveTo(w * 0.10f, h * 0.30f)
@@ -129,7 +151,7 @@ fun PlatformAppIconBadge(
                             cornerRadius = CornerRadius(2f, 2f)
                         )
                     }
-                    OnlinePlatform.AUDIUS -> {
+                    OnlineSourceBrand.AUDIUS -> {
                         val stroke = (w * 0.15f).coerceAtLeast(1.6f)
                         val aPath = Path().apply {
                             moveTo(w * 0.16f, h * 0.82f)
@@ -149,7 +171,7 @@ fun PlatformAppIconBadge(
                             cap = StrokeCap.Round
                         )
                     }
-                    OnlinePlatform.HEARTHIS -> {
+                    OnlineSourceBrand.HEARTHIS -> {
                         val bars = listOf(0.45f, 0.82f, 0.55f, 0.82f, 0.45f)
                         val barW = w * 0.12f
                         bars.forEachIndexed { idx, frac ->
@@ -163,7 +185,7 @@ fun PlatformAppIconBadge(
                             )
                         }
                     }
-                    OnlinePlatform.CCMIXTER -> {
+                    OnlineSourceBrand.CCMIXTER -> {
                         val stroke = (w * 0.12f).coerceAtLeast(1.4f)
                         drawCircle(
                             color = Color.White,
@@ -178,8 +200,7 @@ fun PlatformAppIconBadge(
                             style = Stroke(width = stroke)
                         )
                     }
-                    OnlinePlatform.JIOSAAVN -> {
-                        // Crisp concentric sonic wave + center note dot
+                    OnlineSourceBrand.JIOSAAVN -> {
                         val stroke = (w * 0.13f).coerceAtLeast(1.5f)
                         drawCircle(
                             color = Color.White,
@@ -205,8 +226,7 @@ fun PlatformAppIconBadge(
                             style = Stroke(width = stroke, cap = StrokeCap.Round)
                         )
                     }
-                    OnlinePlatform.BANDCAMP -> {
-                        // Classic Bandcamp tilted parallelogram
+                    OnlineSourceBrand.BANDCAMP -> {
                         val prism = Path().apply {
                             moveTo(w * 0.26f, h * 0.22f)
                             lineTo(w * 0.90f, h * 0.22f)

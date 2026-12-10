@@ -5,7 +5,7 @@ import android.net.Uri
 import com.example.data.local.LyricsDao
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
-import com.example.data.online.OnlineMusicRepository
+import com.example.repository.OnlineStreamRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -64,7 +64,7 @@ class LyricsRepository(
             if (!preferredTitle.isNullOrBlank()) {
                 add(preferredArtist.orEmpty().trim() to preferredTitle.trim())
             }
-            addAll(OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist))
+            addAll(OnlineStreamRepository.buildCleanSearchCandidates(track.title, track.artist))
         }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
 
         val validAlbum = if (isOnlineTrack || track.album.trim().lowercase() in syntheticAlbumNames) {
@@ -110,8 +110,8 @@ class LyricsRepository(
                     .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
                 if (results.isEmpty()) return@runCatching null
 
-                val refTitleTokens = OnlineMusicRepository.tokenizeForMatch(
-                    preferredTitle ?: OnlineMusicRepository.cleanRawTrackTitle(track.title)
+                val refTitleTokens = OnlineStreamRepository.tokenizeForMatch(
+                    preferredTitle ?: OnlineStreamRepository.cleanRawTrackTitle(track.title)
                 )
                 val refArtists = candidatePairs.map { it.first }.filter { it.isNotBlank() }
 
@@ -119,9 +119,9 @@ class LyricsRepository(
                     .mapNotNull { cand ->
                         val candTitle = cand.trackName.orEmpty()
                         val titleSim = if (refTitleTokens.isNotEmpty()) {
-                            OnlineMusicRepository.tokenOverlapScore(
+                            OnlineStreamRepository.tokenOverlapScore(
                                 refTitleTokens,
-                                OnlineMusicRepository.tokenizeForMatch(candTitle)
+                                OnlineStreamRepository.tokenizeForMatch(candTitle)
                             )
                         } else 0.5
                         if (titleSim < 0.45) return@mapNotNull null
@@ -195,7 +195,7 @@ class LyricsRepository(
             if (!preferredTitle.isNullOrBlank()) {
                 add(preferredArtist.orEmpty().trim() to preferredTitle.trim())
             }
-            addAll(OnlineMusicRepository.buildCleanSearchCandidates(track.title, track.artist))
+            addAll(OnlineStreamRepository.buildCleanSearchCandidates(track.title, track.artist))
         }.distinctBy { "${it.first.lowercase()}|${it.second.lowercase()}" }
 
         val validAlbum = if (isOnlineTrack || track.album.trim().lowercase() in syntheticAlbumNames) {

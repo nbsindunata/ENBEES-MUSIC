@@ -12,9 +12,10 @@ import android.util.Log
 import com.example.data.local.TrackEntity
 import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.AudioInspector
-import com.example.player.EnbeesPlayerController
+import com.example.player.AudioPlayerManager
 import com.example.player.PLAYBACK_HTTP_USER_AGENT
 import com.example.player.StreamHeadersRegistry
+import com.example.repository.OnlineStreamRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,7 +45,7 @@ data class DownloadedTrackResult(
 
 class OnlineTrackDownloader(
     private val context: Context,
-    private val onlineMusicRepository: OnlineMusicRepository
+    private val onlineStreamRepository: OnlineStreamRepository
 ) {
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,7 +65,7 @@ class OnlineTrackDownloader(
     ): Result<DownloadedTrackResult> = withContext(Dispatchers.IO) {
         try {
             onProgress(1)
-            val resolved = onlineMusicRepository.resolveTrackForDownload(track).getOrElse { err ->
+            val resolved = onlineStreamRepository.resolveTrackForDownload(track).getOrElse { err ->
                 return@withContext Result.failure(err)
             }
             val streamUrl = resolved.uriString
@@ -72,7 +73,7 @@ class OnlineTrackDownloader(
                 return@withContext Result.failure(IllegalStateException("Stream URL is not downloadable."))
             }
 
-            val isHls = EnbeesPlayerController.isHlsMediaSource(streamUrl, resolved.mimeType)
+            val isHls = AudioPlayerManager.isHlsMediaSource(streamUrl, resolved.mimeType)
             if (isHls) {
                 return@withContext downloadHlsToMediaStore(
                     originalTrack = track,
@@ -112,7 +113,7 @@ class OnlineTrackDownloader(
             val totalBytes = body.contentLength().coerceAtLeast(0L)
             val meta = resolveAudioFormatMeta(streamUrl, contentType, resolvedTrack)
             val cleanArtist = cleanArtistForTag(originalTrack.artist.ifBlank { resolvedTrack.artist })
-            val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(originalTrack.title)
+            val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(originalTrack.title)
                 .ifBlank { originalTrack.title.trim().ifBlank { "Enbees Track" } }
             val fileName = sanitizeFileName(cleanArtist, cleanTitle, meta.extension)
 
@@ -214,7 +215,7 @@ class OnlineTrackDownloader(
         }
         val meta = AudioFileFormatMeta(extension = ext, mimeType = mime, formatLabel = formatLabel)
         val cleanArtist = cleanArtistForTag(originalTrack.artist.ifBlank { resolvedTrack.artist })
-        val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(originalTrack.title)
+        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(originalTrack.title)
             .ifBlank { originalTrack.title.trim().ifBlank { "Enbees Track" } }
         val fileName = sanitizeFileName(cleanArtist, cleanTitle, meta.extension)
 
@@ -282,8 +283,8 @@ class OnlineTrackDownloader(
     ) {
         AlbumArtResolver.clearKnownNoArt(savedTrack.uriString)
         runCatching {
-            val ytId = YouTubeStreamRepository.extractVideoIdFromUrl(originalTrack.stableId)
-                ?: YouTubeStreamRepository.extractVideoIdFromUrl(resolvedTrack.stableId)
+            val ytId = OnlineStreamRepository.extractVideoIdFromUrl(originalTrack.stableId)
+                ?: OnlineStreamRepository.extractVideoIdFromUrl(resolvedTrack.stableId)
             val candidateUrls = buildList {
                 originalTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
                 resolvedTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
@@ -302,7 +303,7 @@ class OnlineTrackDownloader(
             }
             if (artBytes == null) {
                 val enrichedUrl = withTimeoutOrNull(2500L) {
-                    onlineMusicRepository.enrichOnlineTrackMetadata(originalTrack)?.artworkUrl
+                    onlineStreamRepository.enrichOnlineTrackMetadata(originalTrack)?.artworkUrl
                 }
                 if (!enrichedUrl.isNullOrBlank()) {
                     val downloaded = withTimeoutOrNull(3000L) { fetchBytes(enrichedUrl) }
@@ -544,7 +545,7 @@ class OnlineTrackDownloader(
         private val MULTISPACE = Regex("""\s+""")
 
         private fun cleanArtistForTag(rawArtist: String): String {
-            val cleaned = OnlineMusicRepository.cleanRawArtist(rawArtist)
+            val cleaned = OnlineStreamRepository.cleanRawArtist(rawArtist)
             return if (cleaned.equals("Artis Online", ignoreCase = true) ||
                 cleaned.equals("Artis Tidak Diketahui", ignoreCase = true) ||
                 cleaned.isBlank()
@@ -556,7 +557,7 @@ class OnlineTrackDownloader(
         }
 
         fun sanitizeFileName(artist: String, title: String, extension: String): String {
-            val cleanTitle = OnlineMusicRepository.cleanRawTrackTitle(title)
+            val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(title)
                 .ifBlank { title }
                 .replace(ILLEGAL_FILENAME_CHARS, " ")
                 .replace(MULTISPACE, " ")

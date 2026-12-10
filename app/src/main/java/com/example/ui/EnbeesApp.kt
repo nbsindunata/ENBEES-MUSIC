@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -47,6 +48,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -84,19 +86,22 @@ import com.example.ui.components.AudioDetailsDialog
 import com.example.ui.components.ConfirmRemoveTrackDialog
 import com.example.ui.components.EditTrackTagsDialog
 import com.example.ui.components.ListeningReminderDialog
+import com.example.ui.components.LocalTrackArtworkLoader
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.TrackArtworkLoader
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
-import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.NowPlayingScreen
+import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.viewmodel.MusicViewModel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,7 +150,7 @@ private suspend fun SnackbarHostState.showTimedSnackbar(
 }
 
 @Composable
-fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
+fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
     val context = LocalContext.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val currentLanguage = remember(preferences.appLanguageCode) {
@@ -155,188 +160,246 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         AppThemeOption.fromKey(preferences.selectedThemeId, preferences.darkTheme)
     }
     val localizedStrings = remember(currentLanguage) { stringsFor(currentLanguage) }
-
-    CompositionLocalProvider(LocalAppStrings provides localizedStrings) {
-    EnbeesAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
-        val strings = LocalAppStrings.current
-        val navController = rememberNavController()
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route ?: EnbeesRoutes.LIBRARY
-
-        val accents = LocalEnbeesAccents.current
-        val snackbarHostState = remember { SnackbarHostState() }
-
-        val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-        val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
-        val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
-        val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
-        val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
-        val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
-        val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
-        val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-        val selectedLibraryTab by viewModel.selectedLibraryTab.collectAsStateWithLifecycle()
-        val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
-        val longestPlayed by viewModel.longestPlayedTracks.collectAsStateWithLifecycle()
-        val todayListenedMs by viewModel.todayListenedMs.collectAsStateWithLifecycle()
-        val totalAllTimeMs by viewModel.totalAllTimePlayedMs.collectAsStateWithLifecycle()
-        val recentDays by viewModel.recentDailyListening.collectAsStateWithLifecycle()
-        val currentLyrics by viewModel.currentLyrics.collectAsStateWithLifecycle()
-        val lyricsStatus by viewModel.lyricsStatus.collectAsStateWithLifecycle()
-        val isAutoFetchingLyrics by viewModel.isAutoFetchingLyrics.collectAsStateWithLifecycle()
-        val currentSortOption by viewModel.currentSortOption.collectAsStateWithLifecycle()
-        val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
-        val onlineQuery by viewModel.onlineQuery.collectAsStateWithLifecycle()
-        val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
-        val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
-        val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
-        val filteredOnlineTracks by viewModel.filteredOnlineTracks.collectAsStateWithLifecycle()
-        val filteredOnlinePlaylists by viewModel.filteredOnlinePlaylists.collectAsStateWithLifecycle()
-        val onlineSearchFilter by viewModel.onlineSearchFilter.collectAsStateWithLifecycle()
-        val selectedOnlinePlatformFilter by viewModel.selectedOnlinePlatformFilter.collectAsStateWithLifecycle()
-        val availableOnlinePlatforms by viewModel.availableOnlinePlatforms.collectAsStateWithLifecycle()
-        val resolvingOnlineTrackUri by viewModel.resolvingOnlineTrackUri.collectAsStateWithLifecycle()
-        val selectedOnlinePlaylist by viewModel.selectedOnlinePlaylist.collectAsStateWithLifecycle()
-        val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
-        val isLoadingPlaylistTracks by viewModel.isLoadingPlaylistTracks.collectAsStateWithLifecycle()
-        val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
-        val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
-        val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
-        val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
-        val isAiSyncingLyrics by viewModel.isAiSyncingLyrics.collectAsStateWithLifecycle()
-        val isOptimizingPowerAi by viewModel.isOptimizingPowerAi.collectAsStateWithLifecycle()
-        val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
-        val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
-        val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
-        val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
-
-        var showNowPlaying by remember { mutableStateOf(false) }
-        var initialLanguageDismissed by remember { mutableStateOf(false) }
-        var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
-        var trackForDetailsDialog by remember { mutableStateOf<TrackEntity?>(null) }
-        var trackForEditTagsDialog by remember { mutableStateOf<TrackEntity?>(null) }
-        var trackForRemoveDialog by remember { mutableStateOf<TrackEntity?>(null) }
-
-        val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+    val artworkLoader = remember(viewModel) {
+        object : TrackArtworkLoader {
+            override fun peekMemory(uriString: String?): ByteArray? = viewModel.peekTrackArtwork(uriString)
+            override suspend fun loadArtworkBytes(context: Context, track: TrackEntity): ByteArray? =
+                viewModel.loadTrackArtwork(context, track)
         }
+    }
 
-        val permissionLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestMultiplePermissions()
-        ) { results ->
-            val granted = results[audioPermission] == true
-            viewModel.onPermissionStatusChanged(granted)
-        }
+    CompositionLocalProvider(
+        LocalAppStrings provides localizedStrings,
+        LocalTrackArtworkLoader provides artworkLoader
+    ) {
+        EnbeesAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
+            val strings = LocalAppStrings.current
+            val navController = rememberNavController()
+            val navBackStackEntry by navController.currentBackStackEntryAsState()
+            val currentRoute = navBackStackEntry?.destination?.route ?: EnbeesRoutes.LIBRARY
 
-        val safAudioLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenMultipleDocuments()
-        ) { uris ->
-            if (uris.isNotEmpty()) {
-                viewModel.importAudioFiles(uris)
+            val accents = LocalEnbeesAccents.current
+            val snackbarHostState = remember { SnackbarHostState() }
+
+            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+            val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
+            val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
+            val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
+            val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
+            val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
+            val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+            val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+            val selectedLibraryTab by viewModel.selectedLibraryTab.collectAsStateWithLifecycle()
+            val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+            val last100PlayedTracks by viewModel.last100PlayedTracks.collectAsStateWithLifecycle()
+            val likedOnlineTracks by viewModel.likedOnlineTracks.collectAsStateWithLifecycle()
+            val longestPlayed by viewModel.longestPlayedTracks.collectAsStateWithLifecycle()
+            val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
+            val mostPlayedTracks by viewModel.mostPlayedTracks.collectAsStateWithLifecycle()
+            val recentlyAddedTracks by viewModel.recentlyAddedTracks.collectAsStateWithLifecycle()
+            val todayListenedMs by viewModel.todayListenedMs.collectAsStateWithLifecycle()
+            val totalAllTimeMs by viewModel.totalAllTimePlayedMs.collectAsStateWithLifecycle()
+            val recentDays by viewModel.recentDailyListening.collectAsStateWithLifecycle()
+            val currentLyrics by viewModel.currentLyrics.collectAsStateWithLifecycle()
+            val lyricsStatus by viewModel.lyricsStatus.collectAsStateWithLifecycle()
+            val isAutoFetchingLyrics by viewModel.isAutoFetchingLyrics.collectAsStateWithLifecycle()
+            val currentSortOption by viewModel.currentSortOption.collectAsStateWithLifecycle()
+            val isOnlineMode by viewModel.isOnlineMode.collectAsStateWithLifecycle()
+            val onlineQuery by viewModel.onlineQuery.collectAsStateWithLifecycle()
+            val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
+            val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
+            val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+            val filteredOnlineTracks by viewModel.filteredOnlineTracks.collectAsStateWithLifecycle()
+            val filteredOnlinePlaylists by viewModel.filteredOnlinePlaylists.collectAsStateWithLifecycle()
+            val onlineSearchFilter by viewModel.onlineSearchFilter.collectAsStateWithLifecycle()
+            val selectedOnlinePlatformFilter by viewModel.selectedOnlinePlatformFilter.collectAsStateWithLifecycle()
+            val availableOnlinePlatforms by viewModel.availableOnlinePlatforms.collectAsStateWithLifecycle()
+            val resolvingOnlineTrackUri by viewModel.resolvingOnlineTrackUri.collectAsStateWithLifecycle()
+            val selectedOnlinePlaylist by viewModel.selectedOnlinePlaylist.collectAsStateWithLifecycle()
+            val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
+            val isLoadingPlaylistTracks by viewModel.isLoadingPlaylistTracks.collectAsStateWithLifecycle()
+            val isSearchingOnline by viewModel.isSearchingOnline.collectAsStateWithLifecycle()
+            val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
+            val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
+            val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
+            val isAiSyncingLyrics by viewModel.isAiSyncingLyrics.collectAsStateWithLifecycle()
+            val isOptimizingPowerAi by viewModel.isOptimizingPowerAi.collectAsStateWithLifecycle()
+            val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+            val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
+            val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
+            val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
+
+            var showNowPlaying by remember { mutableStateOf(false) }
+            var initialLanguageDismissed by remember { mutableStateOf(false) }
+            var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
+            var trackForDetailsDialog by remember { mutableStateOf<TrackEntity?>(null) }
+            var trackForEditTagsDialog by remember { mutableStateOf<TrackEntity?>(null) }
+            var trackForRemoveDialog by remember { mutableStateOf<TrackEntity?>(null) }
+
+            val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
             }
-        }
 
-        val safLrcLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            val trackUri = playbackState.currentTrack?.uriString
-            if (uri != null && trackUri != null) {
-                viewModel.importLrcFile(trackUri, uri)
+            val permissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { results ->
+                val granted = results[audioPermission] == true
+                viewModel.onPermissionStatusChanged(granted)
             }
-        }
 
-        LaunchedEffect(Unit) {
-            viewModel.attemptSilentGoogleSignIn(context)
-            val isGranted = ContextCompat.checkSelfPermission(
-                context,
-                audioPermission
-            ) == PackageManager.PERMISSION_GRANTED
-            viewModel.onPermissionStatusChanged(isGranted)
-            if (!isGranted) {
-                val toRequest = buildList {
-                    add(audioPermission)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        add(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }.toTypedArray()
-                permissionLauncher.launch(toRequest)
+            val safAudioLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                if (uris.isNotEmpty()) {
+                    viewModel.importAudioFiles(uris)
+                }
             }
-        }
 
-        LaunchedEffect(statusBanner) {
-            val msg = statusBanner ?: return@LaunchedEffect
-            val isUndo = msg.contains("dihapus dari daftar") || msg.startsWith("Removed ")
-            val res = snackbarHostState.showTimedSnackbar(
-                message = msg,
-                actionLabel = if (isUndo) strings.undo else null
-            )
-            if (res == SnackbarResult.ActionPerformed && isUndo) {
-                viewModel.undoLastRemovedTrack()
+            val safLrcLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                val trackUri = playbackState.currentTrack?.uriString
+                if (uri != null && trackUri != null) {
+                    viewModel.importLrcFile(trackUri, uri)
+                }
             }
-            viewModel.clearStatusBanner()
-        }
 
-        LaunchedEffect(playbackState.errorMessage) {
-            val err = playbackState.errorMessage ?: return@LaunchedEffect
-            snackbarHostState.showTimedSnackbar(message = err)
-            viewModel.playerController.clearError()
-        }
+            LaunchedEffect(Unit) {
+                viewModel.attemptSilentGoogleSignIn(context)
+                val isGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    audioPermission
+                ) == PackageManager.PERMISSION_GRANTED
+                viewModel.onPermissionStatusChanged(isGranted)
+                if (!isGranted) {
+                    val toRequest = buildList {
+                        add(audioPermission)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    permissionLauncher.launch(toRequest)
+                }
+            }
 
-        val navItems = remember(strings) {
-            listOf(
-                EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-                EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
-                EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
-                EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, Icons.Filled.Insights, Icons.Outlined.Insights),
-                EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
-            )
-        }
+            LaunchedEffect(statusBanner) {
+                val msg = statusBanner ?: return@LaunchedEffect
+                val isUndo = msg.contains("dihapus dari daftar") || msg.startsWith("Removed ")
+                val res = snackbarHostState.showTimedSnackbar(
+                    message = msg,
+                    actionLabel = if (isUndo) strings.undo else null
+                )
+                if (res == SnackbarResult.ActionPerformed && isUndo) {
+                    viewModel.undoLastRemovedTrack()
+                }
+                viewModel.clearStatusBanner()
+            }
 
-        val activeTrackIdentifier = playbackState.currentTrack?.stableId ?: playbackState.currentTrack?.uriString
+            LaunchedEffect(playbackState.errorMessage) {
+                val err = playbackState.errorMessage ?: return@LaunchedEffect
+                snackbarHostState.showTimedSnackbar(message = err)
+                viewModel.clearPlaybackError()
+            }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavigationRail = maxWidth >= 600.dp
+            val navItems = remember(strings) {
+                listOf(
+                    EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+                    EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
+                    EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
+                    EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, Icons.Filled.Insights, Icons.Outlined.Insights),
+                    EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
+                )
+            }
 
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                contentWindowInsets = WindowInsets.safeDrawing,
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        androidx.compose.material3.Snackbar(
-                            snackbarData = data,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            actionColor = accents.goldAccent,
-                            dismissActionContentColor = accents.goldSoft
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!useNavigationRail && !showNowPlaying) {
-                        Column {
-                            val currentTrack = playbackState.currentTrack
-                            if (currentTrack != null) {
-                                MiniPlayerBar(
-                                    track = currentTrack,
-                                    isPlaying = playbackState.isPlaying,
-                                    positionMs = playbackState.positionMs,
-                                    durationMs = playbackState.durationMs,
-                                    onOpenNowPlaying = { showNowPlaying = true },
-                                    onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
-                                    onSkipNext = { viewModel.playerController.skipNext() }
-                                )
+            val activeTrackIdentifier = playbackState.currentTrack?.stableId ?: playbackState.currentTrack?.uriString
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavigationRail = maxWidth >= 600.dp
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                actionColor = accents.goldAccent,
+                                dismissActionContentColor = accents.goldSoft
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!useNavigationRail && !showNowPlaying) {
+                            Column {
+                                val currentTrack = playbackState.currentTrack
+                                if (currentTrack != null) {
+                                    MiniPlayerBar(
+                                        track = currentTrack,
+                                        isPlaying = playbackState.isPlaying,
+                                        positionMs = playbackState.positionMs,
+                                        durationMs = playbackState.durationMs,
+                                        onOpenNowPlaying = { showNowPlaying = true },
+                                        onTogglePlayPause = viewModel::togglePlayPause,
+                                        onSkipNext = viewModel::skipNext
+                                    )
+                                }
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 4.dp
+                                ) {
+                                    navItems.forEach { item ->
+                                        val selected = currentRoute == item.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navController.navigateTopLevel(item.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = item.label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                                selectedTextColor = accents.goldSoft,
+                                                indicatorColor = accents.goldAccent,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier.testTag("nav_${item.route}")
+                                        )
+                                    }
+                                }
                             }
-                            NavigationBar(
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        if (useNavigationRail && !showNowPlaying) {
+                            NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 4.dp
+                                modifier = Modifier.fillMaxHeight()
                             ) {
                                 navItems.forEach { item ->
                                     val selected = currentRoute == item.route
-                                    NavigationBarItem(
+                                    NavigationRailItem(
                                         selected = selected,
                                         onClick = { navController.navigateTopLevel(item.route) },
                                         icon = {
@@ -345,347 +408,326 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                                 contentDescription = item.label
                                             )
                                         },
-                                        label = {
-                                            Text(
-                                                text = item.label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
+                                        label = { Text(item.label) },
+                                        colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                                             selectedTextColor = accents.goldSoft,
-                                            indicatorColor = accents.goldAccent,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            indicatorColor = accents.goldAccent
                                         ),
-                                        modifier = Modifier.testTag("nav_${item.route}")
+                                        modifier = Modifier.testTag("nav_rail_${item.route}")
                                     )
                                 }
                             }
                         }
-                    }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useNavigationRail && !showNowPlaying) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            navItems.forEach { item ->
-                                val selected = currentRoute == item.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navController.navigateTopLevel(item.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = item.label
-                                        )
-                                    },
-                                    label = { Text(item.label) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                        selectedTextColor = accents.goldSoft,
-                                        indicatorColor = accents.goldAccent
-                                    ),
-                                    modifier = Modifier.testTag("nav_rail_${item.route}")
-                                )
-                            }
-                        }
-                    }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = EnbeesRoutes.LIBRARY
-                        ) {
-                            composable(EnbeesRoutes.LIBRARY) {
-                                LibraryScreen(
-                                    tracks = filteredTracks,
-                                    hiResCount = hiResTracks.size,
-                                    currentTrackUri = activeTrackIdentifier,
-                                    hasAudioPermission = hasAudioPermission,
-                                    isSyncing = isSyncing,
-                                    searchQuery = searchQuery,
-                                    selectedTab = selectedLibraryTab,
-                                    sortOption = currentSortOption,
-                                    prioritizeHiResSort = preferences.prioritizeHiResSort,
-                                    sessionListenedMs = playbackState.sessionListenedMs,
-                                    onSearchQueryChange = viewModel::updateSearchQuery,
-                                    onSelectTab = viewModel::selectLibraryTab,
-                                    onSelectSortOption = viewModel::setLibrarySortOption,
-                                    onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
-                                    onRequestAudioPermission = {
-                                        val toRequest = buildList {
-                                            add(audioPermission)
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                add(Manifest.permission.POST_NOTIFICATIONS)
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = EnbeesRoutes.LIBRARY
+                            ) {
+                                composable(EnbeesRoutes.LIBRARY) {
+                                    HomeScreen(
+                                        tracks = filteredTracks,
+                                        hiResCount = hiResTracks.size,
+                                        currentTrackUri = activeTrackIdentifier,
+                                        hasAudioPermission = hasAudioPermission,
+                                        isSyncing = isSyncing,
+                                        searchQuery = searchQuery,
+                                        selectedTab = selectedLibraryTab,
+                                        sortOption = currentSortOption,
+                                        prioritizeHiResSort = preferences.prioritizeHiResSort,
+                                        sessionListenedMs = playbackState.sessionListenedMs,
+                                        onSearchQueryChange = viewModel::updateSearchQuery,
+                                        onSelectTab = viewModel::selectLibraryTab,
+                                        onSelectSortOption = viewModel::setLibrarySortOption,
+                                        onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
+                                        onRequestAudioPermission = {
+                                            val toRequest = buildList {
+                                                add(audioPermission)
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            }.toTypedArray()
+                                            permissionLauncher.launch(toRequest)
+                                        },
+                                        onSyncLibrary = viewModel::syncLibrary,
+                                        onImportAudioFiles = {
+                                            safAudioLauncher.launch(arrayOf("audio/*"))
+                                        },
+                                        onPlayTrack = { track, queue ->
+                                            viewModel.playTrack(track, queue)
+                                            showNowPlaying = true
+                                        },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onAddToPlaylist = { trackForPlaylistDialog = it },
+                                        onShowDetails = { trackForDetailsDialog = it },
+                                        onEditTags = { trackForEditTagsDialog = it },
+                                        onRemoveTrack = { trackForRemoveDialog = it },
+                                        onOpenInsights = { navController.navigateTopLevel(EnbeesRoutes.INSIGHTS) },
+                                        isOnlineMode = isOnlineMode,
+                                        onlineQuery = onlineQuery,
+                                        onlineTracks = filteredOnlineTracks,
+                                        onlinePlaylists = filteredOnlinePlaylists,
+                                        hasUnfilteredOnlineResults = onlineTracks.isNotEmpty() || onlinePlaylists.isNotEmpty(),
+                                        onlineSearchFilter = onlineSearchFilter,
+                                        selectedOnlinePlatformFilter = selectedOnlinePlatformFilter,
+                                        availableOnlinePlatforms = availableOnlinePlatforms,
+                                        powerDataSaverEnabled = preferences.powerDataSaverEnabled,
+                                        resolvingOnlineTrackUri = resolvingOnlineTrackUri,
+                                        selectedOnlinePlaylist = selectedOnlinePlaylist,
+                                        selectedPlaylistTracks = selectedPlaylistTracks,
+                                        isLoadingPlaylistTracks = isLoadingPlaylistTracks,
+                                        isSearchingOnline = isSearchingOnline,
+                                        onlineError = onlineError,
+                                        onSetOnlineMode = viewModel::setOnlineMode,
+                                        onOnlineQueryChange = viewModel::updateOnlineQuery,
+                                        onSearchOnline = { viewModel.searchOnlineMusic() },
+                                        onLoadTrendingOnline = { viewModel.searchOnlineMusic("") },
+                                        onSelectOnlineSearchFilter = viewModel::setOnlineSearchFilter,
+                                        onToggleOnlinePlatformFilter = viewModel::toggleOnlinePlatformFilter,
+                                        onResetOnlineFilters = viewModel::clearOnlineFilters,
+                                        onPlayOnlineTrack = { track, queue ->
+                                            try {
+                                                viewModel.playOnlineTrack(track, queue) {
+                                                    viewModel.closeOnlinePlaylist()
+                                                    showNowPlaying = true
+                                                }
+                                            } catch (t: Throwable) {
+                                                Log.e("EnbeesApp", "playOnlineTrack failed: ${t.message}", t)
+                                                Toast.makeText(
+                                                    context,
+                                                    "Unable to play track: ${t.localizedMessage ?: "Unexpected error"}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
-                                        }.toTypedArray()
-                                        permissionLauncher.launch(toRequest)
-                                    },
-                                    onSyncLibrary = viewModel::syncLibrary,
-                                    onImportAudioFiles = {
-                                        safAudioLauncher.launch(arrayOf("audio/*"))
-                                    },
-                                    onPlayTrack = { track, queue ->
-                                        viewModel.playTrack(track, queue)
-                                        showNowPlaying = true
-                                    },
-                                    onToggleFavorite = viewModel::toggleFavorite,
-                                    onAddToPlaylist = { trackForPlaylistDialog = it },
-                                    onShowDetails = { trackForDetailsDialog = it },
-                                    onEditTags = { trackForEditTagsDialog = it },
-                                    onRemoveTrack = { trackForRemoveDialog = it },
-                                    onOpenInsights = { navController.navigateTopLevel(EnbeesRoutes.INSIGHTS) },
-                                    isOnlineMode = isOnlineMode,
-                                    onlineQuery = onlineQuery,
-                                    onlineTracks = filteredOnlineTracks,
-                                    onlinePlaylists = filteredOnlinePlaylists,
-                                    hasUnfilteredOnlineResults = onlineTracks.isNotEmpty() || onlinePlaylists.isNotEmpty(),
-                                    onlineSearchFilter = onlineSearchFilter,
-                                    selectedOnlinePlatformFilter = selectedOnlinePlatformFilter,
-                                    availableOnlinePlatforms = availableOnlinePlatforms,
-                                    powerDataSaverEnabled = preferences.powerDataSaverEnabled,
-                                    resolvingOnlineTrackUri = resolvingOnlineTrackUri,
-                                    selectedOnlinePlaylist = selectedOnlinePlaylist,
-                                    selectedPlaylistTracks = selectedPlaylistTracks,
-                                    isLoadingPlaylistTracks = isLoadingPlaylistTracks,
-                                    isSearchingOnline = isSearchingOnline,
-                                    onlineError = onlineError,
-                                    onSetOnlineMode = viewModel::setOnlineMode,
-                                    onOnlineQueryChange = viewModel::updateOnlineQuery,
-                                    onSearchOnline = { viewModel.searchOnlineMusic() },
-                                    onLoadTrendingOnline = { viewModel.searchOnlineMusic("") },
-                                    onSelectOnlineSearchFilter = viewModel::setOnlineSearchFilter,
-                                    onToggleOnlinePlatformFilter = viewModel::toggleOnlinePlatformFilter,
-                                    onResetOnlineFilters = viewModel::clearOnlineFilters,
-                                    onPlayOnlineTrack = { track, queue ->
-                                        try {
-                                            viewModel.playOnlineTrack(track, queue) {
-                                                viewModel.closeOnlinePlaylist()
+                                        },
+                                        onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
+                                        onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist,
+                                        onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary,
+                                        onlineSuggestions = onlineSuggestions,
+                                        onSelectOnlineSuggestion = viewModel::selectOnlineSuggestion,
+                                        smartShuffleEnabled = preferences.smartShuffleEnabled,
+                                        downloadingTrackProgress = downloadingTrackProgress,
+                                        downloadedTrackIds = downloadedTrackIds,
+                                        onDownloadOnlineTrack = viewModel::downloadOnlineTrack
+                                    )
+                                }
+
+                                composable(EnbeesRoutes.PLAYLISTS) {
+                                    PlaylistsScreen(
+                                        customPlaylists = customPlaylists,
+                                        last100PlayedTracks = last100PlayedTracks,
+                                        likedOnlineTracks = likedOnlineTracks,
+                                        longestTracks = longestPlayed,
+                                        hiResTracks = hiResTracks,
+                                        favoriteTracks = favoriteTracks,
+                                        mostPlayedTracks = mostPlayedTracks,
+                                        recentTracks = recentlyAddedTracks,
+                                        downloadingProgress = downloadingTrackProgress,
+                                        downloadedTrackIds = downloadedTrackIds,
+                                        currentTrackUri = activeTrackIdentifier,
+                                        observePlaylistTracks = viewModel::observePlaylistTracks,
+                                        observePlaylistTrackCount = viewModel::observePlaylistTrackCount,
+                                        onPlaySmartPlaylist = viewModel::playSmartPlaylist,
+                                        onPlayCustomPlaylist = { playlistId ->
+                                            viewModel.playCustomPlaylist(playlistId)
+                                        },
+                                        onCreatePlaylist = viewModel::createPlaylist,
+                                        onDeletePlaylist = viewModel::deletePlaylist,
+                                        onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                        onPlayTrack = { track, queue ->
+                                            viewModel.playAnyTrack(track, queue) {
                                                 showNowPlaying = true
                                             }
-                                        } catch (t: Throwable) {
-                                            Log.e("EnbeesApp", "playOnlineTrack failed: ${t.message}", t)
-                                            Toast.makeText(
-                                                context,
-                                                "Unable to play track: ${t.localizedMessage ?: "Unexpected error"}",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                        },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onAddToPlaylist = { trackForPlaylistDialog = it },
+                                        onShowDetails = { trackForDetailsDialog = it },
+                                        onEditTags = { trackForEditTagsDialog = it },
+                                        onDownloadTrack = viewModel::downloadOnlineTrack
+                                    )
+                                }
+
+                                composable(EnbeesRoutes.EQUALIZER) {
+                                    EqualizerScreen(
+                                        eqState = eqState,
+                                        presets = eqPresets,
+                                        onToggleEnabled = viewModel::setEqEnabled,
+                                        onToggleBitPerfect = viewModel::setBitPerfectMode,
+                                        onUpdateBandGain = viewModel::updateEqBandGain,
+                                        onSetBassBoost = viewModel::setBassBoost,
+                                        onSetVirtualizer = viewModel::setVirtualizer,
+                                        onSetPreAmp = viewModel::setPreAmp,
+                                        onApplyPreset = viewModel::applyEqPreset,
+                                        onSaveCustomPreset = viewModel::saveCustomEqPreset,
+                                        onDeleteCustomPreset = viewModel::deleteCustomEqPreset
+                                    )
+                                }
+
+                                composable(EnbeesRoutes.INSIGHTS) {
+                                    InsightsScreen(
+                                        sessionListenedMs = playbackState.sessionListenedMs,
+                                        todayListenedMs = todayListenedMs,
+                                        totalAllTimeMs = totalAllTimeMs,
+                                        reminderMinutes = preferences.reminderMinutes,
+                                        recentDays = recentDays,
+                                        longestPlayedTracks = longestPlayed,
+                                        onSetReminderMinutes = viewModel::setReminderMinutes,
+                                        onResetSessionTimer = viewModel::resetSessionTimer,
+                                        onPlayTrack = { track, queue ->
+                                            viewModel.playAnyTrack(track, queue) {
+                                                showNowPlaying = true
+                                            }
                                         }
-                                    },
-                                    onOpenOnlinePlaylist = viewModel::openOnlinePlaylist,
-                                    onCloseOnlinePlaylist = viewModel::closeOnlinePlaylist,
-                                    onSaveOnlinePlaylist = viewModel::saveOnlinePlaylistToLibrary,
-                                    onlineSuggestions = onlineSuggestions,
-                                    onSelectOnlineSuggestion = viewModel::selectOnlineSuggestion,
-                                    smartShuffleEnabled = preferences.smartShuffleEnabled,
-                                    downloadingTrackProgress = downloadingTrackProgress,
-                                    downloadedTrackIds = downloadedTrackIds,
-                                    onDownloadOnlineTrack = viewModel::downloadOnlineTrack
-                                )
+                                    )
+                                }
+
+                                composable(EnbeesRoutes.SETTINGS) {
+                                    SettingsScreen(
+                                        preferences = preferences,
+                                        activeTheme = activeTheme,
+                                        updateCheckStatus = updateCheckStatus,
+                                        onSelectTheme = viewModel::setSelectedTheme,
+                                        onSelectLanguage = viewModel::setAppLanguage,
+                                        onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
+                                        onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
+                                        onSelectUpdateChannel = viewModel::setUpdateChannel,
+                                        onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                                        onCheckForUpdates = viewModel::checkForUpdates,
+                                        appVersionName = viewModel.appVersionName,
+                                        appVersionCode = viewModel.appVersionCode,
+                                        accountState = googleAccountState,
+                                        onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
+                                        onSignOutGoogle = viewModel::signOutGoogle,
+                                        isOptimizingPowerAi = isOptimizingPowerAi,
+                                        onTogglePowerDataSaver = viewModel::setPowerDataSaverEnabled,
+                                        onOptimizeBatteryAndDataWithAi = { viewModel.optimizeBatteryAndDataWithAi(context) }
+                                    )
+                                }
                             }
 
-                            composable(EnbeesRoutes.PLAYLISTS) {
-                                PlaylistsScreen(
-                                    viewModel = viewModel,
-                                    currentTrackUri = activeTrackIdentifier,
-                                    onPlayTrack = { track, queue ->
-                                        viewModel.playAnyTrack(track, queue) {
-                                            showNowPlaying = true
-                                        }
-                                    },
-                                    onToggleFavorite = viewModel::toggleFavorite,
-                                    onAddToPlaylist = { trackForPlaylistDialog = it },
-                                    onShowDetails = { trackForDetailsDialog = it },
-                                    onEditTags = { trackForEditTagsDialog = it }
+                            if (useNavigationRail && playbackState.currentTrack != null && !showNowPlaying) {
+                                MiniPlayerBar(
+                                    track = playbackState.currentTrack!!,
+                                    isPlaying = playbackState.isPlaying,
+                                    positionMs = playbackState.positionMs,
+                                    durationMs = playbackState.durationMs,
+                                    onOpenNowPlaying = { showNowPlaying = true },
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onSkipNext = viewModel::skipNext,
+                                    modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                             }
-
-                            composable(EnbeesRoutes.EQUALIZER) {
-                                EqualizerScreen(
-                                    eqState = eqState,
-                                    presets = eqPresets,
-                                    onToggleEnabled = viewModel.equalizerManager::setEqEnabled,
-                                    onToggleBitPerfect = viewModel.equalizerManager::setBitPerfectMode,
-                                    onUpdateBandGain = viewModel.equalizerManager::updateBandGain,
-                                    onSetBassBoost = viewModel.equalizerManager::setBassBoost,
-                                    onSetVirtualizer = viewModel.equalizerManager::setVirtualizer,
-                                    onSetPreAmp = viewModel.equalizerManager::setPreAmp,
-                                    onApplyPreset = viewModel.equalizerManager::applyPreset,
-                                    onSaveCustomPreset = viewModel.equalizerManager::saveCurrentAsPreset,
-                                    onDeleteCustomPreset = viewModel.equalizerManager::deleteCustomPreset
-                                )
-                            }
-
-                            composable(EnbeesRoutes.INSIGHTS) {
-                                InsightsScreen(
-                                    sessionListenedMs = playbackState.sessionListenedMs,
-                                    todayListenedMs = todayListenedMs,
-                                    totalAllTimeMs = totalAllTimeMs,
-                                    reminderMinutes = preferences.reminderMinutes,
-                                    recentDays = recentDays,
-                                    longestPlayedTracks = longestPlayed,
-                                    onSetReminderMinutes = viewModel::setReminderMinutes,
-                                    onResetSessionTimer = viewModel::resetSessionTimer,
-                                    onPlayTrack = { track, queue ->
-                                        viewModel.playAnyTrack(track, queue) {
-                                            showNowPlaying = true
-                                        }
-                                    }
-                                )
-                            }
-
-                            composable(EnbeesRoutes.SETTINGS) {
-                                SettingsScreen(
-                                    preferences = preferences,
-                                    activeTheme = activeTheme,
-                                    updateCheckStatus = updateCheckStatus,
-                                    onSelectTheme = viewModel::setSelectedTheme,
-                                    onSelectLanguage = viewModel::setAppLanguage,
-                                    onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
-                                    onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
-                                    onSelectUpdateChannel = viewModel::setUpdateChannel,
-                                    onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
-                                    onCheckForUpdates = viewModel::checkForUpdates,
-                                    accountState = googleAccountState,
-                                    onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
-                                    onSignOutGoogle = viewModel::signOutGoogle,
-                                    isOptimizingPowerAi = isOptimizingPowerAi,
-                                    onTogglePowerDataSaver = viewModel::setPowerDataSaverEnabled,
-                                    onOptimizeBatteryAndDataWithAi = { viewModel.optimizeBatteryAndDataWithAi(context) }
-                                )
-                            }
-                        }
-
-                        if (useNavigationRail && playbackState.currentTrack != null && !showNowPlaying) {
-                            MiniPlayerBar(
-                                track = playbackState.currentTrack!!,
-                                isPlaying = playbackState.isPlaying,
-                                positionMs = playbackState.positionMs,
-                                durationMs = playbackState.durationMs,
-                                onOpenNowPlaying = { showNowPlaying = true },
-                                onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
-                                onSkipNext = { viewModel.playerController.skipNext() },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
                         }
                     }
+                }
+
+                AnimatedVisibility(
+                    visible = showNowPlaying && playbackState.currentTrack != null,
+                    enter = slideInVertically(initialOffsetY = { it }),
+                    exit = slideOutVertically(targetOffsetY = { it })
+                ) {
+                    PlayerScreen(
+                        playbackState = playbackState,
+                        equalizerState = eqState,
+                        lyrics = currentLyrics,
+                        lyricsStatus = lyricsStatus,
+                        isAutoFetchingLyrics = isAutoFetchingLyrics,
+                        onClose = { showNowPlaying = false },
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onSkipNext = viewModel::skipNext,
+                        onSkipPrevious = viewModel::skipPrevious,
+                        onSeekTo = viewModel::seekTo,
+                        onToggleShuffle = viewModel::toggleShuffle,
+                        onCycleRepeat = viewModel::cycleRepeatMode,
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onAddToPlaylist = { trackForPlaylistDialog = it },
+                        onOpenEqualizer = {
+                            showNowPlaying = false
+                            navController.navigateTopLevel(EnbeesRoutes.EQUALIZER)
+                        },
+                        onFetchOnlineLyrics = viewModel::fetchOnlineLyrics,
+                        onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
+                        onApplyLyricCandidate = viewModel::applyLyricCandidate,
+                        onSaveManualLyrics = viewModel::saveManualLyrics,
+                        onImportLrcFile = { safLrcLauncher.launch(arrayOf("*/*")) },
+                        onDismissLyricsStatus = viewModel::dismissLyricsStatus,
+                        onSetSleepTimer = viewModel::setSleepTimerMinutes,
+                        smartShuffleEnabled = preferences.smartShuffleEnabled,
+                        onToggleSmartShuffle = viewModel::toggleSmartShuffle,
+                        downloadProgress = playbackState.currentTrack?.let { downloadingTrackProgress[it.stableId] },
+                        isDownloaded = playbackState.currentTrack?.let { it.stableId in downloadedTrackIds } == true,
+                        onDownloadTrack = viewModel::downloadOnlineTrack,
+                        isAiSyncingLyrics = isAiSyncingLyrics,
+                        onAiResyncLyrics = viewModel::aiResyncLyrics,
+                        onShiftLyricsTiming = viewModel::shiftLyricsTiming,
+                        onSuggestLyricsQuery = viewModel::suggestLyricsSearchQuery
+                    )
                 }
             }
 
-            AnimatedVisibility(
-                visible = showNowPlaying && playbackState.currentTrack != null,
-                enter = slideInVertically(initialOffsetY = { it }),
-                exit = slideOutVertically(targetOffsetY = { it })
-            ) {
-                NowPlayingScreen(
-                    playbackState = playbackState,
-                    equalizerState = eqState,
-                    lyrics = currentLyrics,
-                    lyricsStatus = lyricsStatus,
-                    isAutoFetchingLyrics = isAutoFetchingLyrics,
-                    onClose = { showNowPlaying = false },
-                    onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
-                    onSkipNext = { viewModel.playerController.skipNext() },
-                    onSkipPrevious = { viewModel.playerController.skipPrevious() },
-                    onSeekTo = { viewModel.playerController.seekTo(it) },
-                    onToggleShuffle = { viewModel.playerController.toggleShuffle() },
-                    onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
-                    onToggleFavorite = viewModel::toggleFavorite,
-                    onAddToPlaylist = { trackForPlaylistDialog = it },
-                    onOpenEqualizer = {
-                        showNowPlaying = false
-                        navController.navigateTopLevel(EnbeesRoutes.EQUALIZER)
+            if (preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed) {
+                InitialLanguagePickerDialog(
+                    onSelectLanguage = { lang ->
+                        initialLanguageDismissed = true
+                        viewModel.selectInitialLanguage(lang)
+                    }
+                )
+            }
+
+            if (showReminderDialog) {
+                ListeningReminderDialog(
+                    sessionMs = playbackState.sessionListenedMs,
+                    reminderMinutes = preferences.reminderMinutes,
+                    onPauseAndRest = viewModel::pauseAndResetReminder,
+                    onContinueListening = viewModel::snoozeReminderAndContinue
+                )
+            }
+
+            trackForPlaylistDialog?.let { targetTrack ->
+                AddToPlaylistDialog(
+                    track = targetTrack,
+                    playlists = customPlaylists,
+                    onSelectPlaylist = { pl ->
+                        viewModel.addTrackToPlaylist(pl.id, targetTrack)
+                        trackForPlaylistDialog = null
                     },
-                    onFetchOnlineLyrics = viewModel::fetchOnlineLyrics,
-                    onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
-                    onApplyLyricCandidate = viewModel::applyLyricCandidate,
-                    onSaveManualLyrics = viewModel::saveManualLyrics,
-                    onImportLrcFile = { safLrcLauncher.launch(arrayOf("*/*")) },
-                    onDismissLyricsStatus = viewModel::dismissLyricsStatus,
-                    onSetSleepTimer = { viewModel.playerController.setSleepTimerMinutes(it) },
-                    smartShuffleEnabled = preferences.smartShuffleEnabled,
-                    onToggleSmartShuffle = viewModel::toggleSmartShuffle,
-                    downloadProgress = playbackState.currentTrack?.let { downloadingTrackProgress[it.stableId] },
-                    isDownloaded = playbackState.currentTrack?.let { it.stableId in downloadedTrackIds } == true,
-                    onDownloadTrack = viewModel::downloadOnlineTrack,
-                    isAiSyncingLyrics = isAiSyncingLyrics,
-                    onAiResyncLyrics = viewModel::aiResyncLyrics,
-                    onShiftLyricsTiming = viewModel::shiftLyricsTiming
+                    onCreateNewPlaylist = { name ->
+                        viewModel.createPlaylist(name)
+                    },
+                    onDismiss = { trackForPlaylistDialog = null }
+                )
+            }
+
+            trackForDetailsDialog?.let { targetTrack ->
+                AudioDetailsDialog(
+                    track = targetTrack,
+                    onDismiss = { trackForDetailsDialog = null }
+                )
+            }
+
+            trackForEditTagsDialog?.let { targetTrack ->
+                EditTrackTagsDialog(
+                    track = targetTrack,
+                    onSave = { newTitle, newArtist, newAlbum ->
+                        viewModel.updateTrackMetadata(targetTrack, newTitle, newArtist, newAlbum)
+                        trackForEditTagsDialog = null
+                    },
+                    onDismiss = { trackForEditTagsDialog = null }
+                )
+            }
+
+            trackForRemoveDialog?.let { targetTrack ->
+                ConfirmRemoveTrackDialog(
+                    track = targetTrack,
+                    onConfirm = {
+                        viewModel.removeTrackFromList(targetTrack)
+                        trackForRemoveDialog = null
+                    },
+                    onDismiss = { trackForRemoveDialog = null }
                 )
             }
         }
-
-        if (preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed) {
-            InitialLanguagePickerDialog(
-                onSelectLanguage = { lang ->
-                    initialLanguageDismissed = true
-                    viewModel.selectInitialLanguage(lang)
-                }
-            )
-        }
-
-        if (showReminderDialog) {
-            ListeningReminderDialog(
-                sessionMs = playbackState.sessionListenedMs,
-                reminderMinutes = preferences.reminderMinutes,
-                onPauseAndRest = viewModel::pauseAndResetReminder,
-                onContinueListening = viewModel::snoozeReminderAndContinue
-            )
-        }
-
-        trackForPlaylistDialog?.let { targetTrack ->
-            AddToPlaylistDialog(
-                track = targetTrack,
-                playlists = customPlaylists,
-                onSelectPlaylist = { pl ->
-                    viewModel.addTrackToPlaylist(pl.id, targetTrack)
-                    trackForPlaylistDialog = null
-                },
-                onCreateNewPlaylist = { name ->
-                    viewModel.createPlaylist(name)
-                },
-                onDismiss = { trackForPlaylistDialog = null }
-            )
-        }
-
-        trackForDetailsDialog?.let { targetTrack ->
-            AudioDetailsDialog(
-                track = targetTrack,
-                onDismiss = { trackForDetailsDialog = null }
-            )
-        }
-
-        trackForEditTagsDialog?.let { targetTrack ->
-            EditTrackTagsDialog(
-                track = targetTrack,
-                onSave = { newTitle, newArtist, newAlbum ->
-                    viewModel.updateTrackMetadata(targetTrack, newTitle, newArtist, newAlbum)
-                    trackForEditTagsDialog = null
-                },
-                onDismiss = { trackForEditTagsDialog = null }
-            )
-        }
-
-        trackForRemoveDialog?.let { targetTrack ->
-            ConfirmRemoveTrackDialog(
-                track = targetTrack,
-                onConfirm = {
-                    viewModel.removeTrackFromList(targetTrack)
-                    trackForRemoveDialog = null
-                },
-                onDismiss = { trackForRemoveDialog = null }
-            )
-        }
-    }
     }
 }
 
