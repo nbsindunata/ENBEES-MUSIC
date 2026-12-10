@@ -18,13 +18,20 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
 import androidx.media3.common.Player
 import com.example.data.lyrics.LrcLibTrackDto
+import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricsAiSyncService
 import com.example.data.lyrics.LyricsFetchResult
 import com.example.data.lyrics.LyricsRepository
+import com.example.data.lyrics.LyricsSyncHint
 import com.example.data.online.GoogleAccountState
 import com.example.data.online.GoogleAuthManager
 import com.example.data.online.OnlineMusicRepository
+import com.example.data.online.OnlinePlatform
 import com.example.data.online.OnlinePlaylistSuggestion
+import com.example.data.online.OnlineSearchFilter
 import com.example.data.online.OnlineTrackDownloader
+import com.example.data.online.PowerDataOptimizerAiService
+import com.example.data.online.PowerDataUsageSnapshot
 import com.example.data.online.SmartShuffleSelectionResult
 import com.example.data.online.YouTubeStreamRepository
 import com.example.data.scanner.MusicLibraryScanner
@@ -32,6 +39,7 @@ import com.example.player.EnbeesPlayerController
 import com.example.player.EqualizerManager
 import com.example.player.EqualizerUiState
 import com.example.player.PlaybackUiState
+import com.example.player.PowerDataSaverConfig
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.stringsFor
 import com.example.ui.theme.AppThemeOption
@@ -124,11 +132,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
     private val onlineMusicRepository = OnlineMusicRepository(application)
     private val trackDownloader = OnlineTrackDownloader(application, onlineMusicRepository)
+    private val powerDataOptimizerAiService = PowerDataOptimizerAiService()
+    private val lyricsAiSyncService = LyricsAiSyncService()
     val googleAuthManager = GoogleAuthManager(application)
 
     private var autoPlaySimilarJob: Job? = null
     private var smartShuffleLookaheadJob: Job? = null
     private var streamHealingJob: Job? = null
+    @Volatile
+    private var pendingSmartShuffleForTrackId: String? = null
     private var smartShuffleAnchorTrack: TrackEntity? = null
     private var smartShufflePlaylistSeeds: List<TrackEntity> = emptyList()
     private val smartShuffleSessionExcludedIds = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -150,6 +162,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val googleAccountState: StateFlow<GoogleAccountState> = googleAuthManager.accountState
 
     private var observerStarted = false
+
+    private fun activeStrings() = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+
+    private fun isIndonesianLocale(): Boolean =
+        AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+
+    private fun showErrorWithToast(message: String) {
+        _statusBanner.value = message
+        Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun TrackEntity.withSyncedFavorite(favIds: Set<String>): TrackEntity {
+        val fav = stableId in favIds
+        return if (isFavorite == fav) this else copy(isFavorite = fav)
+    }
 
     private val _hasAudioPermission = MutableStateFlow(false)
     val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
@@ -194,6 +221,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSearchingOnline = MutableStateFlow(false)
     val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
 
+    private val _onlineSearchFilter = MutableStateFlow(OnlineSearchFilter.ALL)
+    val onlineSearchFilter: StateFlow<OnlineSearchFilter> = _onlineSearchFilter.asStateFlow()
+
+    private val _selectedOnlinePlatformFilter = MutableStateFlow<OnlinePlatform?>(null)
+    val selectedOnlinePlatformFilter: StateFlow<OnlinePlatform?> = _selectedOnlinePlatformFilter.asStateFlow()
+
     private val _onlineError = MutableStateFlow<String?>(null)
     val onlineError: StateFlow<String?> = _onlineError.asStateFlow()
 
@@ -202,6 +235,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isAutoFetchingLyrics = MutableStateFlow(false)
     val isAutoFetchingLyrics: StateFlow<Boolean> = _isAutoFetchingLyrics.asStateFlow()
+
+    private val _isAiSyncingLyrics = MutableStateFlow(false)
+    val isAiSyncingLyrics: StateFlow<Boolean> = _isAiSyncingLyrics.asStateFlow()
+
+    private val _isOptimizingPowerAi = MutableStateFlow(false)
+    val isOptimizingPowerAi: StateFlow<Boolean> = _isOptimizingPowerAi.asStateFlow()
 
     private val autoFetchedTrackUris = mutableSetOf<String>()
     private var onlineSearchJob: Job? = null
@@ -262,17 +301,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val onlineTracks: StateFlow<List<TrackEntity>> = combine(_rawOnlineTracks, favoriteStableIds) { list, favIds ->
-        list.map { track ->
-            val fav = track.stableId in favIds
-            if (track.isFavorite == fav) track else track.copy(isFavorite = fav)
-        }
+        list.map { it.withSyncedFavorite(favIds) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = combine(_rawSelectedPlaylistTracks, favoriteStableIds) { list, favIds ->
-        list.map { track ->
-            val fav = track.stableId in favIds
-            if (track.isFavorite == fav) track else track.copy(isFavorite = fav)
-        }
+        list.map { it.withSyncedFavorite(favIds) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _downloadingTrackProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -318,6 +351,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val filteredOnlineTracks: StateFlow<List<TrackEntity>> = combine(
+        onlineTracks,
+        _onlineSearchFilter,
+        _selectedOnlinePlatformFilter,
+        downloadedTrackIds
+    ) { tracks, filter, platform, downloaded ->
+        OnlineMusicRepository.filterOnlineSearchResults(
+            tracks = tracks,
+            playlists = emptyList(),
+            filter = filter,
+            selectedPlatform = platform,
+            downloadedIds = downloaded
+        ).first
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredOnlinePlaylists: StateFlow<List<OnlinePlaylistSuggestion>> = combine(
+        onlinePlaylists,
+        _onlineSearchFilter,
+        _selectedOnlinePlatformFilter,
+        downloadedTrackIds
+    ) { playlists, filter, platform, downloaded ->
+        OnlineMusicRepository.filterOnlineSearchResults(
+            tracks = emptyList(),
+            playlists = playlists,
+            filter = filter,
+            selectedPlatform = platform,
+            downloadedIds = downloaded
+        ).second
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val availableOnlinePlatforms: StateFlow<List<OnlinePlatform>> = combine(
+        onlineTracks,
+        onlinePlaylists
+    ) { tracks, playlists ->
+        (tracks.mapNotNull { OnlinePlatform.fromTrack(it) } + playlists.map { it.platform })
+            .distinct()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredTracks: StateFlow<List<TrackEntity>> = combine(
         allTracks,
@@ -367,6 +438,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
+        viewModelScope.launch {
+            preferences.map { it.powerDataSaverEnabled }.distinctUntilChanged().collect { enabled ->
+                PowerDataSaverConfig.isPowerDataSaverEnabled = enabled
+            }
+        }
         playerController.connect()
         observeListeningReminder()
         observeAutoFetchLyrics()
@@ -385,6 +461,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun resetSmartShuffleSession() {
         autoPlaySimilarJob?.cancel()
         smartShuffleLookaheadJob?.cancel()
+        pendingSmartShuffleForTrackId = null
         smartShuffleAnchorTrack = null
         smartShufflePlaylistSeeds = emptyList()
         smartShuffleSessionExcludedIds.clear()
@@ -423,11 +500,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!trigger.enabled || trigger.repeatMode != Player.REPEAT_MODE_OFF) {
                     return@collectLatest
                 }
+                val desiredLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
                 val remainingAhead = trigger.queueSize - 1 - trigger.currentIndex
-                if (trigger.currentIndex < 0 || remainingAhead >= 2) {
+                if (trigger.currentIndex < 0 || remainingAhead >= desiredLookahead) {
                     return@collectLatest
                 }
-                delay(450L)
+                delay(150L)
                 // If playing an online playlist, give preResolveQueueJob a moment to append playlist tracks first
                 if (smartShufflePlaylistSeeds.isNotEmpty() && preResolveQueueJob?.isActive == true) {
                     var waitedMs = 0L
@@ -438,11 +516,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val latestPlayback = playbackState.value
                 val latestRemaining = latestPlayback.queue.size - 1 - latestPlayback.currentIndex
+                val latestLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
                 if (!preferences.value.smartShuffleEnabled ||
                     latestPlayback.repeatMode != Player.REPEAT_MODE_OFF ||
                     latestPlayback.currentTrack?.stableId != seedTrack.stableId ||
                     latestPlayback.currentIndex < 0 ||
-                    latestRemaining >= 2
+                    latestRemaining >= latestLookahead
                 ) {
                     return@collectLatest
                 }
@@ -464,11 +543,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val nextTrack = nextInfo.pickedTrack ?: return@launch
                         val currentNow = playbackState.value
                         val currentRemaining = currentNow.queue.size - 1 - currentNow.currentIndex
+                        val targetLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
                         if (!preferences.value.smartShuffleEnabled ||
                             currentNow.repeatMode != Player.REPEAT_MODE_OFF ||
                             currentNow.currentTrack?.stableId != seedTrack.stableId ||
                             currentNow.currentIndex < 0 ||
-                            currentRemaining >= 2
+                            currentRemaining >= targetLookahead
                         ) {
                             return@launch
                         }
@@ -497,8 +577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .collect { stableId ->
                     if (stableId == null) return@collect
                     val label = smartShuffleTrackLabels.remove(stableId) ?: return@collect
-                    val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
-                    _statusBanner.value = String.format(strings.autoPlaySimilarHint, label)
+                    _statusBanner.value = String.format(activeStrings().autoPlaySimilarHint, label)
                 }
         }
     }
@@ -553,10 +632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         val onlineSelection: SmartShuffleSelectionResult? = outcome.selection
         val picked = onlineSelection?.track ?: pickLocalSmartShuffleFallback(anchorTrack, extraExcluded)
-        val readyTrack = picked?.let {
-            val isFav = it.stableId in favoriteStableIds.value
-            it.copy(isFavorite = isFav)
-        }
+        val readyTrack = picked?.withSyncedFavorite(favoriteStableIds.value)
         return ResolvedSmartShuffleCandidate(
             pickedTrack = readyTrack,
             detectedLanguage = onlineSelection?.detectedLanguage.orEmpty(),
@@ -565,10 +641,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private suspend fun launchResolvedSmartShuffleTrack(nextInfo: ResolvedSmartShuffleCandidate): Boolean {
+        val readyTrack = nextInfo.pickedTrack ?: return false
+        smartShuffleSessionExcludedIds.add(readyTrack.stableId)
+        val label = buildSmartShuffleDisplayLabel(
+            track = readyTrack,
+            detectedLanguage = nextInfo.detectedLanguage,
+            detectedGenre = nextInfo.detectedGenre
+        )
+        smartShuffleTrackLabels[readyTrack.stableId] = label
+        withContext(Dispatchers.Main) {
+            startControllerQueue(readyTrack, listOf(readyTrack))
+            _statusBanner.value = String.format(activeStrings().autoPlaySimilarHint, label)
+        }
+        return true
+    }
+
     private fun handleQueueEnded(finishedTrack: TrackEntity) {
         if (!preferences.value.smartShuffleEnabled) return
         if (playbackState.value.repeatMode != Player.REPEAT_MODE_OFF) return
+        if (autoPlaySimilarJob?.isActive == true && pendingSmartShuffleForTrackId == finishedTrack.stableId) {
+            return
+        }
         autoPlaySimilarJob?.cancel()
+        pendingSmartShuffleForTrackId = finishedTrack.stableId
         autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val anchor = smartShuffleAnchorTrack ?: finishedTrack
@@ -577,21 +673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     anchorTrack = anchor,
                     playlistSeedTracks = smartShufflePlaylistSeeds
                 )
-                val readyTrack = nextInfo.pickedTrack
-                if (readyTrack != null) {
-                    smartShuffleSessionExcludedIds.add(readyTrack.stableId)
-                    val label = buildSmartShuffleDisplayLabel(
-                        track = readyTrack,
-                        detectedLanguage = nextInfo.detectedLanguage,
-                        detectedGenre = nextInfo.detectedGenre
-                    )
-                    smartShuffleTrackLabels[readyTrack.stableId] = label
-                    withContext(Dispatchers.Main) {
-                        startControllerQueue(readyTrack, listOf(readyTrack))
-                        val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
-                        _statusBanner.value = String.format(strings.autoPlaySimilarHint, label)
-                    }
-                } else if (nextInfo.aiErrorMessage != null) {
+                if (!launchResolvedSmartShuffleTrack(nextInfo) && nextInfo.aiErrorMessage != null) {
                     withContext(Dispatchers.Main) {
                         _statusBanner.value = nextInfo.aiErrorMessage
                     }
@@ -600,6 +682,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw ce
             } catch (t: Throwable) {
                 Log.w("MainViewModel", "Smart shuffle track selection skipped: ${t.message}")
+            } finally {
+                if (pendingSmartShuffleForTrackId == finishedTrack.stableId) {
+                    pendingSmartShuffleForTrackId = null
+                }
             }
         }
     }
@@ -615,21 +701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     anchorTrack = anchor,
                     playlistSeedTracks = smartShufflePlaylistSeeds
                 )
-                val readyTrack = nextInfo.pickedTrack
-                if (readyTrack != null) {
-                    smartShuffleSessionExcludedIds.add(readyTrack.stableId)
-                    val label = buildSmartShuffleDisplayLabel(
-                        track = readyTrack,
-                        detectedLanguage = nextInfo.detectedLanguage,
-                        detectedGenre = nextInfo.detectedGenre
-                    )
-                    smartShuffleTrackLabels[readyTrack.stableId] = label
-                    withContext(Dispatchers.Main) {
-                        startControllerQueue(readyTrack, listOf(readyTrack))
-                        val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
-                        _statusBanner.value = String.format(strings.autoPlaySimilarHint, label)
-                    }
-                } else {
+                if (!launchResolvedSmartShuffleTrack(nextInfo)) {
                     withContext(Dispatchers.Main) {
                         playerController.setSelfHealingStatus(
                             healing = false,
@@ -657,11 +729,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pool = allTracks.value.filter {
             it.stableId != finishedTrack.stableId &&
                 it.uriString != finishedTrack.uriString &&
+                !OnlineMusicRepository.isSameCoreSong(finishedTrack, it) &&
                 it.stableId !in recentIds
         }
         val fallbackPool = pool.ifEmpty {
             allTracks.value.filter {
-                it.stableId != finishedTrack.stableId && it.uriString != finishedTrack.uriString
+                it.stableId != finishedTrack.stableId &&
+                    it.uriString != finishedTrack.uriString &&
+                    !OnlineMusicRepository.isSameCoreSong(finishedTrack, it)
             }
         }
         if (fallbackPool.isEmpty()) return null
@@ -703,8 +778,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         streamHealingJob?.cancel()
         streamHealingJob = viewModelScope.launch(Dispatchers.IO) {
-            val lang = AppLanguage.fromCode(preferences.value.appLanguageCode)
-            val strings = stringsFor(lang)
+            val strings = activeStrings()
             val healedResult = onlineMusicRepository.healFailedOnlineTrack(
                 track = track,
                 errorCode = errorCode,
@@ -712,7 +786,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             withContext(Dispatchers.Main) {
                 healedResult.onSuccess { healed ->
-                    val syncedFav = healed.copy(isFavorite = healed.stableId in favoriteStableIds.value)
+                    val syncedFav = healed.withSyncedFavorite(favoriteStableIds.value)
                     playerController.replaceHealedCurrentTrack(syncedFav, resumePositionMs)
                     _statusBanner.value = strings.selfHealingStreamHint
                 }.onFailure { err ->
@@ -735,15 +809,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             combine(
                 playbackState.map { it.currentTrack }.distinctUntilChangedBy { it?.uriString },
-                preferences.map { it.autoFetchLyrics }.distinctUntilChanged()
-            ) { track, autoEnabled ->
-                track to autoEnabled
-            }.collectLatest { (track, autoEnabled) ->
+                preferences.map { it.autoFetchLyrics to it.powerDataSaverEnabled }.distinctUntilChanged()
+            ) { track, prefsPair ->
+                Triple(track, prefsPair.first, prefsPair.second)
+            }.collectLatest { (track, autoEnabled, powerSaverEnabled) ->
                 if (track == null) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
                 val isOnlineTrack = track.isOnlineStream
+
+                if (powerSaverEnabled) {
+                    _isAutoFetchingLyrics.value = false
+                    return@collectLatest
+                }
 
                 if (!isOnlineTrack && !autoEnabled) {
                     _isAutoFetchingLyrics.value = false
@@ -952,7 +1031,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!observerStarted) {
                 observerStarted = true
                 scanner.startAutoSyncObserver(viewModelScope) { count ->
-                    _statusBanner.value = if (AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN) {
+                    _statusBanner.value = if (isIndonesianLocale()) {
                         "Sinkronisasi otomatis: $count lagu terdeteksi"
                     } else {
                         "Auto-sync: $count tracks detected"
@@ -969,7 +1048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSyncing.value = true
             val count = scanner.syncMediaStoreLibrary()
             _isSyncing.value = false
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+            val isId = isIndonesianLocale()
             _statusBanner.value = if (count > 0) {
                 if (isId) "Pustaka tersinkronisasi: $count file audio" else "Library synced: $count audio files"
             } else {
@@ -986,8 +1065,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val importedCount = scanner.importSafAudioUris(uris)
             _isSyncing.value = false
             if (importedCount > 0) {
-                val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-                _statusBanner.value = if (isId) {
+                _statusBanner.value = if (isIndonesianLocale()) {
                     "$importedCount file audio Hi-Res/lokal ditambahkan"
                 } else {
                     "$importedCount Hi-Res/local audio files added"
@@ -1006,9 +1084,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOnlineMode(enabled: Boolean) {
         _isOnlineMode.value = enabled
-        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value) {
+        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value && !preferences.value.powerDataSaverEnabled) {
             searchOnlineMusic(_onlineQuery.value)
         }
+    }
+
+    fun setOnlineSearchFilter(filter: OnlineSearchFilter) {
+        _onlineSearchFilter.value = filter
+    }
+
+    fun toggleOnlinePlatformFilter(platform: OnlinePlatform?) {
+        _selectedOnlinePlatformFilter.value = if (_selectedOnlinePlatformFilter.value == platform) {
+            null
+        } else {
+            platform
+        }
+    }
+
+    fun clearOnlineFilters() {
+        _onlineSearchFilter.value = OnlineSearchFilter.ALL
+        _selectedOnlinePlatformFilter.value = null
     }
 
     fun updateOnlineQuery(query: String) {
@@ -1056,8 +1151,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _rawOnlineTracks.value = bundle.tracks
                     _onlinePlaylists.value = bundle.playlists
                     if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty()) {
-                        val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-                        _onlineError.value = if (isId) {
+                        _onlineError.value = if (isIndonesianLocale()) {
                             "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
                         } else {
                             "No matching tracks found for \"$query\". Try another keyword."
@@ -1118,51 +1212,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     result.onSuccess { (resolvedTrack, resolvedQueue) ->
                         try {
                             val favIds = favoriteStableIds.value
-                            val syncedTrack = resolvedTrack.copy(isFavorite = resolvedTrack.stableId in favIds)
-                            val syncedQueue = resolvedQueue.map { q ->
-                                val isFav = q.stableId in favIds
-                                if (q.isFavorite == isFav) q else q.copy(isFavorite = isFav)
-                            }
+                            val syncedTrack = resolvedTrack.withSyncedFavorite(favIds)
+                            val syncedQueue = resolvedQueue.map { it.withSyncedFavorite(favIds) }
                             startControllerQueue(syncedTrack, syncedQueue)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
-                            preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
-                                try {
-                                    onlineMusicRepository.preResolveUpcomingTracks(
-                                        selectedTrack = track,
-                                        queue = queue
-                                    ) { nextResolved ->
-                                        withContext(Dispatchers.Main) {
-                                            playerController.appendResolvedTrackIfMissing(
-                                                nextResolved.copy(isFavorite = nextResolved.stableId in favoriteStableIds.value)
-                                            )
+                            if (!preferences.value.powerDataSaverEnabled) {
+                                preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
+                                    try {
+                                        onlineMusicRepository.preResolveUpcomingTracks(
+                                            selectedTrack = track,
+                                            queue = queue
+                                        ) { nextResolved ->
+                                            withContext(Dispatchers.Main) {
+                                                playerController.appendResolvedTrackIfMissing(
+                                                    nextResolved.withSyncedFavorite(favoriteStableIds.value)
+                                                )
+                                            }
                                         }
+                                    } catch (e: Throwable) {
+                                        Log.w("MainViewModel", "Pre-resolve upcoming failed: ${e.message}")
                                     }
-                                } catch (e: Throwable) {
-                                    Log.w("MainViewModel", "Pre-resolve upcoming failed: ${e.message}")
                                 }
                             }
                         } catch (t: Throwable) {
                             Log.e("MainViewModel", "ExoPlayer failed to start: ${t.message}", t)
-                            val errorMsg = "Unable to start audio player: ${t.localizedMessage ?: "Player error"}"
-                            _statusBanner.value = errorMsg
-                            Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
+                            showErrorWithToast("Unable to start audio player: ${t.localizedMessage ?: "Player error"}")
                         }
                     }.onFailure { err ->
                         Log.w("MainViewModel", "Online stream unavailable: ${err.message}")
-                        val msg = err.localizedMessage
-                            ?: "Unable to play this online track. Please try another result."
-                        _statusBanner.value = msg
-                        Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+                        showErrorWithToast(
+                            err.localizedMessage
+                                ?: "Unable to play this online track. Please try another result."
+                        )
                     }
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 Log.e("MainViewModel", "Unexpected error in playOnlineTrack: ${t.message}", t)
-                val msg = t.localizedMessage ?: "Network issue while loading stream."
-                _statusBanner.value = msg
-                Toast.makeText(getApplication(), msg, Toast.LENGTH_SHORT).show()
+                showErrorWithToast(t.localizedMessage ?: "Network issue while loading stream.")
             } finally {
                 _resolvingOnlineTrackUri.value = null
             }
@@ -1225,8 +1314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 playlistDao.addTracksToPlaylist(refs)
             }
-            val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
-            _statusBanner.value = String.format(strings.playlistSavedFormat, playlist.title)
+            _statusBanner.value = String.format(activeStrings().playlistSavedFormat, playlist.title)
         }
     }
 
@@ -1245,13 +1333,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = trackDownloader.downloadTrackToDeviceMusic(track) { pct ->
                     _downloadingTrackProgress.update { it + (key to pct) }
                 }
-                val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
+                val strings = activeStrings()
                 result.onSuccess { downloaded ->
                     trackDao.upsertTrack(downloaded.localTrack)
                     _completedDownloadedStableIds.update { it + key }
-                    if (hasAudioPermission.value) {
-                        runCatching { scanner.syncMediaStoreLibrary() }
-                    }
                     withContext(Dispatchers.Main) {
                         _statusBanner.value = String.format(strings.downloadCompleteFormat, downloaded.localTrack.title)
                     }
@@ -1310,9 +1395,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             playerController.playQueue(list, idx)
         } catch (t: Throwable) {
             Log.e("MainViewModel", "Failed to start playTrack: ${t.message}", t)
-            val errorMsg = "Unable to play audio: ${t.localizedMessage ?: "Unsupported format"}"
-            _statusBanner.value = errorMsg
-            Toast.makeText(getApplication(), errorMsg, Toast.LENGTH_SHORT).show()
+            showErrorWithToast("Unable to play audio: ${t.localizedMessage ?: "Unsupported format"}")
         }
     }
 
@@ -1321,8 +1404,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tracks.isNotEmpty()) {
             playAnyTrack(tracks.first(), tracks)
         } else {
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) {
+            _statusBanner.value = if (isIndonesianLocale()) {
                 "Daftar putar ${type.title} masih kosong"
             } else {
                 "Playlist ${type.title} is empty"
@@ -1337,8 +1419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (tracks.isNotEmpty()) {
                     playAnyTrack(tracks.first(), tracks, onReady)
                 } else {
-                    val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-                    _statusBanner.value = if (isId) "Daftar putar masih kosong" else "Playlist is empty"
+                    _statusBanner.value = if (isIndonesianLocale()) "Daftar putar masih kosong" else "Playlist is empty"
                 }
             }
         }
@@ -1388,8 +1469,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             playlistDao.addTrackToPlaylist(
                 PlaylistTrackCrossRef(playlistId = playlistId, trackUri = stable)
             )
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) {
+            _statusBanner.value = if (isIndonesianLocale()) {
                 "\"${track.title}\" ditambahkan ke daftar putar"
             } else {
                 "Added \"${track.title}\" to playlist"
@@ -1431,8 +1511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasCustomTags = true
                 )
             )
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) "Info lagu diperbarui" else "Track info updated"
+            _statusBanner.value = if (isIndonesianLocale()) "Info lagu diperbarui" else "Track info updated"
         }
     }
 
@@ -1448,8 +1527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 trackDao.setTrackRemoved(track.stableId, true)
             }
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) {
+            _statusBanner.value = if (isIndonesianLocale()) {
                 "${track.title} dihapus dari daftar"
             } else {
                 "Removed ${track.title} from list"
@@ -1466,8 +1544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 trackDao.setTrackRemoved(track.stableId, false)
             }
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) {
+            _statusBanner.value = if (isIndonesianLocale()) {
                 "${track.title} dipulihkan ke daftar"
             } else {
                 "Restored ${track.title}"
@@ -1475,7 +1552,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Online & Manual Lyrics
     fun fetchOnlineLyrics(track: TrackEntity) {
         viewModelScope.launch {
             _lyricsStatus.value = LyricsUiStatus.Loading
@@ -1551,7 +1627,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lyricsStatus.value = LyricsUiStatus.Idle
     }
 
-    // Listening Reminder & Preferences
+    fun shiftLyricsTiming(track: TrackEntity, deltaMs: Long) {
+        viewModelScope.launch {
+            val updated = lyricsRepository.shiftSavedLyrics(track.uriString, deltaMs)
+            val strings = activeStrings()
+            _lyricsStatus.value = if (updated != null) {
+                val sec = abs(deltaMs) / 1000.0
+                val msg = if (deltaMs < 0L) {
+                    String.format(strings.lyricsShiftedEarlierFormat, sec)
+                } else {
+                    String.format(strings.lyricsShiftedLaterFormat, sec)
+                }
+                LyricsUiStatus.Message(msg)
+            } else {
+                LyricsUiStatus.Message(strings.lyricsNone)
+            }
+        }
+    }
+
+    fun aiResyncLyrics(track: TrackEntity, hint: LyricsSyncHint = LyricsSyncHint.AUTO_CALIBRATE) {
+        if (_isAiSyncingLyrics.value) return
+        val activeLyrics = currentLyrics.value
+        val synced = activeLyrics?.syncedLyrics.orEmpty()
+        val plain = activeLyrics?.plainLyrics.orEmpty()
+        if (synced.isBlank() && plain.isBlank()) return
+
+        viewModelScope.launch {
+            _isAiSyncingLyrics.value = true
+            val strings = activeStrings()
+            _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncingLyricsHint)
+            try {
+                val posMs = playbackState.value.positionMs
+                val durMs = playbackState.value.durationMs.takeIf { it > 0L } ?: track.durationMs
+                val res = withContext(Dispatchers.IO) {
+                    lyricsAiSyncService.resyncLyricsTiming(
+                        track = track,
+                        syncedLrc = synced,
+                        plainLyrics = plain,
+                        currentPositionMs = posMs,
+                        trackDurationMs = durMs,
+                        hint = hint,
+                        appLanguageCode = preferences.value.appLanguageCode
+                    )
+                }
+                res.onSuccess { newLrc ->
+                    lyricsRepository.saveAiSyncedLyrics(
+                        trackUri = track.uriString,
+                        syncedLrc = newLrc,
+                        sourceLabel = "AI Time-Sync"
+                    )
+                    _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncCompleteMsg)
+                }.onFailure { err ->
+                    _lyricsStatus.value = LyricsUiStatus.Message(
+                        err.localizedMessage ?: "AI lyrics sync failed"
+                    )
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } finally {
+                _isAiSyncingLyrics.value = false
+            }
+        }
+    }
+
     fun setReminderMinutes(minutes: Int) {
         viewModelScope.launch {
             preferencesRepository.setReminderMinutes(minutes)
@@ -1596,6 +1734,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoFetchLyrics(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoFetchLyrics(enabled) }
+    }
+
+    fun setPowerDataSaverEnabled(enabled: Boolean) {
+        PowerDataSaverConfig.isPowerDataSaverEnabled = enabled
+        viewModelScope.launch { preferencesRepository.setPowerDataSaverEnabled(enabled) }
+    }
+
+    fun optimizeBatteryAndDataWithAi(context: Context) {
+        if (_isOptimizingPowerAi.value) return
+        viewModelScope.launch {
+            _isOptimizingPowerAi.value = true
+            try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                val isMetered = cm?.isActiveNetworkMetered ?: false
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                val batteryPct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    ?.takeIf { it in 0..100 } ?: 75
+                val isCharging = bm?.isCharging ?: false
+
+                val prefs = preferences.value
+                val snapshot = PowerDataUsageSnapshot(
+                    isPowerDataSaverCurrentlyOn = prefs.powerDataSaverEnabled,
+                    autoFetchLyricsEnabled = prefs.autoFetchLyrics,
+                    autoCheckUpdatesEnabled = prefs.autoCheckUpdates,
+                    smartShuffleEnabled = prefs.smartShuffleEnabled,
+                    isCurrentlyOnlineMode = isOnlineMode.value,
+                    isMeteredNetwork = isMetered,
+                    batteryLevelPercent = batteryPct,
+                    isCharging = isCharging,
+                    cachedTracksCount = allTracks.value.size,
+                    appLanguageCode = prefs.appLanguageCode
+                )
+                val strings = stringsFor(AppLanguage.fromCode(prefs.appLanguageCode))
+                val res = withContext(Dispatchers.IO) {
+                    powerDataOptimizerAiService.optimizePowerAndData(snapshot)
+                }
+                res.onSuccess { opt ->
+                    PowerDataSaverConfig.isPowerDataSaverEnabled = opt.recommendedPowerDataSaver
+                    val fullSummary = buildString {
+                        append(opt.summary)
+                        if (opt.tips.isNotEmpty()) {
+                            append("\n• ")
+                            append(opt.tips.joinToString("\n• "))
+                        }
+                    }
+                    preferencesRepository.setAiOptimizationResult(
+                        powerSaver = opt.recommendedPowerDataSaver,
+                        autoLyrics = opt.recommendedAutoLyrics,
+                        autoUpdates = opt.recommendedAutoUpdateCheck,
+                        summary = fullSummary
+                    )
+                    _statusBanner.value = strings.aiOptimizationDoneBanner
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "AI optimization failed"
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } finally {
+                _isOptimizingPowerAi.value = false
+            }
+        }
     }
 
     fun toggleSmartShuffle() {
@@ -1644,7 +1843,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Native Google Account Authentication (Credentials Manager + Firebase Auth)
     fun attemptSilentGoogleSignIn(context: Context) {
         googleAuthManager.attemptAutoSignIn(context, viewModelScope)
     }
@@ -1654,9 +1852,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = context,
             scope = viewModelScope,
             onAuthSuccess = { state ->
-                val strings = stringsFor(AppLanguage.fromCode(preferences.value.appLanguageCode))
                 val who = state.email.ifBlank { state.displayName }
-                _statusBanner.value = "${strings.googleSignedInActive}: $who"
+                _statusBanner.value = "${activeStrings().googleSignedInActive}: $who"
             },
             onAuthError = { msg ->
                 _statusBanner.value = msg
@@ -1666,8 +1863,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOutGoogle() {
         googleAuthManager.signOut(viewModelScope) {
-            val isId = AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
-            _statusBanner.value = if (isId) "Akun Google keluar" else "Signed out of Google"
+            _statusBanner.value = if (isIndonesianLocale()) "Akun Google keluar" else "Signed out of Google"
         }
     }
 

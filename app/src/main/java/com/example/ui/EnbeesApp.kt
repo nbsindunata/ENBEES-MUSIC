@@ -47,8 +47,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,6 +73,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -94,6 +97,9 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
 import com.example.ui.theme.LocalEnbeesAccents
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private data class EnbeesNavItem(
     val route: String,
@@ -108,6 +114,34 @@ private object EnbeesRoutes {
     const val EQUALIZER = "equalizer"
     const val INSIGHTS = "insights"
     const val SETTINGS = "settings"
+}
+
+private fun NavHostController.navigateTopLevel(route: String) {
+    navigate(route) {
+        popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+private suspend fun SnackbarHostState.showTimedSnackbar(
+    message: String,
+    actionLabel: String? = null,
+    durationMs: Long = 2500L
+): SnackbarResult = coroutineScope {
+    val timerJob = launch {
+        delay(durationMs)
+        currentSnackbarData?.dismiss()
+    }
+    try {
+        showSnackbar(
+            message = message,
+            actionLabel = actionLabel,
+            duration = SnackbarDuration.Indefinite
+        )
+    } finally {
+        timerJob.cancel()
+    }
 }
 
 @Composable
@@ -155,6 +189,11 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
         val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
         val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
+        val filteredOnlineTracks by viewModel.filteredOnlineTracks.collectAsStateWithLifecycle()
+        val filteredOnlinePlaylists by viewModel.filteredOnlinePlaylists.collectAsStateWithLifecycle()
+        val onlineSearchFilter by viewModel.onlineSearchFilter.collectAsStateWithLifecycle()
+        val selectedOnlinePlatformFilter by viewModel.selectedOnlinePlatformFilter.collectAsStateWithLifecycle()
+        val availableOnlinePlatforms by viewModel.availableOnlinePlatforms.collectAsStateWithLifecycle()
         val resolvingOnlineTrackUri by viewModel.resolvingOnlineTrackUri.collectAsStateWithLifecycle()
         val selectedOnlinePlaylist by viewModel.selectedOnlinePlaylist.collectAsStateWithLifecycle()
         val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
@@ -163,6 +202,8 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
         val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
         val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
+        val isAiSyncingLyrics by viewModel.isAiSyncingLyrics.collectAsStateWithLifecycle()
+        val isOptimizingPowerAi by viewModel.isOptimizingPowerAi.collectAsStateWithLifecycle()
         val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
         val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
         val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
@@ -224,26 +265,22 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
         }
 
         LaunchedEffect(statusBanner) {
-            val msg = statusBanner
-            if (msg != null) {
-                val isUndo = msg.contains("dihapus dari daftar") || msg.startsWith("Removed ")
-                val res = snackbarHostState.showSnackbar(
-                    message = msg,
-                    actionLabel = if (isUndo) strings.undo else null
-                )
-                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed && isUndo) {
-                    viewModel.undoLastRemovedTrack()
-                }
-                viewModel.clearStatusBanner()
+            val msg = statusBanner ?: return@LaunchedEffect
+            val isUndo = msg.contains("dihapus dari daftar") || msg.startsWith("Removed ")
+            val res = snackbarHostState.showTimedSnackbar(
+                message = msg,
+                actionLabel = if (isUndo) strings.undo else null
+            )
+            if (res == SnackbarResult.ActionPerformed && isUndo) {
+                viewModel.undoLastRemovedTrack()
             }
+            viewModel.clearStatusBanner()
         }
 
         LaunchedEffect(playbackState.errorMessage) {
-            val err = playbackState.errorMessage
-            if (err != null) {
-                snackbarHostState.showSnackbar(err)
-                viewModel.playerController.clearError()
-            }
+            val err = playbackState.errorMessage ?: return@LaunchedEffect
+            snackbarHostState.showTimedSnackbar(message = err)
+            viewModel.playerController.clearError()
         }
 
         val navItems = remember(strings) {
@@ -301,13 +338,7 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     val selected = currentRoute == item.route
                                     NavigationBarItem(
                                         selected = selected,
-                                        onClick = {
-                                            navController.navigate(item.route) {
-                                                popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
+                                        onClick = { navController.navigateTopLevel(item.route) },
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -350,13 +381,7 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                 val selected = currentRoute == item.route
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = {
-                                        navController.navigate(item.route) {
-                                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onClick = { navController.navigateTopLevel(item.route) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -385,7 +410,6 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     tracks = filteredTracks,
                                     hiResCount = hiResTracks.size,
                                     currentTrackUri = activeTrackIdentifier,
-                                    isPlaying = playbackState.isPlaying,
                                     hasAudioPermission = hasAudioPermission,
                                     isSyncing = isSyncing,
                                     searchQuery = searchQuery,
@@ -419,17 +443,16 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     onShowDetails = { trackForDetailsDialog = it },
                                     onEditTags = { trackForEditTagsDialog = it },
                                     onRemoveTrack = { trackForRemoveDialog = it },
-                                    onOpenInsights = {
-                                        navController.navigate(EnbeesRoutes.INSIGHTS) {
-                                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
+                                    onOpenInsights = { navController.navigateTopLevel(EnbeesRoutes.INSIGHTS) },
                                     isOnlineMode = isOnlineMode,
                                     onlineQuery = onlineQuery,
-                                    onlineTracks = onlineTracks,
-                                    onlinePlaylists = onlinePlaylists,
+                                    onlineTracks = filteredOnlineTracks,
+                                    onlinePlaylists = filteredOnlinePlaylists,
+                                    hasUnfilteredOnlineResults = onlineTracks.isNotEmpty() || onlinePlaylists.isNotEmpty(),
+                                    onlineSearchFilter = onlineSearchFilter,
+                                    selectedOnlinePlatformFilter = selectedOnlinePlatformFilter,
+                                    availableOnlinePlatforms = availableOnlinePlatforms,
+                                    powerDataSaverEnabled = preferences.powerDataSaverEnabled,
                                     resolvingOnlineTrackUri = resolvingOnlineTrackUri,
                                     selectedOnlinePlaylist = selectedOnlinePlaylist,
                                     selectedPlaylistTracks = selectedPlaylistTracks,
@@ -439,6 +462,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     onSetOnlineMode = viewModel::setOnlineMode,
                                     onOnlineQueryChange = viewModel::updateOnlineQuery,
                                     onSearchOnline = { viewModel.searchOnlineMusic() },
+                                    onLoadTrendingOnline = { viewModel.searchOnlineMusic("") },
+                                    onSelectOnlineSearchFilter = viewModel::setOnlineSearchFilter,
+                                    onToggleOnlinePlatformFilter = viewModel::toggleOnlinePlatformFilter,
+                                    onResetOnlineFilters = viewModel::clearOnlineFilters,
                                     onPlayOnlineTrack = { track, queue ->
                                         try {
                                             viewModel.playOnlineTrack(track, queue) {
@@ -470,7 +497,6 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                 PlaylistsScreen(
                                     viewModel = viewModel,
                                     currentTrackUri = activeTrackIdentifier,
-                                    isPlaying = playbackState.isPlaying,
                                     onPlayTrack = { track, queue ->
                                         viewModel.playAnyTrack(track, queue) {
                                             showNowPlaying = true
@@ -531,7 +557,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                                     onCheckForUpdates = viewModel::checkForUpdates,
                                     accountState = googleAccountState,
                                     onSignInWithGoogle = { viewModel.signInWithGoogle(context) },
-                                    onSignOutGoogle = viewModel::signOutGoogle
+                                    onSignOutGoogle = viewModel::signOutGoogle,
+                                    isOptimizingPowerAi = isOptimizingPowerAi,
+                                    onTogglePowerDataSaver = viewModel::setPowerDataSaverEnabled,
+                                    onOptimizeBatteryAndDataWithAi = { viewModel.optimizeBatteryAndDataWithAi(context) }
                                 )
                             }
                         }
@@ -574,11 +603,7 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                     onAddToPlaylist = { trackForPlaylistDialog = it },
                     onOpenEqualizer = {
                         showNowPlaying = false
-                        navController.navigate(EnbeesRoutes.EQUALIZER) {
-                            popUpTo(EnbeesRoutes.LIBRARY) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        navController.navigateTopLevel(EnbeesRoutes.EQUALIZER)
                     },
                     onFetchOnlineLyrics = viewModel::fetchOnlineLyrics,
                     onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
@@ -591,7 +616,10 @@ fun EnbeesApp(viewModel: MainViewModel = viewModel()) {
                     onToggleSmartShuffle = viewModel::toggleSmartShuffle,
                     downloadProgress = playbackState.currentTrack?.let { downloadingTrackProgress[it.stableId] },
                     isDownloaded = playbackState.currentTrack?.let { it.stableId in downloadedTrackIds } == true,
-                    onDownloadTrack = viewModel::downloadOnlineTrack
+                    onDownloadTrack = viewModel::downloadOnlineTrack,
+                    isAiSyncingLyrics = isAiSyncingLyrics,
+                    onAiResyncLyrics = viewModel::aiResyncLyrics,
+                    onShiftLyricsTiming = viewModel::shiftLyricsTiming
                 )
             }
         }

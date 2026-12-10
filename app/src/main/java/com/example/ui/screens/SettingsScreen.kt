@@ -51,8 +51,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -84,6 +82,8 @@ import com.example.BuildConfig
 import com.example.data.local.UserAudioPreferences
 import com.example.data.online.GoogleAccountState
 import com.example.ui.UpdateCheckStatus
+import com.example.ui.components.EnbeesSurfaceCard
+import com.example.ui.components.SettingsToggleRow
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.themeDisplayInfo
@@ -107,7 +107,10 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     accountState: GoogleAccountState = GoogleAccountState(),
     onSignInWithGoogle: () -> Unit = {},
-    onSignOutGoogle: () -> Unit = {}
+    onSignOutGoogle: () -> Unit = {},
+    isOptimizingPowerAi: Boolean = false,
+    onTogglePowerDataSaver: (Boolean) -> Unit = {},
+    onOptimizeBatteryAndDataWithAi: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -178,132 +181,80 @@ fun SettingsScreen(
 
         // Appearance, Theme Popup Selector & Playback Priority
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = strings.appearanceSectionTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = accents.goldSoft
-                    )
+            EnbeesSurfaceCard {
+                Text(
+                    text = strings.appearanceSectionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accents.goldSoft
+                )
 
-                    // Compact Theme Selector Row -> Opens 10-Theme Popup
-                    Surface(
+                // Compact Theme Selector Row -> Opens 10-Theme Popup
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { showThemePickerDialog = true }
+                        .testTag("settings_theme_selector"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { showThemePickerDialog = true }
-                            .testTag("settings_theme_selector"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Palette,
-                                contentDescription = null,
-                                tint = accents.goldAccent
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.darkThemeTitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "${activeThemeInfo.title} • ${activeThemeInfo.isDarkLabel}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = accents.goldSoft,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            ThemeSwatchDots(theme = activeTheme)
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.HighQuality,
+                            imageVector = Icons.Outlined.Palette,
                             contentDescription = null,
                             tint = accents.goldAccent
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.hiResSortTitle, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                strings.hiResSortDesc,
+                                text = strings.darkThemeTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${activeThemeInfo.title} • ${activeThemeInfo.isDarkLabel}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = accents.goldSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Switch(
-                            checked = preferences.prioritizeHiResSort,
-                            onCheckedChange = onTogglePrioritizeHiRes,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = accents.goldAccent
-                            ),
-                            modifier = Modifier.testTag("settings_hires_sort_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                        ThemeSwatchDots(theme = activeTheme)
                         Icon(
-                            imageVector = Icons.Outlined.Lyrics,
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = accents.goldAccent
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.autoFetchLyricsTitle, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                strings.autoFetchLyricsDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.autoFetchLyrics,
-                            onCheckedChange = onToggleAutoFetchLyrics,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = accents.goldAccent
-                            ),
-                            modifier = Modifier.testTag("settings_auto_lyrics_switch")
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsToggleRow(
+                    title = strings.hiResSortTitle,
+                    subtitle = strings.hiResSortDesc,
+                    checked = preferences.prioritizeHiResSort,
+                    onCheckedChange = onTogglePrioritizeHiRes,
+                    icon = Icons.Outlined.HighQuality,
+                    switchModifier = Modifier.testTag("settings_hires_sort_switch")
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsToggleRow(
+                    title = strings.autoFetchLyricsTitle,
+                    subtitle = strings.autoFetchLyricsDesc,
+                    checked = preferences.autoFetchLyrics,
+                    onCheckedChange = onToggleAutoFetchLyrics,
+                    icon = Icons.Outlined.Lyrics,
+                    switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
+                )
             }
         }
 
@@ -379,101 +330,168 @@ fun SettingsScreen(
 
         // Native Google Account Sign-In Card (Login notifications & controls live only in Settings)
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .testTag("settings_google_account"),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    width = if (accountState.isSignedIn) 1.dp else 0.75.dp,
-                    color = if (accountState.isSignedIn) accents.goldAccent.copy(alpha = 0.6f) else accents.cardBorder
-                )
+            EnbeesSurfaceCard(
+                modifier = Modifier.testTag("settings_google_account"),
+                borderWidth = if (accountState.isSignedIn) 1.dp else 0.75.dp,
+                borderColor = if (accountState.isSignedIn) accents.goldAccent.copy(alpha = 0.6f) else accents.cardBorder
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        GoogleGLogoBadge(modifier = Modifier.size(36.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = strings.googleSignInTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = accents.goldSoft
-                                )
-                                if (accountState.isSignedIn) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = accents.hiResGoldBg,
-                                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
-                                        modifier = Modifier.testTag("google_login_active_badge")
-                                    ) {
-                                        Text(
-                                            text = strings.googleSignedInActive,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accents.goldSoft,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
+                    GoogleGLogoBadge(modifier = Modifier.size(36.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.googleSignInTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            if (accountState.isSignedIn) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = accents.hiResGoldBg,
+                                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                                    modifier = Modifier.testTag("google_login_active_badge")
+                                ) {
+                                    Text(
+                                        text = strings.googleSignedInActive,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accents.goldSoft,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
-                            Text(
-                                text = if (accountState.isSignedIn) {
-                                    listOf(accountState.displayName, accountState.email)
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(" • ")
-                                        .ifBlank { strings.googleSignedInActive }
-                                } else {
-                                    strings.googleSignInSubtitle
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
+                        Text(
+                            text = if (accountState.isSignedIn) {
+                                listOf(accountState.displayName, accountState.email)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { strings.googleSignedInActive }
+                            } else {
+                                strings.googleSignInSubtitle
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                }
 
-                    if (accountState.isSignedIn) {
-                        OutlinedButton(
-                            onClick = onSignOutGoogle,
-                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_google_signout_button")
-                        ) {
-                            Text(strings.googleSignOutButton, color = accents.goldSoft)
-                        }
+                if (accountState.isSignedIn) {
+                    OutlinedButton(
+                        onClick = onSignOutGoogle,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_google_signout_button")
+                    ) {
+                        Text(strings.googleSignOutButton, color = accents.goldSoft)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSignInWithGoogle,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_google_signin_button")
+                    ) {
+                        GoogleGLogoIcon(modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.googleSignInButton,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
+        // Battery & Mobile Data AI Optimization Card
+        item {
+            EnbeesSurfaceCard(modifier = Modifier.testTag("settings_power_data_card")) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                    Text(
+                        text = strings.powerDataSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft
+                    )
+                }
+
+                SettingsToggleRow(
+                    title = strings.powerDataSaverTitle,
+                    subtitle = strings.powerDataSaverDesc,
+                    checked = preferences.powerDataSaverEnabled,
+                    onCheckedChange = onTogglePowerDataSaver,
+                    switchModifier = Modifier.testTag("settings_power_data_saver_switch")
+                )
+
+                AnimatedVisibility(visible = preferences.aiOptimizationSummary.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = accents.hiResGoldBg,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = preferences.aiOptimizationSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onOptimizeBatteryAndDataWithAi,
+                    enabled = !isOptimizingPowerAi,
+                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_ai_optimize_power_button")
+                ) {
+                    if (isOptimizingPowerAi) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.optimizingWithAiLabel,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
                     } else {
-                        OutlinedButton(
-                            onClick = onSignInWithGoogle,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_google_signin_button")
-                        ) {
-                            GoogleGLogoIcon(modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = strings.googleSignInButton,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.optimizeWithAiButton,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
                     }
                 }
             }
@@ -481,18 +499,7 @@ fun SettingsScreen(
 
         // Update System Card
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            EnbeesSurfaceCard {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -563,27 +570,12 @@ fun SettingsScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.autoCheckUpdatesTitle, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                strings.autoCheckUpdatesDesc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.autoCheckUpdates,
-                            onCheckedChange = onToggleAutoCheckUpdates,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = accents.goldAccent
-                            )
-                        )
-                    }
+                    SettingsToggleRow(
+                        title = strings.autoCheckUpdatesTitle,
+                        subtitle = strings.autoCheckUpdatesDesc,
+                        checked = preferences.autoCheckUpdates,
+                        onCheckedChange = onToggleAutoCheckUpdates
+                    )
 
                     val lastCheckedFormatted = remember(preferences.lastUpdateCheckMs) {
                         if (preferences.lastUpdateCheckMs <= 0L) {
@@ -690,7 +682,6 @@ fun SettingsScreen(
                             Text(strings.changelogButton, color = accents.goldSoft)
                         }
                     }
-                }
             }
         }
 

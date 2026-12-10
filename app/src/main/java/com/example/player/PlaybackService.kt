@@ -4,6 +4,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -38,6 +41,11 @@ import java.util.concurrent.TimeUnit
 
 const val PLAYBACK_HTTP_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+object PowerDataSaverConfig {
+    @Volatile
+    var isPowerDataSaverEnabled: Boolean = false
+}
 
 object StreamHeadersRegistry {
     private val userAgentByUrl = ConcurrentHashMap<String, String>()
@@ -113,7 +121,7 @@ object StreamHeadersRegistry {
 
 @UnstableApi
 private object AudioStreamCacheHolder {
-    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB full-speed media cache
+    private const val MAX_CACHE_BYTES = 96L * 1024L * 1024L // 96 MB balanced media cache
     @Volatile
     private var instance: SimpleCache? = null
 
@@ -135,12 +143,12 @@ private object AudioStreamCacheHolder {
 private object HighThroughputStreamingHttpClient {
     val instance: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 128
-            maxRequestsPerHost = 32
+            maxRequests = 32
+            maxRequestsPerHost = 8
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -179,6 +187,41 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var lastRecoveredMediaId: String? = null
     private var recoveryCountForCurrentMedia: Int = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private fun isActivelyPlaying(player: Player?): Boolean =
+        player != null &&
+            player.mediaItemCount > 0 &&
+            (player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING))
+
+    private val idleStopRunnable = Runnable {
+        if (!isActivelyPlaying(mediaSession?.player)) {
+            stopServiceAndNotification()
+        }
+    }
+
+    private fun stopServiceAndNotification() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        stopSelf()
+    }
+
+    private fun scheduleIdleStopIfNeeded(player: Player) {
+        mainHandler.removeCallbacks(idleStopRunnable)
+        if (isActivelyPlaying(player)) return
+        val delayMs = when {
+            player.playbackState == Player.STATE_IDLE ||
+                player.playbackState == Player.STATE_ENDED ||
+                player.mediaItemCount == 0 -> 12_000L
+            else -> 60_000L
+        }
+        mainHandler.postDelayed(idleStopRunnable, delayMs)
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -191,21 +234,22 @@ class PlaybackService : MediaSessionService() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
 
-        // Instant start + full-speed background download of the whole song (zero bandwidth throttling)
+        // Balanced audiophile buffer: fast start (~200ms) with light RAM/data ceiling
+        val maxBufferMs = if (PowerDataSaverConfig.isPowerDataSaverEnabled) 25_000 else 45_000
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                20_000,   // minBufferMs: keep 20s ahead buffered
-                300_000,  // maxBufferMs: aggressively buffer up to 5 minutes (full track) in background
-                200,      // bufferForPlaybackMs: start sound almost immediately (~200ms) on Play
-                600       // bufferForPlaybackAfterRebufferMs: fast recovery
+                15_000,      // minBufferMs
+                maxBufferMs, // maxBufferMs
+                200,         // bufferForPlaybackMs: instant start
+                600          // bufferForPlaybackAfterRebufferMs
             )
-            .setTargetBufferBytes(96 * 1024 * 1024) // 96 MB generous RAM buffer budget
+            .setTargetBufferBytes(20 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(60_000, true) // 60s back-buffer for instant backward seeks
+            .setBackBuffer(20_000, false)
             .build()
 
         val bandwidthMeter = DefaultBandwidthMeter.Builder(this)
-            .setInitialBitrateEstimate(50_000_000L) // Start assuming full broadband instead of throttled bitrate
+            .setInitialBitrateEstimate(15_000_000L)
             .build()
 
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(HighThroughputStreamingHttpClient.instance)
@@ -245,6 +289,15 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     recoveryCountForCurrentMedia = 0
                 }
+                scheduleIdleStopIfNeeded(player)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                scheduleIdleStopIfNeeded(player)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                scheduleIdleStopIfNeeded(player)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -268,11 +321,9 @@ class PlaybackService : MediaSessionService() {
                         }
                 }
 
-                // 1. Automatic fallback to backup stream (e.g. alternative .m4a / .opus codec stream)
                 val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
                     ?: BackupStreamRegistry.popNextBackupStream(resolvedPlaybackUri)
                 if (!nextBackupUrl.isNullOrBlank()) {
-                    Log.i("PlaybackService", "Memutar stream audio cadangan: $nextBackupUrl (sebelumnya: $currentUri)")
                     val currentIndex = player.currentMediaItemIndex
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
                     val resumePlay = player.playWhenReady
@@ -348,6 +399,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
+        scheduleIdleStopIfNeeded(player)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -356,13 +408,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        if (!isActivelyPlaying(player)) {
             player?.stop()
-            stopSelf()
+            stopServiceAndNotification()
         }
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(idleStopRunnable)
         mediaSession?.run {
             player.stop()
             player.release()

@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object AlbumArtResolver {
 
-    private val memoryCache = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
+    private val memoryCache = object : LruCache<String, ByteArray>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
 
@@ -31,6 +31,38 @@ object AlbumArtResolver {
 
     fun clearNoArtCache() {
         knownNoArt.clear()
+    }
+
+    fun clearKnownNoArt(uriString: String?) {
+        if (!uriString.isNullOrBlank()) {
+            knownNoArt.remove(uriString)
+        }
+    }
+
+    fun saveDownloadedArtwork(
+        context: Context,
+        uriString: String,
+        title: String,
+        artist: String,
+        bytes: ByteArray
+    ) {
+        if (bytes.isEmpty() || uriString.isBlank()) return
+        memoryCache.put(uriString, bytes)
+        knownNoArt.remove(uriString)
+        runCatching {
+            val dir = File(context.applicationContext.filesDir, "downloaded_art").apply { mkdirs() }
+            File(dir, "uri_${uriString.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+
+            val normTitle = normalizeArtKeyPart(title)
+            val normArtist = normalizeArtKeyPart(artist)
+            if (normTitle.isNotBlank() && normArtist.isNotBlank()) {
+                val metaKey = "$normArtist|$normTitle"
+                File(dir, "meta_${metaKey.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+            }
+            if (normTitle.isNotBlank()) {
+                File(dir, "title_${normTitle.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+            }
+        }
     }
 
     suspend fun getArtworkBytes(context: Context, track: TrackEntity): ByteArray? {
@@ -51,6 +83,11 @@ object AlbumArtResolver {
                 }
             }
 
+            findPersistentDownloadedArtworkByUri(context, key)?.let { persisted ->
+                memoryCache.put(key, persisted)
+                return@withContext persisted
+            }
+
             val extracted = extractArtworkBytes(context, track)
             if (extracted != null && extracted.isNotEmpty()) {
                 memoryCache.put(key, extracted)
@@ -58,11 +95,16 @@ object AlbumArtResolver {
                     cacheFile.parentFile?.mkdirs()
                     cacheFile.writeBytes(extracted)
                 }
-                extracted
-            } else {
-                knownNoArt.add(key)
-                null
+                return@withContext extracted
             }
+
+            findPersistentDownloadedArtworkByMeta(context, track)?.let { persisted ->
+                memoryCache.put(key, persisted)
+                return@withContext persisted
+            }
+
+            knownNoArt.add(key)
+            null
         }
     }
 
@@ -70,6 +112,47 @@ object AlbumArtResolver {
         val dir = File(context.cacheDir, "album_art")
         val safeName = uriString.hashCode().toUInt().toString(16)
         return File(dir, "$safeName.img")
+    }
+
+    private fun findPersistentDownloadedArtworkByUri(context: Context, uriString: String): ByteArray? {
+        val dir = File(context.applicationContext.filesDir, "downloaded_art")
+        val file = File(dir, "uri_${uriString.hashCode().toUInt().toString(16)}.img")
+        return if (file.exists() && file.length() > 0L) {
+            runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        } else null
+    }
+
+    private fun findPersistentDownloadedArtworkByMeta(context: Context, track: TrackEntity): ByteArray? {
+        val dir = File(context.applicationContext.filesDir, "downloaded_art")
+        if (!dir.exists()) return null
+        val normTitle = normalizeArtKeyPart(track.title)
+        val normArtist = normalizeArtKeyPart(track.artist)
+        if (normTitle.isNotBlank() && normArtist.isNotBlank()) {
+            val metaFile = File(dir, "meta_${"$normArtist|$normTitle".hashCode().toUInt().toString(16)}.img")
+            if (metaFile.exists() && metaFile.length() > 0L) {
+                runCatching { metaFile.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            }
+        }
+        val isEnbeesDownload = track.folderName.equals("Enbees Music", ignoreCase = true) ||
+            track.filePath.contains("Enbees Music", ignoreCase = true)
+        if (normTitle.isNotBlank() && (isEnbeesDownload || normArtist.isBlank())) {
+            val titleFile = File(dir, "title_${normTitle.hashCode().toUInt().toString(16)}.img")
+            if (titleFile.exists() && titleFile.length() > 0L) {
+                runCatching { titleFile.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun normalizeArtKeyPart(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("""\([^)]*(?:official|audio|video|lyric|lyrics|hd|hq|remaster|live|version)[^)]*\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\[[^]]*]"""), "")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+        return if (cleaned in setOf("artis tidak diketahui", "artis online", "unknown artist", "unknown")) "" else cleaned
     }
 
     private fun extractArtworkBytes(context: Context, track: TrackEntity): ByteArray? {

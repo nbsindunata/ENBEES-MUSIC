@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -63,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -71,7 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
@@ -86,10 +91,131 @@ import com.example.ui.technicalSummary
 import com.example.ui.theme.LocalEnbeesAccents
 
 @Composable
+fun RemoteArtworkBox(
+    imageUrl: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 14.dp,
+    artSizePx: Int = 240
+) {
+    val context = LocalContext.current
+    val fallbackPainter = painterResource(id = R.drawable.img_default_album_art)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        if (imageUrl.isNotBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .size(artSizePx)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                placeholder = fallbackPainter,
+                error = fallbackPainter,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Image(
+                painter = fallbackPainter,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun EnbeesSurfaceCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 22.dp,
+    containerColor: Color? = null,
+    borderColor: Color? = null,
+    borderWidth: Dp = 0.75.dp,
+    onClick: (() -> Unit)? = null,
+    contentPadding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val shape = RoundedCornerShape(cornerRadius)
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .let { if (onClick != null) it.clip(shape).clickable(onClick = onClick) else it }
+    Surface(
+        modifier = baseModifier,
+        shape = shape,
+        color = containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(borderWidth, borderColor ?: accents.cardBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    switchModifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    titleColor: Color? = null,
+    iconTint: Color? = null
+) {
+    val accents = LocalEnbeesAccents.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint ?: accents.goldAccent
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = titleColor ?: MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = accents.goldAccent
+            ),
+            modifier = switchModifier
+        )
+    }
+}
+
+@Composable
 fun AlbumArtImage(
     track: TrackEntity?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp
+    cornerRadius: Dp = 14.dp,
+    artSizePx: Int = 180
 ) {
     val accents = LocalEnbeesAccents.current
     val context = LocalContext.current
@@ -107,6 +233,7 @@ fun AlbumArtImage(
     }
 
     val imageModel: Any? = remoteArtUrl ?: artBytes
+    val fallbackPainter = painterResource(id = R.drawable.img_default_album_art)
 
     Box(
         modifier = modifier
@@ -116,34 +243,21 @@ fun AlbumArtImage(
         contentAlignment = Alignment.Center
     ) {
         if (imageModel != null) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(imageModel)
+                    .size(artSizePx)
                     .crossfade(true)
                     .build(),
                 contentDescription = track?.album ?: "Album Art",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                error = {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_default_album_art),
-                        contentDescription = track?.title ?: "Album Art",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                },
-                loading = {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_default_album_art),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                placeholder = fallbackPainter,
+                error = fallbackPainter,
+                modifier = Modifier.fillMaxSize()
             )
         } else {
             Image(
-                painter = painterResource(id = R.drawable.img_default_album_art),
+                painter = fallbackPainter,
                 contentDescription = track?.title ?: "Album Art",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -183,7 +297,6 @@ fun FormatSpecBadge(
 @Composable
 fun TrackRowItem(
     track: TrackEntity,
-    isPlaying: Boolean,
     isCurrentTrack: Boolean,
     onPlayClick: () -> Unit,
     onToggleFavorite: () -> Unit,

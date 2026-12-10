@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.EqPresetEntity
 import com.example.player.EqBandUi
 import com.example.player.EqualizerUiState
+import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
 import kotlin.math.roundToInt
@@ -193,74 +194,59 @@ fun EqualizerScreen(
 
         // Frequency Response Curve Visualizer
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, accents.cardBorder)
+            EnbeesSurfaceCard(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                borderWidth = 1.dp
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.GraphicEq,
-                                contentDescription = null,
-                                tint = accents.goldAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = strings.eqCurveTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = accents.goldSoft
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Text(
-                            text = "${eqState.minDb.toInt()} dB s/d +${eqState.maxDb.toInt()} dB",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = strings.eqCurveTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accents.goldSoft
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    EqResponseCurveCanvas(
-                        bands = eqState.bands,
-                        minDb = eqState.minDb,
-                        maxDb = eqState.maxDb,
-                        isActive = eqState.isEnabled && !eqState.bitPerfectMode,
-                        goldColor = accents.goldAccent,
-                        gridColor = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(110.dp)
+                    Text(
+                        text = "${eqState.minDb.toInt()} dB s/d +${eqState.maxDb.toInt()} dB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                EqResponseCurveCanvas(
+                    bands = eqState.bands,
+                    minDb = eqState.minDb,
+                    maxDb = eqState.maxDb,
+                    isActive = eqState.isEnabled && !eqState.bitPerfectMode,
+                    goldColor = accents.goldAccent,
+                    gridColor = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                )
             }
         }
 
         // Vertical Band Fader Rack
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
-            ) {
+            EnbeesSurfaceCard(contentPadding = 10.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 16.dp),
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     eqState.bands.forEach { band ->
@@ -368,18 +354,8 @@ fun EqualizerScreen(
 
         // Analog & Spatial Effects (Bass Boost, Virtualizer, Pre-Amp)
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+            EnbeesSurfaceCard(contentPadding = 18.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
                         text = strings.eqAnalogEffectsTitle,
                         style = MaterialTheme.typography.titleMedium,

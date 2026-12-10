@@ -64,6 +64,7 @@ import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
 import com.example.ui.MainViewModel
 import com.example.ui.SmartPlaylistType
+import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
@@ -73,7 +74,6 @@ import com.example.ui.theme.LocalEnbeesAccents
 fun PlaylistsScreen(
     viewModel: MainViewModel,
     currentTrackUri: String?,
-    isPlaying: Boolean,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onAddToPlaylist: (TrackEntity) -> Unit,
@@ -129,7 +129,6 @@ fun PlaylistsScreen(
             subtitle = "$smartSub • ${String.format(strings.songsCountFormat, tracks.size)}",
             tracks = tracks,
             currentTrackUri = currentTrackUri,
-            isPlaying = isPlaying,
             isRemovable = false,
             onBack = { selectedSmartType = null },
             onPlayAll = { if (tracks.isNotEmpty()) onPlayTrack(tracks.first(), tracks) },
@@ -155,7 +154,6 @@ fun PlaylistsScreen(
             subtitle = String.format(strings.songsCountFormat, tracks.size),
             tracks = tracks,
             currentTrackUri = currentTrackUri,
-            isPlaying = isPlaying,
             isRemovable = true,
             onBack = { selectedCustomPlaylist = null },
             onPlayAll = { if (tracks.isNotEmpty()) onPlayTrack(tracks.first(), tracks) },
@@ -270,18 +268,8 @@ fun PlaylistsScreen(
 
         if (customPlaylists.isEmpty()) {
             item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.75.dp, accents.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                EnbeesSurfaceCard(cornerRadius = 18.dp, contentPadding = 20.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = strings.noCustomPlaylistTitle,
                             style = MaterialTheme.typography.titleMedium,
@@ -491,7 +479,6 @@ private fun PlaylistDetailContent(
     subtitle: String,
     tracks: List<TrackEntity>,
     currentTrackUri: String?,
-    isPlaying: Boolean,
     isRemovable: Boolean,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
@@ -591,7 +578,6 @@ private fun PlaylistDetailContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TrackRowItem(
                             track = track,
-                            isPlaying = isPlaying,
                             isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                             onPlayClick = { onPlayTrack(track, tracks) },
                             onToggleFavorite = { onToggleFavorite(track) },

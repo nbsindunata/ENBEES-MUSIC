@@ -54,6 +54,7 @@ import com.example.R
 import com.example.data.local.DailyListeningEntity
 import com.example.data.local.TrackEntity
 import com.example.ui.components.AlbumArtImage
+import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.FormatSpecBadge
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
@@ -206,18 +207,8 @@ fun InsightsScreen(
 
         // Listening Reminder Config Card
         item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, accents.cardBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            EnbeesSurfaceCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -282,18 +273,8 @@ fun InsightsScreen(
         // 7-Day Activity Chart
         if (recentDays.isNotEmpty()) {
             item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.75.dp, accents.cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                EnbeesSurfaceCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = strings.dailyActivityTitle,
                             style = MaterialTheme.typography.titleMedium,
@@ -362,19 +343,11 @@ fun InsightsScreen(
 
         if (longestPlayedTracks.isEmpty()) {
             item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.75.dp, accents.cardBorder)
-                ) {
+                EnbeesSurfaceCard(cornerRadius = 18.dp, contentPadding = 18.dp) {
                     Text(
                         text = strings.longestPlayedEmpty,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(18.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

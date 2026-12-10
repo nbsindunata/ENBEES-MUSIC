@@ -47,4 +47,31 @@ object LrcParser {
         }
         return active
     }
+
+    fun formatTimestampMs(timeMs: Long): String {
+        val safeMs = timeMs.coerceAtLeast(0L)
+        val totalSeconds = safeMs / 1000L
+        val minutes = totalSeconds / 60L
+        val seconds = totalSeconds % 60L
+        val centis = (safeMs % 1000L) / 10L
+        return String.format(java.util.Locale.US, "[%02d:%02d.%02d]", minutes, seconds, centis)
+    }
+
+    fun formatLrc(lines: List<LrcLine>): String {
+        if (lines.isEmpty()) return ""
+        return lines
+            .sortedBy { it.timeMs }
+            .joinToString("\n") { line ->
+                "${formatTimestampMs(line.timeMs)} ${line.text.trim()}"
+            }
+    }
+
+    fun shiftSyncedLrc(rawLrc: String, deltaMs: Long): String {
+        val parsed = parseSyncedLrc(rawLrc)
+        if (parsed.isEmpty()) return rawLrc
+        val shifted = parsed.map { line ->
+            line.copy(timeMs = (line.timeMs + deltaMs).coerceAtLeast(0L))
+        }
+        return formatLrc(shifted)
+    }
 }

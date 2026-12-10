@@ -2,23 +2,9 @@ package com.example.data.online
 
 import android.util.Log
 import com.example.data.local.TrackEntity
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
-import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 data class AiTrackRecommendation(
@@ -56,28 +42,8 @@ class SmartShuffleAiService {
         )
     )
 
-    private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = smartShuffleResponseSchema
-        maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
-    }
-
-    private val primaryModel: GenerativeModel by lazy {
-        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW minimizes latency safely.
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildGenerationConfig(ThinkingLevel.LOW)
-        )
-    }
-
-    private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL)
-        )
+    private val aiRunner by lazy {
+        GeminiAiRunner(TAG, smartShuffleResponseSchema, maxOutputTokens = 8192)
     }
 
     private val lock = Any()
@@ -141,13 +107,10 @@ class SmartShuffleAiService {
         val anchorKey = "${seedTrack.stableId}|${playlistSeedTracks.take(3).joinToString(",") { it.stableId }}"
 
         if (useCachedPoolIfAvailable) {
-            peekCachedSessionPlan(anchorKey, excludedCoreTitles)?.let { cached ->
-                return Result.success(cached)
-            }
+            peekCachedSessionPlan(anchorKey, excludedCoreTitles)?.let { return Result.success(it) }
         }
 
         val round = roundCounter.incrementAndGet()
-
         val recentExclusionLines = recentlyPlayedTitles
             .filter { it.isNotBlank() }
             .distinct()
@@ -202,13 +165,7 @@ class SmartShuffleAiService {
         }
 
         return try {
-            val rawJson = runWithFallback { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(prompt).collect { chunk ->
-                    buffer.append(chunk.text.orEmpty())
-                }
-                buffer.toString()
-            }
+            val rawJson = aiRunner.generateJson(prompt)
             if (rawJson.isBlank()) {
                 return Result.failure(IllegalStateException("Gemini AI returned an empty Smart Shuffle response."))
             }
@@ -225,12 +182,8 @@ class SmartShuffleAiService {
             val finalPlan = parsed.copy(recommendations = filteredRecs)
             synchronized(lock) {
                 activeAnchorKey = anchorKey
-                if (finalPlan.detectedGenre.isNotBlank()) {
-                    activeDetectedGenre = finalPlan.detectedGenre
-                }
-                if (finalPlan.detectedLanguage.isNotBlank()) {
-                    activeDetectedLanguage = finalPlan.detectedLanguage
-                }
+                if (finalPlan.detectedGenre.isNotBlank()) activeDetectedGenre = finalPlan.detectedGenre
+                if (finalPlan.detectedLanguage.isNotBlank()) activeDetectedLanguage = finalPlan.detectedLanguage
                 queuedRecommendations.clear()
                 queuedRecommendations.addAll(filteredRecs)
             }
@@ -246,68 +199,14 @@ class SmartShuffleAiService {
         }
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException || e is IOException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary AI model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to flash-lite", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary AI model hit transient error; failing over to flash-lite", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
-    }
-
     companion object {
         private const val TAG = "SmartShuffleAiService"
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
-
-        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-            "unavailable",
-            "overloaded",
-            "high demand",
-            "resource exhausted",
-            "resource_exhausted",
-            "quota",
-            "rate limit",
-            "too many requests",
-            "deadline exceeded"
-        )
-
-        private val jsonAdapter by lazy {
-            Moshi.Builder().build().adapter(Any::class.java)
-        }
 
         fun parseSmartShuffleAiJson(rawJson: String): SmartShuffleAiPlan? {
             val trimmed = rawJson.trim()
             if (trimmed.isBlank()) return null
             return runCatching {
-                val root = jsonAdapter.fromJson(trimmed) as? Map<*, *> ?: return@runCatching null
+                val root = GeminiAiRunner.jsonAdapter.fromJson(trimmed) as? Map<*, *> ?: return@runCatching null
                 val detectedGenre = (root["detectedGenre"] as? String).orEmpty().trim()
                 val detectedLanguage = (root["detectedLanguage"] as? String).orEmpty().trim()
                 val rawList = root["recommendations"] as? List<*> ?: emptyList<Any?>()

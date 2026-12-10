@@ -58,6 +58,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +95,7 @@ import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricsSyncHint
 import com.example.data.online.OnlineMusicRepository
 import com.example.player.EqualizerUiState
 import com.example.player.PlaybackUiState
@@ -132,7 +135,10 @@ fun NowPlayingScreen(
     onToggleSmartShuffle: () -> Unit = {},
     downloadProgress: Int? = null,
     isDownloaded: Boolean = false,
-    onDownloadTrack: ((TrackEntity) -> Unit)? = null
+    onDownloadTrack: ((TrackEntity) -> Unit)? = null,
+    isAiSyncingLyrics: Boolean = false,
+    onAiResyncLyrics: (TrackEntity, LyricsSyncHint) -> Unit = { _, _ -> },
+    onShiftLyricsTiming: (TrackEntity, Long) -> Unit = { _, _ -> }
 ) {
     BackHandler { onClose() }
 
@@ -268,7 +274,8 @@ fun NowPlayingScreen(
                                         .size(artSide)
                                         .sizeIn(maxWidth = 280.dp, maxHeight = 280.dp)
                                         .aspectRatio(1f),
-                                    cornerRadius = 26.dp
+                                    cornerRadius = 26.dp,
+                                    artSizePx = 512
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                             Row(
@@ -367,12 +374,15 @@ fun NowPlayingScreen(
                             lyrics = lyrics,
                             lyricsStatus = lyricsStatus,
                             isAutoFetchingLyrics = isAutoFetchingLyrics,
+                            isAiSyncingLyrics = isAiSyncingLyrics,
                             positionMs = playbackState.positionMs,
                             onSeekTo = onSeekTo,
                             onFetchOnline = { onFetchOnlineLyrics(track) },
                             onOpenSearchDialog = { showOnlineSearchDialog = true },
                             onOpenManualEdit = { showManualLyricsDialog = true },
-                            onImportLrc = onImportLrcFile
+                            onImportLrc = onImportLrcFile,
+                            onAiResync = { hint -> onAiResyncLyrics(track, hint) },
+                            onShiftTiming = { deltaMs -> onShiftLyricsTiming(track, deltaMs) }
                         )
                     }
                 }
@@ -840,15 +850,19 @@ private fun LyricsCenterPanel(
     lyrics: LyricsEntity?,
     lyricsStatus: LyricsUiStatus,
     isAutoFetchingLyrics: Boolean,
+    isAiSyncingLyrics: Boolean,
     positionMs: Long,
     onSeekTo: (Long) -> Unit,
     onFetchOnline: () -> Unit,
     onOpenSearchDialog: () -> Unit,
     onOpenManualEdit: () -> Unit,
-    onImportLrc: () -> Unit
+    onImportLrc: () -> Unit,
+    onAiResync: (LyricsSyncHint) -> Unit,
+    onShiftTiming: (Long) -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
+    var aiSyncMenuExpanded by remember { mutableStateOf(false) }
     val parsedSynced = remember(lyrics?.syncedLyrics) {
         LrcParser.parseSyncedLrc(lyrics?.syncedLyrics.orEmpty())
     }
@@ -1014,37 +1028,152 @@ private fun LyricsCenterPanel(
         }
 
         if (hasLyricsContent && lyricsStatus !is LyricsUiStatus.Loading) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                OutlinedButton(
-                    onClick = onFetchOnline,
-                    border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
-                    modifier = Modifier.testTag("fetch_online_lyrics_button")
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = null,
-                        tint = accents.goldAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.fetchOnlineLyrics,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accents.goldSoft
-                    )
+                    if (parsedSynced.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isAiSyncingLyrics) { onShiftTiming(-500L) }
+                                .testTag("lyrics_shift_earlier_button"),
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.75.dp, accents.cardBorder)
+                        ) {
+                            Text(
+                                text = "-0.5s",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    Box {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isAiSyncingLyrics) { aiSyncMenuExpanded = true }
+                                .testTag("lyrics_ai_resync_button"),
+                            shape = RoundedCornerShape(50),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.85.dp, accents.goldAccent.copy(alpha = 0.7f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isAiSyncingLyrics) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = accents.goldAccent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isAiSyncingLyrics) strings.aiSyncingLyricsHint else strings.aiSyncLyricsAction,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accents.goldSoft
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = aiSyncMenuExpanded,
+                            onDismissRequest = { aiSyncMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(strings.aiSyncAutoCalibrate) },
+                                onClick = {
+                                    aiSyncMenuExpanded = false
+                                    onAiResync(LyricsSyncHint.AUTO_CALIBRATE)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.aiSyncTooEarly) },
+                                onClick = {
+                                    aiSyncMenuExpanded = false
+                                    onAiResync(LyricsSyncHint.LYRICS_TOO_EARLY)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.aiSyncTooLate) },
+                                onClick = {
+                                    aiSyncMenuExpanded = false
+                                    onAiResync(LyricsSyncHint.LYRICS_TOO_LATE)
+                                }
+                            )
+                        }
+                    }
+
+                    if (parsedSynced.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !isAiSyncingLyrics) { onShiftTiming(500L) }
+                                .testTag("lyrics_shift_later_button"),
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.75.dp, accents.cardBorder)
+                        ) {
+                            Text(
+                                text = "+0.5s",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
                 }
-                OutlinedButton(onClick = onOpenSearchDialog) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onFetchOnline,
+                        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("fetch_online_lyrics_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.fetchOnlineLyrics,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.goldSoft
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenSearchDialog) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }

@@ -3,6 +3,7 @@ package com.example.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -19,6 +20,7 @@ import com.example.data.local.DailyListeningDao
 import com.example.data.local.DailyListeningEntity
 import com.example.data.local.TrackDao
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlineMusicRepository
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,8 +76,16 @@ class EnbeesPlayerController(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             lastTickTimeMs = System.currentTimeMillis()
-            _state.value = _state.value.copy(isPlaying = isPlaying)
-            if (!isPlaying) {
+            val c = controller
+            val buffering = c?.playbackState == Player.STATE_BUFFERING
+            _state.value = _state.value.copy(
+                isPlaying = isPlaying,
+                isBuffering = buffering
+            )
+            if (isPlaying || buffering) {
+                startProgressLoop()
+            } else {
+                stopProgressLoop()
                 flushAccumulatedListeningTime()
             }
         }
@@ -83,6 +93,7 @@ class EnbeesPlayerController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val mediaId = mediaItem?.mediaId
             val matched = queueTracks.firstOrNull { it.stableId == mediaId || it.uriString == mediaId }
+                ?: mediaItem?.toTrackEntity()
             val index = controller?.currentMediaItemIndex ?: -1
             notifiedQueueEndForStableId = null
             _state.value = _state.value.copy(
@@ -108,11 +119,18 @@ class EnbeesPlayerController(
             val c = controller ?: return
             val currentTrack = _state.value.currentTrack
             val dur = c.duration.takeIf { it > 0 } ?: currentTrack?.durationMs ?: 0L
+            val buffering = playbackState == Player.STATE_BUFFERING
             _state.value = _state.value.copy(
                 durationMs = dur,
-                isBuffering = (playbackState == Player.STATE_BUFFERING),
+                isBuffering = buffering,
                 isSelfHealing = if (playbackState == Player.STATE_READY) false else _state.value.isSelfHealing
             )
+
+            if (c.isPlaying || buffering) {
+                startProgressLoop()
+            } else {
+                stopProgressLoop()
+            }
 
             if (playbackState == Player.STATE_ENDED &&
                 currentTrack != null &&
@@ -179,14 +197,79 @@ class EnbeesPlayerController(
                 val mediaController = future.get()
                 controller = mediaController
                 mediaController.addListener(playerListener)
-                startProgressLoop()
+                syncFromConnectedController(mediaController)
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun syncFromConnectedController(mediaController: MediaController) {
+        val count = mediaController.mediaItemCount
+        if (count <= 0) {
+            _state.value = _state.value.copy(
+                shuffleEnabled = mediaController.shuffleModeEnabled,
+                repeatMode = mediaController.repeatMode
+            )
+            return
+        }
+
+        val reconstructedQueue = (0 until count).map { i ->
+            mediaController.getMediaItemAt(i).toTrackEntity()
+        }
+        queueTracks = reconstructedQueue
+        val idx = mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
+        val current = reconstructedQueue[idx]
+        val isPlaying = mediaController.isPlaying
+        val isBuffering = mediaController.playbackState == Player.STATE_BUFFERING
+        val pos = mediaController.currentPosition.coerceAtLeast(0L)
+        val dur = mediaController.duration.takeIf { it > 0 } ?: current.durationMs
+
+        lastStartedStableId = current.stableId
+        lastTickTimeMs = System.currentTimeMillis()
+        _state.value = _state.value.copy(
+            queue = reconstructedQueue,
+            currentTrack = current,
+            currentIndex = idx,
+            isPlaying = isPlaying,
+            isBuffering = isBuffering,
+            positionMs = pos,
+            durationMs = dur,
+            shuffleEnabled = mediaController.shuffleModeEnabled,
+            repeatMode = mediaController.repeatMode
+        )
+
+        scope.launch(Dispatchers.IO) {
+            val dbTrack = trackDao.getTrackByUri(current.stableId)
+                ?: trackDao.getTrackByUri(current.uriString)
+            if (dbTrack != null) {
+                val merged = current.copy(
+                    isFavorite = dbTrack.isFavorite,
+                    playCount = dbTrack.playCount,
+                    totalPlayedMs = dbTrack.totalPlayedMs,
+                    lastPlayedAtMs = dbTrack.lastPlayedAtMs
+                )
+                val updatedQueue = queueTracks.map {
+                    if (it.stableId == current.stableId) merged else it
+                }
+                queueTracks = updatedQueue
+                if (_state.value.currentTrack?.stableId == current.stableId) {
+                    _state.value = _state.value.copy(
+                        currentTrack = merged,
+                        queue = updatedQueue
+                    )
+                }
+            }
+        }
+
+        if (isPlaying || isBuffering) {
+            startProgressLoop()
+        } else {
+            stopProgressLoop()
+        }
+    }
+
     fun disconnect() {
         flushAccumulatedListeningTime()
-        progressJob?.cancel()
+        stopProgressLoop()
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -234,6 +317,7 @@ class EnbeesPlayerController(
                 c.setMediaItems(mediaItems, safeIndex, 0L)
                 c.prepare()
                 c.play()
+                startProgressLoop()
             }
         } catch (t: Throwable) {
             Log.e("EnbeesPlayerController", "Failed to start playback in ExoPlayer: ${t.message}", t)
@@ -317,7 +401,7 @@ class EnbeesPlayerController(
             ) {
                 notifiedQueueEndForStableId = currentTrack.stableId
                 onQueueEnded(currentTrack)
-            } else if (queueTracks.isNotEmpty()) {
+            } else if (queueTracks.size > 1 || (queueTracks.isNotEmpty() && c.repeatMode != Player.REPEAT_MODE_OFF)) {
                 c.seekTo(0, 0L)
             }
         }
@@ -405,7 +489,14 @@ class EnbeesPlayerController(
             return
         }
         if (track.uriString.isBlank()) return
-        if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return
+        if (queueTracks.any {
+                it.stableId == track.stableId ||
+                    it.uriString == track.uriString ||
+                    OnlineMusicRepository.isSameCoreSong(it, track)
+            }
+        ) {
+            return
+        }
         queueTracks = queueTracks + track
         _state.value = _state.value.copy(queue = queueTracks)
         controller?.addMediaItem(track.toMediaItem())
@@ -453,8 +544,13 @@ class EnbeesPlayerController(
         }
     }
 
-    private fun startProgressLoop() {
+    private fun stopProgressLoop() {
         progressJob?.cancel()
+        progressJob = null
+    }
+
+    private fun startProgressLoop() {
+        if (progressJob?.isActive == true) return
         lastTickTimeMs = System.currentTimeMillis()
         progressJob = scope.launch {
             while (isActive) {
@@ -464,6 +560,7 @@ class EnbeesPlayerController(
                     val pos = c.currentPosition.coerceAtLeast(0L)
                     val dur = c.duration.takeIf { it > 0 } ?: _state.value.currentTrack?.durationMs ?: 0L
                     val playing = c.isPlaying
+                    val buffering = c.playbackState == Player.STATE_BUFFERING
 
                     var newSessionMs = _state.value.sessionListenedMs
                     if (playing) {
@@ -480,8 +577,13 @@ class EnbeesPlayerController(
                         positionMs = pos,
                         durationMs = dur,
                         isPlaying = playing,
+                        isBuffering = buffering,
                         sessionListenedMs = newSessionMs
                     )
+                    if (!playing && !buffering) {
+                        progressJob = null
+                        break
+                    }
                 }
                 delay(500L)
             }
@@ -520,10 +622,36 @@ class EnbeesPlayerController(
             else -> null
         }
 
+        val extras = Bundle().apply {
+            putString(EXTRA_URI_STRING, uriString)
+            putString(EXTRA_CANONICAL_URI, canonicalUri)
+            putLong(EXTRA_MEDIA_STORE_ID, mediaStoreId)
+            putString(EXTRA_TITLE, title)
+            putString(EXTRA_ARTIST, artist)
+            putString(EXTRA_ALBUM, album)
+            putLong(EXTRA_ALBUM_ID, albumId)
+            putLong(EXTRA_DURATION_MS, durationMs)
+            putString(EXTRA_FOLDER_NAME, folderName)
+            putString(EXTRA_FILE_PATH, filePath)
+            putLong(EXTRA_FILE_SIZE_BYTES, fileSizeBytes)
+            putString(EXTRA_MIME_TYPE, mimeType)
+            putString(EXTRA_FORMAT_LABEL, formatLabel)
+            putInt(EXTRA_SAMPLE_RATE_HZ, sampleRateHz)
+            putInt(EXTRA_BIT_DEPTH, bitDepth)
+            putInt(EXTRA_BITRATE_KBPS, bitrateKbps)
+            putInt(EXTRA_CHANNELS, channels)
+            putBoolean(EXTRA_IS_LOSSLESS, isLossless)
+            putBoolean(EXTRA_IS_HIRES, isHiRes)
+            putLong(EXTRA_DATE_ADDED_SEC, dateAddedSec)
+            putBoolean(EXTRA_IS_FAVORITE, isFavorite)
+            putBoolean(EXTRA_IS_IMPORTED_SAF, isImportedSaf)
+        }
+
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
+            .setExtras(extras)
             .apply {
                 if (artworkBytes != null) {
                     setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
@@ -547,7 +675,74 @@ class EnbeesPlayerController(
             .build()
     }
 
+    private fun MediaItem.toTrackEntity(): TrackEntity {
+        val extras = mediaMetadata.extras
+        val localUri = localConfiguration?.uri?.toString().orEmpty()
+        val uriStr = extras?.getString(EXTRA_URI_STRING)?.takeIf { it.isNotBlank() }
+            ?: localUri.ifBlank { mediaId }
+        val canonical = extras?.getString(EXTRA_CANONICAL_URI)?.takeIf { it.isNotBlank() }
+            ?: mediaId.ifBlank { uriStr }
+        val metaTitle = extras?.getString(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+            ?: mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+            ?: "Enbees Track"
+        val metaArtist = extras?.getString(EXTRA_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }
+            ?: "Artis Tidak Diketahui"
+        val metaAlbum = extras?.getString(EXTRA_ALBUM)?.takeIf { it.isNotBlank() }
+            ?: mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+            ?: "Enbees Music"
+        val metaFilePath = extras?.getString(EXTRA_FILE_PATH)?.takeIf { it.isNotBlank() }
+            ?: mediaMetadata.artworkUri?.toString().orEmpty()
+        return TrackEntity(
+            uriString = uriStr,
+            canonicalUri = canonical,
+            mediaStoreId = extras?.getLong(EXTRA_MEDIA_STORE_ID, 0L) ?: 0L,
+            title = metaTitle,
+            artist = metaArtist,
+            album = metaAlbum,
+            albumId = extras?.getLong(EXTRA_ALBUM_ID, 0L) ?: 0L,
+            durationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
+            folderName = extras?.getString(EXTRA_FOLDER_NAME)?.ifBlank { "Internal" } ?: "Internal",
+            filePath = metaFilePath,
+            fileSizeBytes = extras?.getLong(EXTRA_FILE_SIZE_BYTES, 0L) ?: 0L,
+            mimeType = extras?.getString(EXTRA_MIME_TYPE).orEmpty(),
+            formatLabel = extras?.getString(EXTRA_FORMAT_LABEL)?.ifBlank { "AUDIO" } ?: "AUDIO",
+            sampleRateHz = extras?.getInt(EXTRA_SAMPLE_RATE_HZ, 44100) ?: 44100,
+            bitDepth = extras?.getInt(EXTRA_BIT_DEPTH, 16) ?: 16,
+            bitrateKbps = extras?.getInt(EXTRA_BITRATE_KBPS, 0) ?: 0,
+            channels = extras?.getInt(EXTRA_CHANNELS, 2) ?: 2,
+            isLossless = extras?.getBoolean(EXTRA_IS_LOSSLESS, false) ?: false,
+            isHiRes = extras?.getBoolean(EXTRA_IS_HIRES, false) ?: false,
+            dateAddedSec = extras?.getLong(EXTRA_DATE_ADDED_SEC, 0L) ?: 0L,
+            isFavorite = extras?.getBoolean(EXTRA_IS_FAVORITE, false) ?: false,
+            isImportedSaf = extras?.getBoolean(EXTRA_IS_IMPORTED_SAF, false) ?: false
+        )
+    }
+
     companion object {
+        private const val EXTRA_URI_STRING = "enbees_uri"
+        private const val EXTRA_CANONICAL_URI = "enbees_canonical_uri"
+        private const val EXTRA_MEDIA_STORE_ID = "enbees_ms_id"
+        private const val EXTRA_TITLE = "enbees_title"
+        private const val EXTRA_ARTIST = "enbees_artist"
+        private const val EXTRA_ALBUM = "enbees_album"
+        private const val EXTRA_ALBUM_ID = "enbees_album_id"
+        private const val EXTRA_DURATION_MS = "enbees_duration"
+        private const val EXTRA_FOLDER_NAME = "enbees_folder"
+        private const val EXTRA_FILE_PATH = "enbees_path"
+        private const val EXTRA_FILE_SIZE_BYTES = "enbees_size"
+        private const val EXTRA_MIME_TYPE = "enbees_mime"
+        private const val EXTRA_FORMAT_LABEL = "enbees_fmt"
+        private const val EXTRA_SAMPLE_RATE_HZ = "enbees_sr"
+        private const val EXTRA_BIT_DEPTH = "enbees_bits"
+        private const val EXTRA_BITRATE_KBPS = "enbees_kbps"
+        private const val EXTRA_CHANNELS = "enbees_ch"
+        private const val EXTRA_IS_LOSSLESS = "enbees_lossless"
+        private const val EXTRA_IS_HIRES = "enbees_hires"
+        private const val EXTRA_DATE_ADDED_SEC = "enbees_added"
+        private const val EXTRA_IS_FAVORITE = "enbees_fav"
+        private const val EXTRA_IS_IMPORTED_SAF = "enbees_saf"
+
         fun isHlsMediaSource(uriString: String, mimeType: String? = null): Boolean {
             val mime = mimeType.orEmpty()
             val url = uriString.lowercase()

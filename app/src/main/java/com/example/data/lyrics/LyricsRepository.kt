@@ -341,6 +341,36 @@ class LyricsRepository(
         true
     }
 
+    suspend fun saveAiSyncedLyrics(
+        trackUri: String,
+        syncedLrc: String,
+        sourceLabel: String = "AI Time-Sync"
+    ): LyricsEntity = withContext(Dispatchers.IO) {
+        val existing = lyricsDao.getLyricsForTrack(trackUri)
+        val entity = LyricsEntity(
+            trackUri = trackUri,
+            plainLyrics = existing?.plainLyrics.orEmpty(),
+            syncedLyrics = syncedLrc.trim(),
+            source = sourceLabel,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        lyricsDao.saveLyrics(entity)
+        entity
+    }
+
+    suspend fun shiftSavedLyrics(trackUri: String, deltaMs: Long): LyricsEntity? = withContext(Dispatchers.IO) {
+        val existing = lyricsDao.getLyricsForTrack(trackUri) ?: return@withContext null
+        if (existing.syncedLyrics.isBlank()) return@withContext null
+        val shifted = LrcParser.shiftSyncedLrc(existing.syncedLyrics, deltaMs)
+        val updated = existing.copy(
+            syncedLyrics = shifted,
+            source = if (existing.source.contains("Sync", ignoreCase = true)) existing.source else "${existing.source} (Adjusted)",
+            updatedAtMs = System.currentTimeMillis()
+        )
+        lyricsDao.saveLyrics(updated)
+        updated
+    }
+
     suspend fun deleteLyrics(trackUri: String) = withContext(Dispatchers.IO) {
         lyricsDao.deleteLyrics(trackUri)
     }

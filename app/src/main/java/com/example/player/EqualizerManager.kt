@@ -357,59 +357,36 @@ class EqualizerManager(
         return if (currentName == "Custom 1" || currentName == "Custom 2") currentName else "Custom 1"
     }
 
-    fun updateBandGain(index: Int, gainDb: Float) {
+    private inline fun updateCustomEqParam(transform: (EqualizerUiState) -> EqualizerUiState) {
         val current = _state.value
-        val clamped = gainDb.coerceIn(current.minDb, current.maxDb)
-        val updated = current.bands.map {
-            if (it.index == index) it.copy(gainDb = clamped) else it
-        }
-        _state.value = current.copy(
-            bands = updated,
+        _state.value = transform(current).copy(
             activePresetName = resolvedEditablePresetName(current.activePresetName),
             bitPerfectMode = false,
             isEnabled = true
         )
         applyHardwareEffects()
         persistEqState()
+    }
+
+    fun updateBandGain(index: Int, gainDb: Float) {
+        updateCustomEqParam { current ->
+            val clamped = gainDb.coerceIn(current.minDb, current.maxDb)
+            current.copy(
+                bands = current.bands.map { if (it.index == index) it.copy(gainDb = clamped) else it }
+            )
+        }
     }
 
     fun setBassBoost(strength: Int) {
-        val clamped = strength.coerceIn(0, 1000)
-        val current = _state.value
-        _state.value = current.copy(
-            bassBoostStrength = clamped,
-            activePresetName = resolvedEditablePresetName(current.activePresetName),
-            bitPerfectMode = false,
-            isEnabled = true
-        )
-        applyHardwareEffects()
-        persistEqState()
+        updateCustomEqParam { it.copy(bassBoostStrength = strength.coerceIn(0, 1000)) }
     }
 
     fun setVirtualizer(strength: Int) {
-        val clamped = strength.coerceIn(0, 1000)
-        val current = _state.value
-        _state.value = current.copy(
-            virtualizerStrength = clamped,
-            activePresetName = resolvedEditablePresetName(current.activePresetName),
-            bitPerfectMode = false,
-            isEnabled = true
-        )
-        applyHardwareEffects()
-        persistEqState()
+        updateCustomEqParam { it.copy(virtualizerStrength = strength.coerceIn(0, 1000)) }
     }
 
     fun setPreAmp(db: Float) {
-        val clamped = db.coerceIn(0f, 12f)
-        val current = _state.value
-        _state.value = current.copy(
-            preAmpDb = clamped,
-            activePresetName = resolvedEditablePresetName(current.activePresetName),
-            bitPerfectMode = false,
-            isEnabled = true
-        )
-        applyHardwareEffects()
-        persistEqState()
+        updateCustomEqParam { it.copy(preAmpDb = db.coerceIn(0f, 12f)) }
     }
 
     fun applyPreset(preset: EqPresetEntity) {

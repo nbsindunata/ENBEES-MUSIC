@@ -203,7 +203,32 @@ data class AppStrings(
     val enbeesTributeParagraph2: String,
     val enbeesTributeClosing: String,
     val enbeesSignature: String,
-    val enbeesPledgeBadge: String
+    val enbeesPledgeBadge: String,
+    // Online Search Filters
+    val filterAll: String = "All",
+    val filterTracksOnly: String = "Tracks",
+    val filterPlaylistsOnly: String = "Playlists",
+    val filterHiResLossless: String = "Hi-Res / Lossless",
+    val filterDownloaded: String = "Downloaded",
+    val resetFilterAction: String = "Reset Filter",
+    val noFilteredResultsHint: String = "No results match the selected filter.",
+    val loadTrendingOnlineAction: String = "Load Trending Songs",
+    // Power & Data Saver + AI Optimizer
+    val powerDataSectionTitle: String = "Battery & Data Optimization",
+    val powerDataSaverTitle: String = "Power & Data Saver",
+    val powerDataSaverDesc: String = "Only use mobile data during search, streaming & downloads. Stop idle background work.",
+    val optimizeWithAiButton: String = "Optimize with AI",
+    val optimizingWithAiLabel: String = "Analyzing battery & data usage...",
+    val aiOptimizationDoneBanner: String = "AI power & data profile applied",
+    // AI Lyrics Timing Re-Sync
+    val aiSyncLyricsAction: String = "AI Resync",
+    val aiSyncingLyricsHint: String = "Syncing lyric timing with AI...",
+    val aiSyncAutoCalibrate: String = "Auto Calibrate Timing",
+    val aiSyncTooEarly: String = "Lyrics Appear Too Early",
+    val aiSyncTooLate: String = "Lyrics Appear Too Late",
+    val lyricsShiftedEarlierFormat: String = "Lyrics shifted %.1fs earlier",
+    val lyricsShiftedLaterFormat: String = "Lyrics shifted +%.1fs later",
+    val aiSyncCompleteMsg: String = "Lyric timing synchronized with AI"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

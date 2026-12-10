@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,25 +76,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
-import coil.request.ImageRequest
-import com.example.R
 import com.example.data.local.TrackEntity
+import com.example.data.online.OnlinePlatform
 import com.example.data.online.OnlinePlaylistSuggestion
+import com.example.data.online.OnlineSearchFilter
 import com.example.ui.LibraryFilterTab
 import com.example.ui.LibrarySortOption
 import com.example.ui.components.PlatformAppIconBadge
+import com.example.ui.components.RemoteArtworkBox
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
@@ -107,7 +103,6 @@ fun LibraryScreen(
     tracks: List<TrackEntity>,
     hiResCount: Int,
     currentTrackUri: String?,
-    isPlaying: Boolean,
     hasAudioPermission: Boolean,
     isSyncing: Boolean,
     searchQuery: String,
@@ -151,7 +146,16 @@ fun LibraryScreen(
     smartShuffleEnabled: Boolean = true,
     downloadingTrackProgress: Map<String, Int> = emptyMap(),
     downloadedTrackIds: Set<String> = emptySet(),
-    onDownloadOnlineTrack: (TrackEntity) -> Unit = {}
+    onDownloadOnlineTrack: (TrackEntity) -> Unit = {},
+    hasUnfilteredOnlineResults: Boolean = false,
+    onlineSearchFilter: OnlineSearchFilter = OnlineSearchFilter.ALL,
+    selectedOnlinePlatformFilter: OnlinePlatform? = null,
+    availableOnlinePlatforms: List<OnlinePlatform> = emptyList(),
+    powerDataSaverEnabled: Boolean = false,
+    onLoadTrendingOnline: () -> Unit = {},
+    onSelectOnlineSearchFilter: (OnlineSearchFilter) -> Unit = {},
+    onToggleOnlinePlatformFilter: (OnlinePlatform?) -> Unit = {},
+    onResetOnlineFilters: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -358,7 +362,6 @@ fun LibraryScreen(
                 isSearching = isSearchingOnline,
                 error = onlineError,
                 currentTrackUri = currentTrackUri,
-                isPlaying = isPlaying,
                 onQueryChange = onOnlineQueryChange,
                 onSearch = onSearchOnline,
                 onPlayTrack = onPlayOnlineTrack,
@@ -373,7 +376,16 @@ fun LibraryScreen(
                 smartShuffleEnabled = smartShuffleEnabled,
                 downloadingTrackProgress = downloadingTrackProgress,
                 downloadedTrackIds = downloadedTrackIds,
-                onDownloadTrack = onDownloadOnlineTrack
+                onDownloadTrack = onDownloadOnlineTrack,
+                hasUnfilteredResults = hasUnfilteredOnlineResults,
+                searchFilter = onlineSearchFilter,
+                selectedPlatformFilter = selectedOnlinePlatformFilter,
+                availablePlatforms = availableOnlinePlatforms,
+                powerDataSaverEnabled = powerDataSaverEnabled,
+                onLoadTrending = onLoadTrendingOnline,
+                onSelectSearchFilter = onSelectOnlineSearchFilter,
+                onTogglePlatformFilter = onToggleOnlinePlatformFilter,
+                onResetFilters = onResetOnlineFilters
             )
             return@Column
         }
@@ -803,7 +815,6 @@ fun LibraryScreen(
                 items(displayedTracks, key = { it.stableId }) { track ->
                     TrackRowItem(
                         track = track,
-                        isPlaying = isPlaying,
                         isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                         onPlayClick = {
                             keyboardController?.hide()
@@ -847,7 +858,6 @@ private fun OnlineMusicPane(
     isSearching: Boolean,
     error: String?,
     currentTrackUri: String?,
-    isPlaying: Boolean,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
@@ -862,7 +872,16 @@ private fun OnlineMusicPane(
     smartShuffleEnabled: Boolean,
     downloadingTrackProgress: Map<String, Int>,
     downloadedTrackIds: Set<String>,
-    onDownloadTrack: (TrackEntity) -> Unit
+    onDownloadTrack: (TrackEntity) -> Unit,
+    hasUnfilteredResults: Boolean,
+    searchFilter: OnlineSearchFilter,
+    selectedPlatformFilter: OnlinePlatform?,
+    availablePlatforms: List<OnlinePlatform>,
+    powerDataSaverEnabled: Boolean,
+    onLoadTrending: () -> Unit,
+    onSelectSearchFilter: (OnlineSearchFilter) -> Unit,
+    onTogglePlatformFilter: (OnlinePlatform?) -> Unit,
+    onResetFilters: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -1000,6 +1019,79 @@ private fun OnlineMusicPane(
             }
         }
 
+        if (hasUnfilteredResults && !isSearching) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("online_search_filters_row"),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(OnlineSearchFilter.entries, key = { it.name }) { filterOption ->
+                    val isSelected = searchFilter == filterOption
+                    val label = when (filterOption) {
+                        OnlineSearchFilter.ALL -> strings.filterAll
+                        OnlineSearchFilter.TRACKS_ONLY -> strings.filterTracksOnly
+                        OnlineSearchFilter.PLAYLISTS_ONLY -> strings.filterPlaylistsOnly
+                        OnlineSearchFilter.HIRES_LOSSLESS -> strings.filterHiResLossless
+                        OnlineSearchFilter.DOWNLOADED -> strings.filterDownloaded
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectSearchFilter(filterOption) },
+                        label = { Text(label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accents.goldAccent,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = accents.cardBorder,
+                            selectedBorderColor = accents.goldAccent
+                        ),
+                        modifier = Modifier.testTag("online_filter_${filterOption.name.lowercase()}")
+                    )
+                }
+                if (availablePlatforms.size > 1) {
+                    items(availablePlatforms, key = { "plat_${it.name}" }) { platform ->
+                        val isPlatSelected = selectedPlatformFilter == platform
+                        FilterChip(
+                            selected = isPlatSelected,
+                            onClick = { onTogglePlatformFilter(platform) },
+                            label = { Text(platform.displayName, maxLines = 1) },
+                            leadingIcon = if (isPlatSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accents.hiResGoldBg,
+                                selectedLabelColor = accents.goldSoft,
+                                selectedLeadingIconColor = accents.goldAccent,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isPlatSelected,
+                                borderColor = accents.cardBorder,
+                                selectedBorderColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("online_platform_filter_${platform.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(visible = resolvingTrackUri != null) {
             Surface(
                 modifier = Modifier
@@ -1103,11 +1195,28 @@ private fun OnlineMusicPane(
                         modifier = Modifier.size(44.dp)
                     )
                     Text(
-                        text = strings.onlineEmptyHint,
+                        text = if (hasUnfilteredResults) strings.noFilteredResultsHint else strings.onlineEmptyHint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
+                    if (hasUnfilteredResults) {
+                        OutlinedButton(
+                            onClick = onResetFilters,
+                            border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier.testTag("online_reset_filters_button")
+                        ) {
+                            Text(strings.resetFilterAction, color = accents.goldSoft)
+                        }
+                    } else if (powerDataSaverEnabled) {
+                        Button(
+                            onClick = onLoadTrending,
+                            colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                            modifier = Modifier.testTag("online_load_trending_button")
+                        ) {
+                            Text(strings.loadTrendingOnlineAction, color = MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
                 }
             }
         } else {
@@ -1178,7 +1287,6 @@ private fun OnlineMusicPane(
                         Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                             TrackRowItem(
                                 track = track,
-                                isPlaying = isPlaying,
                                 isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                                 onPlayClick = {
                                     keyboardController?.hide()
@@ -1217,7 +1325,6 @@ private fun OnlineMusicPane(
                 isLoading = isLoadingPlaylistTracks,
                 resolvingTrackUri = resolvingTrackUri,
                 currentTrackUri = currentTrackUri,
-                isPlaying = isPlaying,
                 onPlayAll = {
                     keyboardController?.hide()
                     focusManager.clearFocus()
@@ -1251,7 +1358,6 @@ private fun OnlinePlaylistSuggestionCard(
     onSaveClick: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
-    val context = LocalContext.current
     val strings = LocalAppStrings.current
 
     Surface(
@@ -1269,34 +1375,14 @@ private fun OnlinePlaylistSuggestionCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(104.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                if (playlist.artworkUrl.isNotBlank()) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(playlist.artworkUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = playlist.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        error = {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_default_album_art),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_default_album_art),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                RemoteArtworkBox(
+                    imageUrl = playlist.artworkUrl,
+                    contentDescription = playlist.title,
+                    cornerRadius = 0.dp,
+                    artSizePx = 240,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 PlatformAppIconBadge(
                     platform = playlist.platform,
@@ -1364,7 +1450,6 @@ private fun OnlinePlaylistBottomSheetContent(
     isLoading: Boolean,
     resolvingTrackUri: String?,
     currentTrackUri: String?,
-    isPlaying: Boolean,
     onPlayAll: () -> Unit,
     onSavePlaylist: () -> Unit,
     onPlayTrack: (TrackEntity) -> Unit,
@@ -1377,7 +1462,6 @@ private fun OnlinePlaylistBottomSheetContent(
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
-    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -1392,39 +1476,13 @@ private fun OnlinePlaylistBottomSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            ) {
-                if (playlist.artworkUrl.isNotBlank()) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(playlist.artworkUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = playlist.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        error = {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_default_album_art),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_default_album_art),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
+            RemoteArtworkBox(
+                imageUrl = playlist.artworkUrl,
+                contentDescription = playlist.title,
+                cornerRadius = 14.dp,
+                artSizePx = 180,
+                modifier = Modifier.size(64.dp)
+            )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1548,7 +1606,6 @@ private fun OnlinePlaylistBottomSheetContent(
                 itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.stableId}" }) { _, track ->
                     TrackRowItem(
                         track = track,
-                        isPlaying = isPlaying,
                         isCurrentTrack = track.stableId == currentTrackUri || track.uriString == currentTrackUri,
                         onPlayClick = {
                             runCatching {

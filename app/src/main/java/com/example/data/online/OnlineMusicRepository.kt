@@ -51,6 +51,14 @@ enum class OnlinePlatform(val displayName: String) {
     }
 }
 
+enum class OnlineSearchFilter {
+    ALL,
+    TRACKS_ONLY,
+    PLAYLISTS_ONLY,
+    HIRES_LOSSLESS,
+    DOWNLOADED
+}
+
 data class OnlinePlaylistSuggestion(
     val id: String,
     val title: String,
@@ -104,12 +112,12 @@ class OnlineMusicRepository(
 
     private val client: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 128
-            maxRequestsPerHost = 32
+            maxRequests = 48
+            maxRequestsPerHost = 12
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
@@ -211,6 +219,20 @@ class OnlineMusicRepository(
             return false
         }
         return true
+    }
+
+    private fun trackWithCachedUrl(track: TrackEntity, cachedUrl: String): TrackEntity {
+        val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cachedUrl, track.mimeType)
+        return track.copy(
+            uriString = cachedUrl,
+            canonicalUri = track.stableId,
+            mimeType = if (cachedIsHls) "application/x-mpegURL" else track.mimeType
+        )
+    }
+
+    private fun buildOrderedBaseUrls(preferred: String?, all: List<String>): List<String> = buildList {
+        preferred?.let { add(it) }
+        all.filterNot { it == preferred }.forEach { add(it) }
     }
 
     suspend fun searchUnified(query: String): Result<OnlineSearchResultBundle> = withContext(Dispatchers.IO) {
@@ -316,14 +338,7 @@ class OnlineMusicRepository(
                 !item.isOnlineStream -> item
                 else -> getValidCachedStreamUrl(item.stableId)
                     ?.takeIf { !isStreamUrlFailed(it) }
-                    ?.let { cached ->
-                        val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cached, item.mimeType)
-                        item.copy(
-                            uriString = cached,
-                            canonicalUri = item.stableId,
-                            mimeType = if (cachedIsHls) "application/x-mpegURL" else item.mimeType
-                        )
-                    }
+                    ?.let { cached -> trackWithCachedUrl(item, cached) }
             }
         }
 
@@ -441,20 +456,6 @@ class OnlineMusicRepository(
         }
         merged
     }
-
-    /**
-     * Smart Shuffle: discovers and resolves a random track matching BOTH the same genre
-     * and the same vocal language as [finishedTrack] using Gemini AI + live catalog verification.
-     */
-    suspend fun findSimilarOnlineTrack(
-        finishedTrack: TrackEntity,
-        recentlyPlayedStableIds: Set<String>
-    ): TrackEntity? = findNextSmartShuffleTrack(
-        finishedTrack = finishedTrack,
-        recentlyPlayedTracks = emptyList(),
-        extraExcludedStableIds = recentlyPlayedStableIds,
-        useCachedAiPool = false
-    ).selection?.track
 
     suspend fun findNextSmartShuffleTrack(
         finishedTrack: TrackEntity,
@@ -824,14 +825,7 @@ class OnlineMusicRepository(
 
         getValidCachedStreamUrl(stableId)?.let { cached ->
             if (!isStreamUrlFailed(cached)) {
-                val cachedIsHls = com.example.player.EnbeesPlayerController.isHlsMediaSource(cached, track.mimeType)
-                return Result.success(
-                    track.copy(
-                        uriString = cached,
-                        canonicalUri = stableId,
-                        mimeType = if (cachedIsHls) "application/x-mpegURL" else track.mimeType
-                    )
-                )
+                return Result.success(trackWithCachedUrl(track, cached))
             }
         }
 
@@ -997,10 +991,6 @@ class OnlineMusicRepository(
         }
         return cached
     }
-
-    // =========================================================================
-    // 1. INTERNET ARCHIVE (Hi-Res 24-bit FLAC, 16-bit FLAC/WAV, 320 kbps MP3)
-    // =========================================================================
 
     private suspend fun fetchArchive(query: String): OnlineSearchResultBundle = coroutineScope {
         val musicLucene = if (query.isBlank()) {
@@ -1201,10 +1191,6 @@ class OnlineMusicRepository(
             .take(24)
     }
 
-    // =========================================================================
-    // 2. JIOSAAVN (Mainstream Global & Asian Catalog — 320 kbps AAC Direct)
-    // =========================================================================
-
     private suspend fun fetchJioSaavn(query: String): OnlineSearchResultBundle = coroutineScope {
         val tracksDeferred = async {
             val url = if (query.isBlank()) {
@@ -1345,10 +1331,6 @@ class OnlineMusicRepository(
         )
     }
 
-    // =========================================================================
-    // 3. CCMIXTER (FLAC Lossless & 320 kbps MP3 Open Music Catalog)
-    // =========================================================================
-
     private suspend fun fetchCcMixter(query: String): OnlineSearchResultBundle {
         val url = if (query.isBlank()) {
             "https://ccmixter.org/api/query?f=json&limit=10&sort=rank"
@@ -1432,10 +1414,6 @@ class OnlineMusicRepository(
         }
         return OnlineSearchResultBundle(tracks, emptyList())
     }
-
-    // =========================================================================
-    // 4. AUDIUS (320 kbps Full Tracks & Playlists)
-    // =========================================================================
 
     private suspend fun fetchAudius(query: String): OnlineSearchResultBundle = coroutineScope {
         val tracksDeferred = async {
@@ -1539,10 +1517,6 @@ class OnlineMusicRepository(
         )
     }
 
-    // =========================================================================
-    // 5. HEARTHIS.AT (High-Bitrate Full Tracks)
-    // =========================================================================
-
     private suspend fun fetchHearthis(query: String): OnlineSearchResultBundle {
         val url = if (query.isBlank()) {
             "https://api-v2.hearthis.at/?type=popular&count=10"
@@ -1607,10 +1581,6 @@ class OnlineMusicRepository(
         }
         return OnlineSearchResultBundle(tracks, emptyList())
     }
-
-    // =========================================================================
-    // 6. BANDCAMP (Indie & Independent Label Catalogs via Tralbum JSON)
-    // =========================================================================
 
     private suspend fun fetchBandcamp(query: String): OnlineSearchResultBundle = coroutineScope {
         val searchSeed = query.ifBlank { "electronic" }
@@ -1700,10 +1670,6 @@ class OnlineMusicRepository(
             playlists = parsedItems.mapNotNull { it.second }
         )
     }
-
-    // =========================================================================
-    // 7. SOUNDCLOUD (Dynamic client_id + Progressive AAC/MP3 + Playlists)
-    // =========================================================================
 
     private suspend fun getOrFetchSoundCloudClientId(): String? {
         cachedSoundCloudClientId?.let { return it }
@@ -1973,12 +1939,7 @@ class OnlineMusicRepository(
         return parsed
     }
 
-    // =========================================================================
-    // 8. YOUTUBE (ANDROID/VR InnerTube + Verified Client Headers + Mirrors)
-    // =========================================================================
-
     private suspend fun fetchYouTube(query: String): OnlineSearchResultBundle {
-        // Primary native path: NewPipeExtractor (ServiceList.YouTube.getSearchExtractor)
         val rawBundle = withTimeoutOrNull(3500L) {
             youTubeStreamRepository.searchTracks(query, limit = 16).getOrNull()
         }?.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
@@ -1990,11 +1951,7 @@ class OnlineMusicRepository(
                             if (res != null && (res.tracks.isNotEmpty() || res.playlists.isNotEmpty())) res else null
                         }
                     }
-                    val orderedPiped = buildList {
-                        preferredPipedBase?.let { add(it) }
-                        pipedInstances.filterNot { it == preferredPipedBase }.forEach { add(it) }
-                    }
-                    orderedPiped.forEach { base ->
+                    buildOrderedBaseUrls(preferredPipedBase, pipedInstances).forEach { base ->
                         add {
                             val res = runCatching { fetchYouTubeViaPiped(base, query) }.getOrNull()
                             if (res != null && (res.tracks.isNotEmpty() || res.playlists.isNotEmpty())) {
@@ -2003,11 +1960,7 @@ class OnlineMusicRepository(
                             } else null
                         }
                     }
-                    val orderedInvidious = buildList {
-                        preferredInvidiousBase?.let { add(it) }
-                        invidiousInstances.filterNot { it == preferredInvidiousBase }.forEach { add(it) }
-                    }
-                    orderedInvidious.forEach { base ->
+                    buildOrderedBaseUrls(preferredInvidiousBase, invidiousInstances).forEach { base ->
                         add {
                             val res = runCatching { fetchYouTubeViaInvidious(base, query) }.getOrNull()
                             if (res != null && (res.tracks.isNotEmpty() || res.playlists.isNotEmpty())) {
@@ -3183,11 +3136,7 @@ class OnlineMusicRepository(
 
     private suspend fun resolveYouTubeViaMirrors(videoId: String): ResolvedStreamInfo? {
         val producers = buildList<suspend () -> ResolvedStreamInfo?> {
-            val orderedPiped = buildList {
-                preferredPipedBase?.let { add(it) }
-                pipedInstances.filterNot { it == preferredPipedBase }.forEach { add(it) }
-            }
-            orderedPiped.forEach { base ->
+            buildOrderedBaseUrls(preferredPipedBase, pipedInstances).forEach { base ->
                 add {
                     val info = resolveYouTubeFromPipedMirror(base, videoId)
                     if (info != null && !isStreamUrlFailed(info.url)) {
@@ -3207,11 +3156,7 @@ class OnlineMusicRepository(
                     } else null
                 }
             }
-            val orderedInvidious = buildList {
-                preferredInvidiousBase?.let { add(it) }
-                invidiousInstances.filterNot { it == preferredInvidiousBase }.forEach { add(it) }
-            }
-            orderedInvidious.forEach { base ->
+            buildOrderedBaseUrls(preferredInvidiousBase, invidiousInstances).forEach { base ->
                 add {
                     val info = resolveYouTubeFromInvidiousMirror(base, videoId)
                     if (info != null && !isStreamUrlFailed(info.url)) {
@@ -3576,10 +3521,6 @@ class OnlineMusicRepository(
             }
         }.getOrNull()
     }
-
-    // =========================================================================
-    // HELPERS, CRYPTO & AUDIO-SPEC RANKING
-    // =========================================================================
 
     private fun buildOnlineTrack(
         uriString: String,
@@ -4183,6 +4124,73 @@ class OnlineMusicRepository(
                 val norm = extractedTitle.lowercase().trim()
                 if (norm.isNotBlank()) add(norm)
             }
+            val normArtist = cleanRawArtist(track.artist).lowercase().trim()
+            if (normArtist.length >= 2 && cleaned.startsWith("$normArtist ")) {
+                val stripped = cleaned.removePrefix(normArtist).trim(' ', '-', '–', '—', ':')
+                if (stripped.isNotBlank()) add(stripped)
+            }
+        }
+
+        fun isSameCoreSong(a: TrackEntity, b: TrackEntity): Boolean {
+            if (a.stableId == b.stableId || a.uriString == b.uriString) return true
+            val titlesA = extractCoreTrackTitles(a)
+            val titlesB = extractCoreTrackTitles(b)
+            if (titlesA.isEmpty() || titlesB.isEmpty()) return false
+            if (titlesA.none { it in titlesB }) return false
+
+            val durA = a.durationMs
+            val durB = b.durationMs
+            if (durA > 15_000L && durB > 15_000L && abs(durA - durB) > 25_000L) {
+                return false
+            }
+
+            val artistA = cleanRawArtist(a.artist).lowercase().trim()
+            val artistB = cleanRawArtist(b.artist).lowercase().trim()
+            if (artistA.isBlank() || artistB.isBlank() ||
+                artistA.contains("artis") || artistB.contains("artis") ||
+                artistA.contains("unknown") || artistB.contains("unknown")
+            ) {
+                return true
+            }
+            if (artistA == artistB || artistA.contains(artistB) || artistB.contains(artistA)) {
+                return true
+            }
+            val tokensA = tokenizeForMatch("${a.artist} ${a.title}")
+            val tokensB = tokenizeForMatch("${b.artist} ${b.title}")
+            val artTokensA = tokenizeForMatch(artistA)
+            val artTokensB = tokenizeForMatch(artistB)
+            return tokenOverlapScore(artTokensA, tokensB) >= 0.5 ||
+                tokenOverlapScore(artTokensB, tokensA) >= 0.5
+        }
+
+        fun filterOnlineSearchResults(
+            tracks: List<TrackEntity>,
+            playlists: List<OnlinePlaylistSuggestion>,
+            filter: OnlineSearchFilter,
+            selectedPlatform: OnlinePlatform?,
+            downloadedIds: Set<String>
+        ): Pair<List<TrackEntity>, List<OnlinePlaylistSuggestion>> {
+            val platformTracks = if (selectedPlatform == null) {
+                tracks
+            } else {
+                tracks.filter { OnlinePlatform.fromTrack(it) == selectedPlatform }
+            }
+            val platformPlaylists = if (selectedPlatform == null) {
+                playlists
+            } else {
+                playlists.filter { it.platform == selectedPlatform }
+            }
+            return when (filter) {
+                OnlineSearchFilter.ALL -> platformTracks to platformPlaylists
+                OnlineSearchFilter.TRACKS_ONLY -> platformTracks to emptyList()
+                OnlineSearchFilter.PLAYLISTS_ONLY -> emptyList<TrackEntity>() to platformPlaylists
+                OnlineSearchFilter.HIRES_LOSSLESS -> platformTracks.filter {
+                    it.isHiRes || it.isLossless
+                } to emptyList()
+                OnlineSearchFilter.DOWNLOADED -> platformTracks.filter {
+                    it.stableId in downloadedIds
+                } to emptyList()
+            }
         }
 
         fun filterSameGenreCandidates(
@@ -4213,8 +4221,7 @@ class OnlineMusicRepository(
                     candLang == expectedLanguage
 
                 cand.stableId !in recentlyPlayedStableIds &&
-                    cand.stableId != finishedTrack.stableId &&
-                    cand.uriString != finishedTrack.uriString &&
+                    !isSameCoreSong(finishedTrack, cand) &&
                     candCoreTitles.isNotEmpty() &&
                     candCoreTitles.none { it in refCoreTitles } &&
                     languageCompatible &&

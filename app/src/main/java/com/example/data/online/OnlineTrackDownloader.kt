@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.example.data.local.TrackEntity
+import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.AudioInspector
 import com.example.player.EnbeesPlayerController
 import com.example.player.PLAYBACK_HTTP_USER_AGENT
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -46,7 +48,7 @@ class OnlineTrackDownloader(
 ) {
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(4, 2, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -164,6 +166,7 @@ class OnlineTrackDownloader(
                 meta = meta,
                 bytesWritten = bytesWritten
             )
+            persistCoverArtForDownloadedTrack(originalTrack, resolvedTrack, savedTrack)
             onProgress(100)
             return Result.success(
                 DownloadedTrackResult(
@@ -261,6 +264,7 @@ class OnlineTrackDownloader(
             meta = meta,
             bytesWritten = bytesWritten
         )
+        persistCoverArtForDownloadedTrack(originalTrack, resolvedTrack, savedTrack)
         onProgress(100)
         return Result.success(
             DownloadedTrackResult(
@@ -269,6 +273,56 @@ class OnlineTrackDownloader(
                 fileSizeBytes = bytesWritten
             )
         )
+    }
+
+    private suspend fun persistCoverArtForDownloadedTrack(
+        originalTrack: TrackEntity,
+        resolvedTrack: TrackEntity,
+        savedTrack: TrackEntity
+    ) {
+        AlbumArtResolver.clearKnownNoArt(savedTrack.uriString)
+        runCatching {
+            val ytId = YouTubeStreamRepository.extractVideoIdFromUrl(originalTrack.stableId)
+                ?: YouTubeStreamRepository.extractVideoIdFromUrl(resolvedTrack.stableId)
+            val candidateUrls = buildList {
+                originalTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
+                resolvedTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
+                if (!ytId.isNullOrBlank()) {
+                    add("https://i.ytimg.com/vi/$ytId/hqdefault.jpg")
+                }
+            }.distinct()
+
+            var artBytes: ByteArray? = null
+            for (url in candidateUrls) {
+                val downloaded = withTimeoutOrNull(3000L) { fetchBytes(url) }
+                if (downloaded != null && downloaded.size in 256..8_000_000) {
+                    artBytes = downloaded
+                    break
+                }
+            }
+            if (artBytes == null) {
+                val enrichedUrl = withTimeoutOrNull(2500L) {
+                    onlineMusicRepository.enrichOnlineTrackMetadata(originalTrack)?.artworkUrl
+                }
+                if (!enrichedUrl.isNullOrBlank()) {
+                    val downloaded = withTimeoutOrNull(3000L) { fetchBytes(enrichedUrl) }
+                    if (downloaded != null && downloaded.size in 256..8_000_000) {
+                        artBytes = downloaded
+                    }
+                }
+            }
+            if (artBytes != null) {
+                AlbumArtResolver.saveDownloadedArtwork(
+                    context = context,
+                    uriString = savedTrack.uriString,
+                    title = savedTrack.title,
+                    artist = savedTrack.artist,
+                    bytes = artBytes
+                )
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Cover art persist skipped: ${err.message}")
+        }
     }
 
     private fun resolveMediaPlaylist(baseUrl: String, text: String): Pair<String, String>? {

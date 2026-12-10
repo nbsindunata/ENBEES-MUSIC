@@ -38,6 +38,8 @@ data class UserAudioPreferences(
     val updateChannel: String = "stable",
     val autoCheckUpdates: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
+    val powerDataSaverEnabled: Boolean = false,
+    val aiOptimizationSummary: String = "",
     val isLoaded: Boolean = false
 )
 
@@ -64,6 +66,8 @@ class PreferencesRepository(private val context: Context) {
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val POWER_DATA_SAVER_ENABLED = booleanPreferencesKey("power_data_saver_enabled")
+        val AI_OPTIMIZATION_SUMMARY = stringPreferencesKey("ai_optimization_summary")
     }
 
     val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
@@ -97,6 +101,8 @@ class PreferencesRepository(private val context: Context) {
             updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            powerDataSaverEnabled = prefs[Keys.POWER_DATA_SAVER_ENABLED] ?: false,
+            aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
             isLoaded = true
         )
     }
@@ -205,5 +211,23 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLastUpdateCheckMs(timestampMs: Long) {
         context.enbeesDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    suspend fun setPowerDataSaverEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit { it[Keys.POWER_DATA_SAVER_ENABLED] = enabled }
+    }
+
+    suspend fun setAiOptimizationResult(
+        powerSaver: Boolean,
+        autoLyrics: Boolean,
+        autoUpdates: Boolean,
+        summary: String
+    ) {
+        context.enbeesDataStore.edit {
+            it[Keys.POWER_DATA_SAVER_ENABLED] = powerSaver
+            it[Keys.AUTO_FETCH_LYRICS] = autoLyrics
+            it[Keys.AUTO_CHECK_UPDATES] = autoUpdates
+            it[Keys.AI_OPTIMIZATION_SUMMARY] = summary
+        }
     }
 }

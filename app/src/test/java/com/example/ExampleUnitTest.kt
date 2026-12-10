@@ -1113,5 +1113,178 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun isSameCoreSong_detectsDownloadedLocalAndOnlineDuplicatesAcrossPlatforms() {
+        val onlineYt = TrackEntity(
+            uriString = "enbees://youtube/kangen123",
+            title = "Dewa 19 - Kangen (Official Music Video)",
+            artist = "Aquarius Musikindo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 312_000L
+        )
+        val downloadedLocal = TrackEntity(
+            uriString = "file:///storage/emulated/0/Music/Enbees%20Music/Dewa%2019%20-%20Kangen.mp3",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Enbees Music",
+            folderName = "Enbees Music",
+            durationMs = 315_000L
+        )
+        val differentSongSameArtist = TrackEntity(
+            uriString = "enbees://youtube/pupus456",
+            title = "Dewa 19 - Pupus (Official Audio)",
+            artist = "Dewa 19",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 305_000L
+        )
+
+        assertTrue(OnlineMusicRepository.isSameCoreSong(onlineYt, downloadedLocal))
+        assertFalse(OnlineMusicRepository.isSameCoreSong(onlineYt, differentSongSameArtist))
+        assertFalse(OnlineMusicRepository.isSameCoreSong(downloadedLocal, differentSongSameArtist))
+    }
+
+    @Test
+    fun filterOnlineSearchResults_filtersByCategoryAndPlatformAccurately() {
+        val ytTrack = TrackEntity(
+            uriString = "enbees://youtube/a1",
+            title = "Song A",
+            artist = "Artist A",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            bitrateKbps = 160
+        )
+        val archiveFlac = TrackEntity(
+            uriString = "https://archive.org/download/a/song.flac",
+            title = "Song B Hi-Res",
+            artist = "Artist B",
+            album = "Archive",
+            folderName = "ONLINE:ARCHIVE",
+            isLossless = true,
+            isHiRes = true,
+            bitrateKbps = 2400
+        )
+        val scPlaylist = com.example.data.online.OnlinePlaylistSuggestion(
+            id = "pl1",
+            title = "Chill Mix",
+            creator = "DJ",
+            artworkUrl = "",
+            trackCount = 12,
+            platform = OnlinePlatform.SOUNDCLOUD
+        )
+
+        val tracks = listOf(ytTrack, archiveFlac)
+        val playlists = listOf(scPlaylist)
+
+        val (hiResOnly, hiResPl) = OnlineMusicRepository.filterOnlineSearchResults(
+            tracks = tracks,
+            playlists = playlists,
+            filter = com.example.data.online.OnlineSearchFilter.HIRES_LOSSLESS,
+            selectedPlatform = null,
+            downloadedIds = setOf(ytTrack.stableId)
+        )
+        assertEquals(listOf(archiveFlac), hiResOnly)
+        assertTrue(hiResPl.isEmpty())
+
+        val (savedOnly, _) = OnlineMusicRepository.filterOnlineSearchResults(
+            tracks = tracks,
+            playlists = playlists,
+            filter = com.example.data.online.OnlineSearchFilter.DOWNLOADED,
+            selectedPlatform = null,
+            downloadedIds = setOf(ytTrack.stableId)
+        )
+        assertEquals(listOf(ytTrack), savedOnly)
+
+        val (plTracks, plOnly) = OnlineMusicRepository.filterOnlineSearchResults(
+            tracks = tracks,
+            playlists = playlists,
+            filter = com.example.data.online.OnlineSearchFilter.PLAYLISTS_ONLY,
+            selectedPlatform = OnlinePlatform.SOUNDCLOUD,
+            downloadedIds = emptySet()
+        )
+        assertTrue(plTracks.isEmpty())
+        assertEquals(listOf(scPlaylist), plOnly)
+    }
+
+    @Test
+    fun lrcParser_formatsAndShiftsSyncedLyricsSafely() {
+        val raw = "[00:01.00] First line\n[00:10.50] Second line"
+        val shiftedEarlier = LrcParser.shiftSyncedLrc(raw, -2_000L)
+        val parsedEarlier = LrcParser.parseSyncedLrc(shiftedEarlier)
+        assertEquals(0L, parsedEarlier[0].timeMs)
+        assertEquals(8_500L, parsedEarlier[1].timeMs)
+
+        val formatted = LrcParser.formatLrc(parsedEarlier)
+        assertTrue(formatted.contains("[00:00.00] First line"))
+        assertTrue(formatted.contains("[00:08.50] Second line"))
+    }
+
+    @Test
+    fun lyricsAiSyncService_parsesJsonAndRealignsSyncedAndPlainLyrics() {
+        val json = """
+            {
+              "offsetMs": 2500,
+              "scaleFactor": 1.0,
+              "confidenceNote": "Shifted +2.5s to match vocal entry",
+              "repairedTimestampsMs": []
+            }
+        """.trimIndent()
+        val syncResult = com.example.data.lyrics.LyricsAiSyncService.parseSyncResultJson(json)
+        assertTrue(syncResult != null)
+        assertEquals(2500L, syncResult!!.offsetMs)
+        assertEquals(1.0, syncResult.scaleFactor, 0.001)
+
+        val parsed = LrcParser.parseSyncedLrc("[00:10.00] Hello\n[00:15.00] World")
+        val rebuilt = com.example.data.lyrics.LyricsAiSyncService.buildRealignedLrc(
+            parsedLines = parsed,
+            plainLines = emptyList(),
+            trackDurationMs = 180_000L,
+            result = syncResult
+        )
+        val reparsed = LrcParser.parseSyncedLrc(rebuilt)
+        assertEquals(12_500L, reparsed[0].timeMs)
+        assertEquals(17_500L, reparsed[1].timeMs)
+
+        val plainJson = """
+            {
+              "offsetMs": 0,
+              "scaleFactor": 1.0,
+              "confidenceNote": "Timed plain lyrics",
+              "repairedTimestampsMs": [8000, 14000]
+            }
+        """.trimIndent()
+        val plainRes = com.example.data.lyrics.LyricsAiSyncService.parseSyncResultJson(plainJson)!!
+        val timedFromPlain = com.example.data.lyrics.LyricsAiSyncService.buildRealignedLrc(
+            parsedLines = emptyList(),
+            plainLines = listOf("Line one", "Line two"),
+            trackDurationMs = 120_000L,
+            result = plainRes
+        )
+        val reparsedPlain = LrcParser.parseSyncedLrc(timedFromPlain)
+        assertEquals(8_000L, reparsedPlain[0].timeMs)
+        assertEquals(14_000L, reparsedPlain[1].timeMs)
+    }
+
+    @Test
+    fun powerDataOptimizerAiService_parsesRecommendationJson() {
+        val json = """
+            {
+              "recommendedPowerDataSaver": true,
+              "recommendedAutoLyrics": false,
+              "recommendedAutoUpdateCheck": false,
+              "summary": "Mode hemat diaktifkan untuk mengurangi pemakaian data seluler.",
+              "tips": ["Matikan lirik otomatis di jaringan seluler", "Gunakan pustaka lokal saat offline"]
+            }
+        """.trimIndent()
+        val result = com.example.data.online.PowerDataOptimizerAiService.parseRecommendationJson(json)
+        assertTrue(result != null)
+        assertTrue(result!!.recommendedPowerDataSaver)
+        assertFalse(result.recommendedAutoLyrics)
+        assertFalse(result.recommendedAutoUpdateCheck)
+        assertEquals(2, result.tips.size)
+    }
 }
+
 
