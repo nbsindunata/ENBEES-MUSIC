@@ -1749,6 +1749,43 @@ class ExampleUnitTest {
         assertTrue(stripped.any { it.stableId == "enbees://youtube/rec_1" })
         assertFalse(stripped.any { it.stableId == "enbees://youtube/rec_2" })
     }
+
+    @Test
+    fun audioPlayerManager_sliceQueueWindow_boundsLargeOfflineLibraryAroundTarget() {
+        val largeLibrary = (0 until 500).map { i ->
+            TrackEntity(
+                uriString = "content://media/external/audio/$i",
+                title = "Offline Track $i",
+                artist = "Local Artist",
+                album = "Local Album",
+                folderName = "Music"
+            )
+        }
+
+        // Start of large library
+        val (headWindow, headLocalIdx) = AudioPlayerManager.sliceQueueWindow(largeLibrary, targetIndex = 5)
+        assertEquals(AudioPlayerManager.MAX_CONTROLLER_QUEUE_ITEMS, headWindow.size)
+        assertEquals(5, headLocalIdx)
+        assertEquals(largeLibrary[5].stableId, headWindow[headLocalIdx].stableId)
+
+        // Middle of large library keeps prior context + upcoming tracks within window
+        val (midWindow, midLocalIdx) = AudioPlayerManager.sliceQueueWindow(largeLibrary, targetIndex = 250)
+        assertEquals(AudioPlayerManager.MAX_CONTROLLER_QUEUE_ITEMS, midWindow.size)
+        assertEquals(24, midLocalIdx)
+        assertEquals(largeLibrary[250].stableId, midWindow[midLocalIdx].stableId)
+
+        // Near end of large library shifts window left so full capacity is used
+        val (tailWindow, tailLocalIdx) = AudioPlayerManager.sliceQueueWindow(largeLibrary, targetIndex = 490)
+        assertEquals(AudioPlayerManager.MAX_CONTROLLER_QUEUE_ITEMS, tailWindow.size)
+        assertEquals(largeLibrary[490].stableId, tailWindow[tailLocalIdx].stableId)
+        assertEquals(largeLibrary.last().stableId, tailWindow.last().stableId)
+
+        // Small library stays untouched
+        val smallLibrary = largeLibrary.take(25)
+        val (smallWindow, smallLocalIdx) = AudioPlayerManager.sliceQueueWindow(smallLibrary, targetIndex = 10)
+        assertEquals(25, smallWindow.size)
+        assertEquals(10, smallLocalIdx)
+    }
 }
 
 

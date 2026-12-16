@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.IntentSender
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.util.Log
@@ -290,6 +291,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isIndonesianLocale(): Boolean =
         AppLanguage.fromCode(preferences.value.appLanguageCode) == AppLanguage.INDONESIAN
+
+    private fun isDeviceOnline(): Boolean {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
     private fun showErrorWithToast(message: String) {
         _statusBanner.value = message
@@ -918,27 +928,46 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             historyTracks.forEach { add(it.stableId) }
         }
 
-        val outcome = onlineStreamRepository.findNextSmartShuffleTrack(
-            finishedTrack = seedTrack,
-            recentlyPlayedTracks = combinedRecent,
-            extraExcludedStableIds = extraExcluded,
-            extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
-            useCachedAiPool = true,
-            anchorTrack = anchorTrack,
-            playlistSeedTracks = playlistSeedTracks,
-            boostedArtists = feedback.boostedArtists,
-            boostedGenres = feedback.boostedGenres,
-            rejectedArtists = feedback.rejectedArtists,
-            rejectedGenres = feedback.rejectedGenres
-        )
-        val onlineSelection: SmartShuffleSelectionResult? = outcome.selection
+        val skipOnlineFetch = !seedTrack.isOnlineStream && !isDeviceOnline()
+        val outcome = when {
+            skipOnlineFetch -> null
+            !seedTrack.isOnlineStream -> withTimeoutOrNull(4_500L) {
+                onlineStreamRepository.findNextSmartShuffleTrack(
+                    finishedTrack = seedTrack,
+                    recentlyPlayedTracks = combinedRecent,
+                    extraExcludedStableIds = extraExcluded,
+                    extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                    useCachedAiPool = true,
+                    anchorTrack = anchorTrack,
+                    playlistSeedTracks = playlistSeedTracks,
+                    boostedArtists = feedback.boostedArtists,
+                    boostedGenres = feedback.boostedGenres,
+                    rejectedArtists = feedback.rejectedArtists,
+                    rejectedGenres = feedback.rejectedGenres
+                )
+            }
+            else -> onlineStreamRepository.findNextSmartShuffleTrack(
+                finishedTrack = seedTrack,
+                recentlyPlayedTracks = combinedRecent,
+                extraExcludedStableIds = extraExcluded,
+                extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                useCachedAiPool = true,
+                anchorTrack = anchorTrack,
+                playlistSeedTracks = playlistSeedTracks,
+                boostedArtists = feedback.boostedArtists,
+                boostedGenres = feedback.boostedGenres,
+                rejectedArtists = feedback.rejectedArtists,
+                rejectedGenres = feedback.rejectedGenres
+            )
+        }
+        val onlineSelection: SmartShuffleSelectionResult? = outcome?.selection
         val picked = onlineSelection?.track ?: pickLocalSmartShuffleFallback(anchorTrack, extraExcluded)
         val readyTrack = picked?.withSyncedFavorite(favoriteStableIds.value)
         return ResolvedSmartShuffleCandidate(
             pickedTrack = readyTrack,
             detectedLanguage = onlineSelection?.detectedLanguage.orEmpty(),
             detectedGenre = onlineSelection?.detectedGenre.orEmpty(),
-            aiErrorMessage = outcome.aiErrorMessage
+            aiErrorMessage = outcome?.aiErrorMessage
         )
     }
 
@@ -958,20 +987,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             historyTracks.forEach { add(it.stableId) }
         }
 
-        val onlineResults = runCatching {
-            onlineStreamRepository.findSmartShuffleBatch(
-                anchorTrack = anchorTrack,
-                recentlyPlayedTracks = combinedRecent,
-                extraExcludedStableIds = extraExcluded,
-                extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
-                playlistSeedTracks = smartShufflePlaylistSeeds,
-                boostedArtists = feedback.boostedArtists,
-                boostedGenres = feedback.boostedGenres,
-                rejectedArtists = feedback.rejectedArtists,
-                rejectedGenres = feedback.rejectedGenres,
-                count = count
-            )
-        }.getOrDefault(emptyList())
+        val offlineOnlySeed = !anchorTrack.isOnlineStream && baseOriginals.none { it.isOnlineStream }
+        val onlineResults = if (offlineOnlySeed && !isDeviceOnline()) {
+            emptyList()
+        } else {
+            runCatching {
+                val fetchBatch: suspend () -> List<SmartShuffleSelectionResult> = {
+                    onlineStreamRepository.findSmartShuffleBatch(
+                        anchorTrack = anchorTrack,
+                        recentlyPlayedTracks = combinedRecent,
+                        extraExcludedStableIds = extraExcluded,
+                        extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                        playlistSeedTracks = smartShufflePlaylistSeeds,
+                        boostedArtists = feedback.boostedArtists,
+                        boostedGenres = feedback.boostedGenres,
+                        rejectedArtists = feedback.rejectedArtists,
+                        rejectedGenres = feedback.rejectedGenres,
+                        count = count
+                    )
+                }
+                if (offlineOnlySeed) {
+                    withTimeoutOrNull(4_500L) { fetchBatch() } ?: emptyList()
+                } else {
+                    fetchBatch()
+                }
+            }.getOrDefault(emptyList())
+        }
 
         val favIds = favoriteStableIds.value
         val collected = mutableListOf<TrackEntity>()
@@ -1981,8 +2022,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 listOf(track)
             }
-            val list = OnlineStreamRepository.deduplicateCrossPlatformForQueue(rawList)
-                .ifEmpty { rawList }
+            val hasAnyOnline = track.isOnlineStream || rawList.any { it.isOnlineStream }
+            val list = if (hasAnyOnline) {
+                OnlineStreamRepository.deduplicateCrossPlatformForQueue(rawList).ifEmpty { rawList }
+            } else {
+                rawList
+            }
             originalQueueBaseline = list
             val idx = list.indexOfFirst { it.stableId == track.stableId || it.uriString == track.uriString }
                 .coerceAtLeast(0)

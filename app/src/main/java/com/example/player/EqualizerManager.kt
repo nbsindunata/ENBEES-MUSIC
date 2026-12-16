@@ -10,11 +10,13 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.UserAudioPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class EqBandUi(
@@ -60,7 +62,12 @@ class EqualizerManager(
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    @Volatile
     private var currentSessionId: Int = 0
+    private val fxLock = Any()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val audioFxDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     init {
         scope.launch(Dispatchers.IO) {
@@ -68,7 +75,7 @@ class EqualizerManager(
             val prefs = preferencesRepository.preferencesFlow.first()
             applyPreferencesToState(prefs)
         }
-        scope.launch {
+        scope.launch(audioFxDispatcher) {
             AudioEngineBridge.audioSessionId.collect { sessionId ->
                 if (sessionId > 0 && sessionId != currentSessionId) {
                     attachToSession(sessionId)
@@ -234,56 +241,73 @@ class EqualizerManager(
             activePresetName = prefs.activePresetName,
             carAudioBoostEnabled = prefs.carAudioBoostEnabled
         )
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
     }
 
-    @Synchronized
     private fun attachToSession(sessionId: Int) {
-        releaseHardwareEffects()
-        currentSessionId = sessionId
-        runCatching {
-            val eq = Equalizer(0, sessionId)
+        synchronized(fxLock) {
+            releaseHardwareEffectsLocked()
+            currentSessionId = sessionId
+            val eq = runCatching { Equalizer(0, sessionId) }.getOrNull()
             equalizer = eq
-            val range = eq.bandLevelRange
-            val minDb = (range[0] / 100f).coerceAtLeast(-15f)
-            val maxDb = (range[1] / 100f).coerceAtMost(15f)
-            val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
-            val currentGains = _state.value.bands.map { it.gainDb }
 
-            val hwBands = (0 until numBands).map { i ->
-                val freqHz = (eq.getCenterFreq(i.toShort()) / 1000).coerceAtLeast(20)
-                val label = if (freqHz >= 1000) {
-                    val khz = freqHz / 1000f
-                    if (khz % 1f == 0f) "${khz.toInt()} kHz" else String.format("%.1f kHz", khz)
-                } else {
-                    "$freqHz Hz"
+            var minDb = _state.value.minDb
+            var maxDb = _state.value.maxDb
+            var hwBands = _state.value.bands
+
+            if (eq != null) {
+                runCatching {
+                    val range = eq.bandLevelRange
+                    minDb = (range[0] / 100f).coerceAtLeast(-15f)
+                    maxDb = (range[1] / 100f).coerceAtMost(15f)
+                    val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+                    val currentGains = _state.value.bands.map { it.gainDb }
+
+                    hwBands = (0 until numBands).map { i ->
+                        val freqHz = (eq.getCenterFreq(i.toShort()) / 1000).coerceAtLeast(20)
+                        val label = if (freqHz >= 1000) {
+                            val khz = freqHz / 1000f
+                            if (khz % 1f == 0f) "${khz.toInt()} kHz" else String.format(Locale.US, "%.1f kHz", khz)
+                        } else {
+                            "$freqHz Hz"
+                        }
+                        val gain = currentGains.getOrElse(i) { 0f }.coerceIn(minDb, maxDb)
+                        EqBandUi(
+                            index = i,
+                            centerFreqHz = freqHz,
+                            label = label,
+                            gainDb = gain
+                        )
+                    }
                 }
-                val gain = currentGains.getOrElse(i) { 0f }.coerceIn(minDb, maxDb)
-                EqBandUi(
-                    index = i,
-                    centerFreqHz = freqHz,
-                    label = label,
-                    gainDb = gain
-                )
             }
 
             bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
             virtualizer = runCatching { Virtualizer(0, sessionId) }.getOrNull()
             loudnessEnhancer = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
 
+            val anyAttached = eq != null || bassBoost != null || virtualizer != null || loudnessEnhancer != null
             _state.value = _state.value.copy(
-                isAttachedToSession = true,
+                isAttachedToSession = anyAttached,
                 minDb = minDb,
                 maxDb = maxDb,
                 bands = hwBands
             )
-            applyHardwareEffects()
-        }.onFailure {
-            _state.value = _state.value.copy(isAttachedToSession = false)
+            if (anyAttached) {
+                applyHardwareEffectsLocked()
+            }
         }
     }
 
-    private fun applyHardwareEffects() {
+    private fun applyHardwareEffectsAsync() {
+        scope.launch(audioFxDispatcher) {
+            synchronized(fxLock) {
+                applyHardwareEffectsLocked()
+            }
+        }
+    }
+
+    private fun applyHardwareEffectsLocked() {
         val current = _state.value
         val active = current.isEnabled && !current.bitPerfectMode
 
@@ -336,7 +360,7 @@ class EqualizerManager(
 
     fun setCarAudioBoostEnabled(enabled: Boolean) {
         _state.value = _state.value.copy(carAudioBoostEnabled = enabled)
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
         scope.launch(Dispatchers.IO) {
             preferencesRepository.setCarAudioBoostEnabled(enabled)
         }
@@ -347,7 +371,7 @@ class EqualizerManager(
             isEnabled = enabled,
             bitPerfectMode = if (enabled) false else _state.value.bitPerfectMode
         )
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
         scope.launch(Dispatchers.IO) {
             preferencesRepository.setEqEnabled(enabled)
             if (enabled) preferencesRepository.setBitPerfectMode(false)
@@ -359,7 +383,7 @@ class EqualizerManager(
             bitPerfectMode = enabled,
             isEnabled = if (enabled) false else true
         )
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
         scope.launch(Dispatchers.IO) {
             preferencesRepository.setBitPerfectMode(enabled)
             if (!enabled) preferencesRepository.setEqEnabled(true)
@@ -377,7 +401,7 @@ class EqualizerManager(
             bitPerfectMode = false,
             isEnabled = true
         )
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
         persistEqState()
     }
 
@@ -419,7 +443,7 @@ class EqualizerManager(
             bitPerfectMode = false,
             isEnabled = true
         )
-        applyHardwareEffects()
+        applyHardwareEffectsAsync()
         persistEqState()
     }
 
@@ -427,7 +451,7 @@ class EqualizerManager(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         val current = _state.value
-        val csv = current.bands.joinToString(",") { String.format("%.1f", it.gainDb) }
+        val csv = current.bands.joinToString(",") { String.format(Locale.US, "%.1f", it.gainDb) }
         scope.launch(Dispatchers.IO) {
             equalizerDao.insertPreset(
                 EqPresetEntity(
@@ -452,7 +476,7 @@ class EqualizerManager(
 
     private fun persistEqState() {
         val current = _state.value
-        val csv = current.bands.joinToString(",") { String.format("%.1f", it.gainDb) }
+        val csv = current.bands.joinToString(",") { String.format(Locale.US, "%.1f", it.gainDb) }
         scope.launch(Dispatchers.IO) {
             if (current.activePresetName == "Custom 1" || current.activePresetName == "Custom 2") {
                 equalizerDao.updatePresetByName(
@@ -473,7 +497,7 @@ class EqualizerManager(
         }
     }
 
-    private fun releaseHardwareEffects() {
+    private fun releaseHardwareEffectsLocked() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
@@ -485,7 +509,11 @@ class EqualizerManager(
     }
 
     fun release() {
-        releaseHardwareEffects()
+        Thread {
+            synchronized(fxLock) {
+                releaseHardwareEffectsLocked()
+            }
+        }.start()
     }
 
     companion object {

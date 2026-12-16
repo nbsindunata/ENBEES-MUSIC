@@ -19,7 +19,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -252,11 +255,21 @@ class AudioPlayerManager(
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var queueTracks: List<TrackEntity> = emptyList()
+    private var controllerWindowStartIndex: Int = 0
+    private var controllerWindowSize: Int = 0
+    private var pendingPlayRequest: PendingPlayRequest? = null
     private var pendingUnflushedMs: Long = 0L
     private var lastTickTimeMs: Long = 0L
     private var lastStartedStableId: String? = null
     private var lastReadyPrefetchStableId: String? = null
     private var notifiedQueueEndForStableId: String? = null
+
+    private data class PendingPlayRequest(
+        val tracks: List<TrackEntity>,
+        val startIndex: Int,
+        val smartRecommendedIds: Set<String>,
+        val shuffleMode: ShuffleModeOption
+    )
 
     private fun Int.toRepeatModeOption(): RepeatModeOption = when (this) {
         Player.REPEAT_MODE_ALL -> RepeatModeOption.ALL
@@ -283,9 +296,11 @@ class AudioPlayerManager(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val mediaId = mediaItem?.mediaId
-            val matched = queueTracks.firstOrNull { it.stableId == mediaId || it.uriString == mediaId }
-                ?: mediaItem?.toTrackEntity()
-            val index = controller?.currentMediaItemIndex ?: -1
+            val globalIdx = mediaId?.let { id ->
+                queueTracks.indexOfFirst { it.stableId == id || it.uriString == id }
+            }?.takeIf { it >= 0 }
+            val matched = globalIdx?.let { queueTracks[it] } ?: mediaItem?.toTrackEntity()
+            val index = globalIdx ?: controller?.currentMediaItemIndex ?: -1
             notifiedQueueEndForStableId = null
             lastReadyPrefetchStableId = null
             _state.value = _state.value.copy(
@@ -344,8 +359,18 @@ class AudioPlayerManager(
                     hasNextMediaItem = c.hasNextMediaItem()
                 )
             ) {
-                notifiedQueueEndForStableId = currentTrack.stableId
-                onQueueEnded(currentTrack)
+                val currGlobalIdx = _state.value.currentIndex
+                if (currGlobalIdx >= 0 && currGlobalIdx + 1 < queueTracks.size) {
+                    playQueue(
+                        tracks = queueTracks,
+                        startIndex = currGlobalIdx + 1,
+                        smartRecommendedIds = _state.value.smartRecommendedIds,
+                        shuffleMode = _state.value.shuffleMode
+                    )
+                } else {
+                    notifiedQueueEndForStableId = currentTrack.stableId
+                    onQueueEnded(currentTrack)
+                }
             }
         }
 
@@ -405,7 +430,18 @@ class AudioPlayerManager(
                 val mediaController = future.get()
                 controller = mediaController
                 mediaController.addListener(playerListener)
-                syncFromConnectedController(mediaController)
+                val pending = pendingPlayRequest
+                pendingPlayRequest = null
+                if (pending != null) {
+                    playQueue(
+                        tracks = pending.tracks,
+                        startIndex = pending.startIndex,
+                        smartRecommendedIds = pending.smartRecommendedIds,
+                        shuffleMode = pending.shuffleMode
+                    )
+                } else {
+                    syncFromConnectedController(mediaController)
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -413,6 +449,8 @@ class AudioPlayerManager(
     private fun syncFromConnectedController(mediaController: MediaController) {
         val count = mediaController.mediaItemCount
         if (count <= 0) {
+            controllerWindowStartIndex = 0
+            controllerWindowSize = 0
             _state.value = _state.value.copy(
                 shuffleEnabled = mediaController.shuffleModeEnabled,
                 repeatMode = mediaController.repeatMode.toRepeatModeOption()
@@ -428,6 +466,8 @@ class AudioPlayerManager(
             } else null
         }
         queueTracks = reconstructedQueue
+        controllerWindowStartIndex = 0
+        controllerWindowSize = reconstructedQueue.size
         val idx = mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
         val current = reconstructedQueue[idx]
         val isPlaying = mediaController.isPlaying
@@ -465,10 +505,12 @@ class AudioPlayerManager(
                     totalPlayedMs = dbTrack.totalPlayedMs,
                     lastPlayedAtMs = dbTrack.lastPlayedAtMs
                 )
-                val updatedQueue = queueTracks.map { if (it.stableId == current.stableId) merged else it }
-                queueTracks = updatedQueue
-                if (_state.value.currentTrack?.stableId == current.stableId) {
-                    _state.value = _state.value.copy(currentTrack = merged, queue = updatedQueue)
+                withContext(Dispatchers.Main) {
+                    val updatedQueue = queueTracks.map { if (it.stableId == current.stableId) merged else it }
+                    queueTracks = updatedQueue
+                    if (_state.value.currentTrack?.stableId == current.stableId) {
+                        _state.value = _state.value.copy(currentTrack = merged, queue = updatedQueue)
+                    }
                 }
             }
         }
@@ -524,18 +566,27 @@ class AudioPlayerManager(
                 }
             }
 
-            controller?.let { c ->
-                c.volume = 1.0f
-                c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
-                c.setMediaItems(
-                    tracks.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
-                    safeIndex,
-                    0L
-                )
-                c.prepare()
-                c.play()
-                startProgressLoop()
+            val c = controller
+            if (c == null) {
+                pendingPlayRequest = PendingPlayRequest(tracks, safeIndex, smartRecommendedIds, shuffleMode)
+                return
             }
+            pendingPlayRequest = null
+
+            val (windowedTracks, localStartIndex) = sliceQueueWindow(tracks, safeIndex)
+            controllerWindowStartIndex = safeIndex - localStartIndex
+            controllerWindowSize = windowedTracks.size
+
+            c.volume = 1.0f
+            c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
+            c.setMediaItems(
+                windowedTracks.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
+                localStartIndex,
+                0L
+            )
+            c.prepare()
+            c.play()
+            startProgressLoop()
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start playback: ${t.message}", t)
             _state.value = _state.value.copy(
@@ -591,6 +642,11 @@ class AudioPlayerManager(
             return
         }
 
+        val (windowedTracks, localCurrIdx) = sliceQueueWindow(newQueue, newCurrIdx)
+        val newWindowStart = newCurrIdx - localCurrIdx
+        controllerWindowStartIndex = newWindowStart
+        controllerWindowSize = windowedTracks.size
+
         c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
         val currCtrlIdx = c.currentMediaItemIndex.coerceIn(0, (c.mediaItemCount - 1).coerceAtLeast(0))
         val currItem = c.getMediaItemAt(currCtrlIdx)
@@ -600,24 +656,25 @@ class AudioPlayerManager(
             val pos = c.currentPosition.coerceAtLeast(0L)
             val wasPlaying = c.isPlaying || c.playWhenReady
             c.setMediaItems(
-                newQueue.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
-                newCurrIdx,
+                windowedTracks.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
+                localCurrIdx,
                 pos
             )
             c.prepare()
             if (wasPlaying) c.play()
         } else {
-            for (i in c.mediaItemCount - 1 downTo currCtrlIdx + 1) {
-                c.removeMediaItem(i)
+            val itemCount = c.mediaItemCount
+            if (currCtrlIdx + 1 < itemCount) {
+                c.removeMediaItems(currCtrlIdx + 1, itemCount)
             }
-            for (i in currCtrlIdx - 1 downTo 0) {
-                c.removeMediaItem(i)
+            if (currCtrlIdx > 0) {
+                c.removeMediaItems(0, currCtrlIdx)
             }
-            val before = newQueue.take(newCurrIdx)
+            val before = windowedTracks.take(localCurrIdx)
             if (before.isNotEmpty()) {
                 c.addMediaItems(0, before.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
             }
-            val after = newQueue.drop(newCurrIdx + 1)
+            val after = windowedTracks.drop(localCurrIdx + 1)
             if (after.isNotEmpty()) {
                 c.addMediaItems(after.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
             }
@@ -625,7 +682,7 @@ class AudioPlayerManager(
 
         _state.value = _state.value.copy(
             queue = newQueue,
-            currentIndex = c.currentMediaItemIndex.takeIf { it in newQueue.indices } ?: newCurrIdx,
+            currentIndex = newCurrIdx,
             smartRecommendedIds = smartRecommendedIds,
             shuffleMode = shuffleMode,
             shuffleEnabled = shuffleMode != ShuffleModeOption.NORMAL
@@ -713,8 +770,16 @@ class AudioPlayerManager(
             val isSmartRec = currentTrack.stableId in _state.value.smartRecommendedIds
             onManualSkipNext(currentTrack, posMs, isSmartRec)
         }
+        val globalIdx = _state.value.currentIndex
         if (c.hasNextMediaItem()) {
             c.seekToNextMediaItem()
+        } else if (globalIdx >= 0 && globalIdx + 1 < queueTracks.size) {
+            playQueue(
+                tracks = queueTracks,
+                startIndex = globalIdx + 1,
+                smartRecommendedIds = _state.value.smartRecommendedIds,
+                shuffleMode = _state.value.shuffleMode
+            )
         } else {
             if (currentTrack != null && c.repeatMode == Player.REPEAT_MODE_OFF &&
                 (currentTrack.isOnlineStream || isSmartShuffleEnabled())
@@ -722,17 +787,34 @@ class AudioPlayerManager(
                 notifiedQueueEndForStableId = currentTrack.stableId
                 onQueueEnded(currentTrack)
             } else if (queueTracks.size > 1 || (queueTracks.isNotEmpty() && c.repeatMode != Player.REPEAT_MODE_OFF)) {
-                c.seekTo(0, 0L)
+                if (controllerWindowStartIndex > 0) {
+                    playQueue(
+                        tracks = queueTracks,
+                        startIndex = 0,
+                        smartRecommendedIds = _state.value.smartRecommendedIds,
+                        shuffleMode = _state.value.shuffleMode
+                    )
+                } else {
+                    c.seekTo(0, 0L)
+                }
             }
         }
     }
 
     fun skipPrevious() {
         val c = controller ?: return
+        val globalIdx = _state.value.currentIndex
         if (c.currentPosition > 3500L) {
             c.seekTo(0L)
         } else if (c.hasPreviousMediaItem()) {
             c.seekToPreviousMediaItem()
+        } else if (globalIdx > 0 && globalIdx - 1 in queueTracks.indices) {
+            playQueue(
+                tracks = queueTracks,
+                startIndex = globalIdx - 1,
+                smartRecommendedIds = _state.value.smartRecommendedIds,
+                shuffleMode = _state.value.shuffleMode
+            )
         } else {
             c.seekTo(0L)
         }
@@ -746,20 +828,30 @@ class AudioPlayerManager(
         if (index !in queueTracks.indices) return
         val c = controller ?: return
         val targetTrack = queueTracks[index]
-        notifiedQueueEndForStableId = null
-        lastReadyPrefetchStableId = null
-        _state.value = _state.value.copy(
-            currentTrack = targetTrack,
-            currentIndex = index,
-            positionMs = 0L,
-            durationMs = targetTrack.durationMs,
-            isSelfHealing = false,
-            errorMessage = null
-        )
-        if (index < c.mediaItemCount) {
-            c.seekTo(index, 0L)
+        val localIdx = index - controllerWindowStartIndex
+        if (localIdx in 0 until c.mediaItemCount &&
+            c.getMediaItemAt(localIdx).mediaId == targetTrack.stableId
+        ) {
+            notifiedQueueEndForStableId = null
+            lastReadyPrefetchStableId = null
+            _state.value = _state.value.copy(
+                currentTrack = targetTrack,
+                currentIndex = index,
+                positionMs = 0L,
+                durationMs = targetTrack.durationMs,
+                isSelfHealing = false,
+                errorMessage = null
+            )
+            c.seekTo(localIdx, 0L)
             c.prepare()
             c.play()
+        } else {
+            playQueue(
+                tracks = queueTracks,
+                startIndex = index,
+                smartRecommendedIds = _state.value.smartRecommendedIds,
+                shuffleMode = _state.value.shuffleMode
+            )
         }
     }
 
@@ -925,7 +1017,13 @@ class AudioPlayerManager(
             return
         }
         val wasCurrent = _state.value.currentTrack?.let { it.uriString == uriString || it.stableId == uriString } == true
-        if (c != null && idx < c.mediaItemCount) c.removeMediaItem(idx)
+        val localIdx = idx - controllerWindowStartIndex
+        if (c != null && localIdx in 0 until c.mediaItemCount) {
+            c.removeMediaItem(localIdx)
+            controllerWindowSize = (controllerWindowSize - 1).coerceAtLeast(0)
+        } else if (idx < controllerWindowStartIndex) {
+            controllerWindowStartIndex = (controllerWindowStartIndex - 1).coerceAtLeast(0)
+        }
         if (wasCurrent) {
             val nextIdx = idx.coerceIn(0, newQueue.lastIndex)
             val nextTrack = newQueue[nextIdx]
@@ -1088,13 +1186,41 @@ class AudioPlayerManager(
             return currentPositionMs >= thresholdMs
         }
 
-        fun buildMediaItemForTrack(track: TrackEntity, isSmartRecommendation: Boolean = false): MediaItem {
-            val artworkBytes = AlbumArtResolver.peekMemory(track.uriString) ?: AlbumArtResolver.peekMemory(track.stableId)
+        const val MAX_CONTROLLER_QUEUE_ITEMS = 120
+        private const val WINDOW_PRIOR_TRACKS = 24
+        private const val MAX_INLINE_ARTWORK_BYTES = 48_000
+
+        fun sliceQueueWindow(
+            tracks: List<TrackEntity>,
+            targetIndex: Int,
+            maxItems: Int = MAX_CONTROLLER_QUEUE_ITEMS
+        ): Pair<List<TrackEntity>, Int> {
+            if (tracks.isEmpty()) return emptyList<TrackEntity>() to 0
+            val safeTarget = targetIndex.coerceIn(0, tracks.lastIndex)
+            if (tracks.size <= maxItems || maxItems <= 0) {
+                return tracks to safeTarget
+            }
+            val start = (safeTarget - WINDOW_PRIOR_TRACKS)
+                .coerceAtMost(tracks.size - maxItems)
+                .coerceAtLeast(0)
+            val endExclusive = (start + maxItems).coerceAtMost(tracks.size)
+            return tracks.subList(start, endExclusive) to (safeTarget - start)
+        }
+
+        fun buildMediaItemForTrack(
+            track: TrackEntity,
+            isSmartRecommendation: Boolean = false,
+            includeArtworkData: Boolean = false
+        ): MediaItem {
             val artworkUri = when {
                 track.filePath.startsWith("http", ignoreCase = true) -> Uri.parse(track.filePath)
                 track.albumId > 0L -> Uri.parse("content://media/external/audio/albumart/${track.albumId}")
                 else -> null
             }
+            val artworkBytes = if (includeArtworkData && artworkUri == null) {
+                (AlbumArtResolver.peekMemory(track.uriString) ?: AlbumArtResolver.peekMemory(track.stableId))
+                    ?.takeIf { it.size <= MAX_INLINE_ARTWORK_BYTES }
+            } else null
 
             val extras = Bundle().apply {
                 putString(EXTRA_URI_STRING, track.uriString)
@@ -1128,10 +1254,10 @@ class AudioPlayerManager(
                 .setAlbumTitle(track.album)
                 .setExtras(extras)
                 .apply {
-                    if (artworkBytes != null) {
-                        setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                    } else if (artworkUri != null) {
+                    if (artworkUri != null) {
                         setArtworkUri(artworkUri)
+                    } else if (artworkBytes != null) {
+                        setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
                     }
                 }
                 .build()
@@ -1161,12 +1287,13 @@ class AudioPlayerManager(
 
         @OptIn(UnstableApi::class)
         fun createConfiguredExoPlayer(context: Context): ExoPlayer {
+            val appContext = context.applicationContext
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
 
-            val renderersFactory = DefaultRenderersFactory(context)
+            val renderersFactory = DefaultRenderersFactory(appContext)
                 .setEnableDecoderFallback(true)
 
             val loadControl = DefaultLoadControl.Builder()
@@ -1176,28 +1303,36 @@ class AudioPlayerManager(
                 .setBackBuffer(20_000, false)
                 .build()
 
-            val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+            val bandwidthMeter = DefaultBandwidthMeter.Builder(appContext)
                 .setInitialBitrateEstimate(15_000_000L)
                 .build()
 
             val okHttpFactory = OkHttpDataSource.Factory(HighThroughputStreamingHttpClient.instance)
                 .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
-            val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(context, okHttpFactory)
-            val cachedUpstreamFactory: DataSource.Factory = runCatching {
-                val streamCache = AudioStreamCacheHolder.getOrCreate(context)
-                CacheDataSource.Factory()
-                    .setCache(streamCache)
-                    .setUpstreamDataSourceFactory(upstreamFactory)
-                    .setCacheWriteDataSinkFactory(
-                        CacheDataSink.Factory()
-                            .setCache(streamCache)
-                            .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
-                    )
-                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-            }.getOrElse { upstreamFactory }
+            val localDataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, okHttpFactory)
+            val lazyHttpCachedFactory: DataSource.Factory by lazy {
+                runCatching {
+                    val streamCache = AudioStreamCacheHolder.getOrCreate(appContext)
+                    CacheDataSource.Factory()
+                        .setCache(streamCache)
+                        .setUpstreamDataSourceFactory(okHttpFactory)
+                        .setCacheWriteDataSinkFactory(
+                            CacheDataSink.Factory()
+                                .setCache(streamCache)
+                                .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
+                        )
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                }.getOrElse { okHttpFactory }
+            }
+            val schemeRoutingFactory = DataSource.Factory {
+                SchemeRoutingDataSource(
+                    localFactory = localDataSourceFactory,
+                    httpFactoryProvider = { lazyHttpCachedFactory }
+                )
+            }
 
-            return ExoPlayer.Builder(context, renderersFactory)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(cachedUpstreamFactory))
+            return ExoPlayer.Builder(appContext, renderersFactory)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(schemeRoutingFactory))
                 .setLoadControl(loadControl)
                 .setBandwidthMeter(bandwidthMeter)
                 .setAudioAttributes(audioAttributes, true)
@@ -1223,12 +1358,14 @@ class AudioPlayerManager(
                 ?.takeIf { it.isNotBlank() }
                 ?: resolvedPlaybackUri.ifBlank { currentMediaItem?.mediaId.orEmpty() }
 
-            val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(context) }.getOrNull()
-            if (streamCache != null) {
-                listOf(resolvedPlaybackUri, currentUri)
-                    .distinct()
-                    .filter { it.startsWith("http", ignoreCase = true) }
-                    .forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
+            val httpUrlsToEvict = listOf(resolvedPlaybackUri, currentUri)
+                .distinct()
+                .filter { it.startsWith("http", ignoreCase = true) }
+            if (httpUrlsToEvict.isNotEmpty()) {
+                val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(context) }.getOrNull()
+                if (streamCache != null) {
+                    httpUrlsToEvict.forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
+                }
             }
 
             val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
@@ -1284,5 +1421,55 @@ class AudioPlayerManager(
             }
             return lastRecoveredMediaId to recoveryCount
         }
+    }
+}
+
+@UnstableApi
+private class SchemeRoutingDataSource(
+    private val localFactory: DataSource.Factory,
+    private val httpFactoryProvider: () -> DataSource.Factory
+) : DataSource {
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var localDataSource: DataSource? = null
+    private var httpDataSource: DataSource? = null
+    private var activeDataSource: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners.add(transferListener)
+        localDataSource?.addTransferListener(transferListener)
+        httpDataSource?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme?.lowercase()
+        val isHttp = scheme == "http" || scheme == "https"
+        val ds = if (isHttp) {
+            httpDataSource ?: httpFactoryProvider().createDataSource().also { created ->
+                transferListeners.forEach { created.addTransferListener(it) }
+                httpDataSource = created
+            }
+        } else {
+            localDataSource ?: localFactory.createDataSource().also { created ->
+                transferListeners.forEach { created.addTransferListener(it) }
+                localDataSource = created
+            }
+        }
+        activeDataSource = ds
+        return ds.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return activeDataSource?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = activeDataSource?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        activeDataSource?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        val current = activeDataSource
+        activeDataSource = null
+        current?.close()
     }
 }
