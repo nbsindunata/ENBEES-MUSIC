@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
 import com.example.data.local.EnbeesDatabase
@@ -142,6 +143,7 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     private val mediaSessionCallback = object : MediaSession.Callback {
+        @OptIn(UnstableApi::class)
         override fun onMediaButtonEvent(
             session: MediaSession,
             controllerInfo: MediaSession.ControllerInfo,
@@ -181,6 +183,8 @@ class PlaybackService : MediaSessionService() {
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 
+        @OptIn(UnstableApi::class)
+        @Suppress("OVERRIDE_DEPRECATION")
         override fun onPlayerCommandRequest(
             session: MediaSession,
             controllerInfo: MediaSession.ControllerInfo,
@@ -197,11 +201,12 @@ class PlaybackService : MediaSessionService() {
                         playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
                     )
             ) {
-                return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                return SessionError.ERROR_NOT_SUPPORTED
             }
             return SessionResult.RESULT_SUCCESS
         }
 
+        @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo

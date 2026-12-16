@@ -570,19 +570,16 @@ class OnlineTrackDownloader(
         }
     }
 
-    private fun canPostNotifications(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return ContextCompat.checkSelfPermission(
+    private fun postDownloadProgressNotification(notificationId: Int, title: String, progressPct: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
         }
-        return true
-    }
-
-    private fun postDownloadProgressNotification(notificationId: Int, title: String, progressPct: Int) {
-        if (!canPostNotifications()) return
-        runCatching {
+        try {
             val builder = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(title)
@@ -591,6 +588,10 @@ class OnlineTrackDownloader(
                 .setOngoing(true)
                 .setProgress(100, progressPct.coerceIn(0, 100), progressPct <= 1)
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
+        } catch (_: Throwable) {
+            // Ignore notification errors on restricted OEM ROMs
         }
     }
 
@@ -600,8 +601,15 @@ class OnlineTrackDownloader(
         success: Boolean,
         subtitle: String?
     ) {
-        if (!canPostNotifications()) return
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
             val icon = if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
             val statusTitle = if (success) "Unduhan Selesai: $title" else "Unduhan Gagal: $title"
             val builder = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
@@ -612,6 +620,10 @@ class OnlineTrackDownloader(
                 .setOngoing(false)
                 .setProgress(0, 0, false)
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
+        } catch (_: Throwable) {
+            // Ignore notification errors on restricted OEM ROMs
         }
     }
 

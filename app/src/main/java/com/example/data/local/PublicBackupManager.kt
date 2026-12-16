@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.example.data.online.OnlineTrackDownloader
 import com.example.repository.OnlineStreamRepository
 import com.squareup.moshi.Moshi
@@ -103,20 +104,9 @@ class PublicBackupManager(private val context: Context) {
                     MediaDeleteOutcome.Deleted
                 }
             }
-        } catch (rse: RecoverableSecurityException) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaDeleteOutcome.NeedsUserPermission(rse.userAction.actionIntent.intentSender, track)
-            } else {
-                MediaDeleteOutcome.Failed(rse.localizedMessage ?: "Permission required to delete file")
-            }
         } catch (se: SecurityException) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    MediaStore.createDeleteRequest(resolver, listOf(targetUri)).intentSender
-                }.fold(
-                    onSuccess = { sender -> MediaDeleteOutcome.NeedsUserPermission(sender, track) },
-                    onFailure = { err -> MediaDeleteOutcome.Failed(err.localizedMessage ?: "Unable to request delete permission") }
-                )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                handlePostQSecurityException(resolver, targetUri, se, track)
             } else {
                 MediaDeleteOutcome.Failed(se.localizedMessage ?: "Permission denied while deleting file")
             }
@@ -124,6 +114,27 @@ class PublicBackupManager(private val context: Context) {
             Log.e(TAG, "Physical delete failed for ${track.title}: ${t.message}", t)
             MediaDeleteOutcome.Failed(t.localizedMessage ?: "Failed to delete audio file")
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun handlePostQSecurityException(
+        resolver: ContentResolver,
+        targetUri: Uri,
+        se: SecurityException,
+        track: TrackEntity
+    ): MediaDeleteOutcome {
+        if (se is RecoverableSecurityException) {
+            return MediaDeleteOutcome.NeedsUserPermission(se.userAction.actionIntent.intentSender, track)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return runCatching {
+                MediaStore.createDeleteRequest(resolver, listOf(targetUri)).intentSender
+            }.fold(
+                onSuccess = { sender -> MediaDeleteOutcome.NeedsUserPermission(sender, track) },
+                onFailure = { err -> MediaDeleteOutcome.Failed(err.localizedMessage ?: "Unable to request delete permission") }
+            )
+        }
+        return MediaDeleteOutcome.Failed(se.localizedMessage ?: "Permission denied while deleting file")
     }
 
     suspend fun completePendingMediaDeleteAfterGrant(track: TrackEntity): Boolean = withContext(Dispatchers.IO) {
