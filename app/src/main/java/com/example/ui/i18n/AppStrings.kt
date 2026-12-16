@@ -239,7 +239,17 @@ data class AppStrings(
     val backupSectionTitle: String = "Backup & Deleted History",
     val backupSectionDesc: String = "Playlists and deleted song history auto-sync to Documents/EnbeesMusic/enbees_backup.json",
     val backupRestoreAction: String = "Import Backup JSON",
-    val backupRestoreSuccessFormat: String = "Restored %d playlists & %d deleted-song rules"
+    val backupRestoreSuccessFormat: String = "Restored %d playlists & %d deleted-song rules",
+    // Spotify-Style Smart Shuffle & Queue
+    val shuffleModeNormal: String = "Normal",
+    val shuffleModeRegular: String = "Shuffle",
+    val shuffleModeSmart: String = "Smart Shuffle",
+    val queueSheetTitle: String = "Playing Queue",
+    val smartShuffleRecBadge: String = "Smart Pick",
+    val smartShuffleSaveAction: String = "Save recommendation",
+    val smartShuffleRejectAction: String = "Remove recommendation",
+    val smartShuffleSavedBannerFormat: String = "Saved \"%s\" to your library & playlist",
+    val smartShuffleRejectedBannerFormat: String = "Removed \"%s\" and tuned away from similar picks"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

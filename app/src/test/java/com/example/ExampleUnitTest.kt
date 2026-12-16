@@ -1621,6 +1621,134 @@ class ExampleUnitTest {
         assertEquals(1, parsed.deleted_songs.size)
         assertEquals(deletedEntity.normalizedTitleArtist, parsed.deleted_songs[0].normalizedTitleArtist)
     }
+
+    @Test
+    fun metadataParser_extractsTrueArtistAndStripsNoiseTagsAndGenericUploaders() {
+        val ytReupload = com.example.repository.MetadataParser.parse(
+            rawTitle = "Dewa 19 - Kangen (Official Video) [Lirik] HD 4K Video Klip",
+            rawArtist = "Lirik Lagu Hits Indo Channel"
+        )
+        assertEquals("Dewa 19", ytReupload.trueArtist)
+        assertEquals("Kangen", ytReupload.trueTitle)
+
+        val topicChannel = com.example.repository.MetadataParser.parse(
+            rawTitle = "Hati-Hati di Jalan (Official Audio)",
+            rawArtist = "Tulus - Topic"
+        )
+        assertEquals("Tulus", topicChannel.trueArtist)
+        assertEquals("Hati-Hati di Jalan", topicChannel.trueTitle)
+
+        val genericNoSeparator = com.example.repository.MetadataParser.parse(
+            rawTitle = "Pupus Full Album HQ [Lyrics]",
+            rawArtist = "Musik Indo Archive Collection"
+        )
+        assertEquals("", genericNoSeparator.trueArtist)
+        assertEquals("Pupus", genericNoSeparator.trueTitle)
+        assertTrue(com.example.repository.MetadataParser.isGenericUploader("Musik Indo Archive Collection"))
+        assertTrue(com.example.repository.MetadataParser.isTopicChannel("Tulus - Topic"))
+    }
+
+    @Test
+    fun crossPlatformDedup_detectsSameTrueIdentityAcrossYoutubeAudiusArchive() {
+        val yt = TrackEntity(
+            uriString = "enbees://youtube/yt_kangen_1",
+            title = "Dewa 19 - Kangen (Official Video) [Lirik]",
+            artist = "Lirik Lagu Channel",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            bitrateKbps = 128,
+            durationMs = 265_000L
+        )
+        val audius = TrackEntity(
+            uriString = "https://audius.co/tracks/kangen_dewa19",
+            title = "Kangen (4K Audio)",
+            artist = "Dewa 19 - Topic",
+            album = "Audius",
+            folderName = "ONLINE:AUDIUS",
+            bitrateKbps = 320,
+            durationMs = 266_000L
+        )
+        val archive = TrackEntity(
+            uriString = "https://archive.org/download/dewa19/kangen.flac",
+            title = "Dewa 19 – Kangen [Full Album]",
+            artist = "Archive Collection Studio",
+            album = "Internet Archive",
+            folderName = "ONLINE:ARCHIVE",
+            isLossless = true,
+            bitrateKbps = 980,
+            durationMs = 264_000L
+        )
+        val distinctSong = TrackEntity(
+            uriString = "enbees://youtube/yt_pupus_2",
+            title = "Dewa 19 - Pupus (Official Audio)",
+            artist = "Aquarius Musikindo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            bitrateKbps = 128,
+            durationMs = 280_000L
+        )
+
+        val keyYt = OnlineStreamRepository.trueIdentityKey(yt)
+        val keyAudius = OnlineStreamRepository.trueIdentityKey(audius)
+        val keyArchive = OnlineStreamRepository.trueIdentityKey(archive)
+        assertEquals("dewa 19_kangen", keyYt)
+        assertEquals(keyYt, keyAudius)
+        assertEquals(keyYt, keyArchive)
+        assertTrue(OnlineStreamRepository.isSameCoreSong(yt, audius))
+        assertTrue(OnlineStreamRepository.isSameCoreSong(yt, archive))
+        assertFalse(OnlineStreamRepository.isSameCoreSong(yt, distinctSong))
+
+        val deduped = OnlineStreamRepository.deduplicateCrossPlatformForQueue(listOf(yt, audius, archive, distinctSong))
+        assertEquals(2, deduped.size)
+        assertEquals(yt.uriString, deduped[0].uriString)
+        assertEquals(distinctSong.uriString, deduped[1].uriString)
+    }
+
+    @Test
+    fun smartShuffleQueueBuilder_interleaves3to1AndStripsUnsavedOnDisable() {
+        val originals = (1..6).map { i ->
+            TrackEntity(
+                uriString = "content://media/external/audio/$i",
+                title = "Original Song $i",
+                artist = "Artist $i",
+                album = "Album $i",
+                folderName = "Local"
+            )
+        }
+        val recs = (1..3).map { i ->
+            TrackEntity(
+                uriString = "enbees://youtube/rec_$i",
+                title = "Recommended Song $i",
+                artist = "Rec Artist $i",
+                album = "YouTube",
+                folderName = "ONLINE:YOUTUBE"
+            )
+        }
+
+        val result = com.example.repository.SmartShuffleQueueBuilder.interleaveRecommendations3to1(
+            originalQueue = originals,
+            currentTrackStableId = originals.first().stableId,
+            recommendations = recs,
+            originalsPerRecommendation = 3
+        )
+
+        // 6 originals + 2 interleaved recommendations (after track 3 and after track 6) = 8 items
+        assertEquals(8, result.queue.size)
+        assertEquals(2, result.smartRecommendedIds.size)
+        assertEquals("enbees://youtube/rec_1", result.queue[3].stableId)
+        assertEquals("enbees://youtube/rec_2", result.queue[7].stableId)
+
+        // User saves rec_1 via '+', leaving only rec_2 in smartRecommendedIds
+        val remainingSmartIds = result.smartRecommendedIds - "enbees://youtube/rec_1"
+        val stripped = com.example.repository.SmartShuffleQueueBuilder.stripUnsavedRecommendations(
+            currentQueue = result.queue,
+            smartRecommendedIds = remainingSmartIds,
+            originalBaseline = originals
+        )
+        assertEquals(7, stripped.size)
+        assertTrue(stripped.any { it.stableId == "enbees://youtube/rec_1" })
+        assertFalse(stripped.any { it.stableId == "enbees://youtube/rec_2" })
+    }
 }
 
 

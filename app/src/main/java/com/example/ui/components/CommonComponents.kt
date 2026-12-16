@@ -83,6 +83,8 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
+import com.example.ui.displayArtist
+import com.example.ui.displayTitle
 import com.example.ui.formatDurationClock
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.formatSampleRateKhz
@@ -401,17 +403,18 @@ fun TrackRowItem(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = track.displayTitle(),
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isCurrentTrack) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val shownArtist = track.displayArtist()
                 val trackSubtitle = subtitleOverride ?: if (track.durationMs > 0L) {
-                    "${track.artist} • ${formatDurationClock(track.durationMs)}"
+                    "$shownArtist • ${formatDurationClock(track.durationMs)}"
                 } else {
-                    track.artist
+                    shownArtist
                 }
                 Text(
                     text = trackSubtitle,
@@ -635,7 +638,7 @@ fun MiniPlayerBar(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = track.title,
+                        text = track.displayTitle(),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -646,7 +649,7 @@ fun MiniPlayerBar(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = track.technicalSummary(),
+                            text = "${track.displayArtist()} • ${track.technicalSummary()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = accents.goldAccent,
                             maxLines = 1,

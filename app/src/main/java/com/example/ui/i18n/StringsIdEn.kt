@@ -208,7 +208,16 @@ fun indonesianStrings(): AppStrings = AppStrings(
     backupSectionTitle = "Cadangan & Riwayat Hapus",
     backupSectionDesc = "Playlist dan daftar lagu terhapus otomatis disinkronkan ke Documents/EnbeesMusic/enbees_backup.json",
     backupRestoreAction = "Pulihkan File Backup",
-    backupRestoreSuccessFormat = "Memulihkan %d playlist & %d daftar lagu terhapus"
+    backupRestoreSuccessFormat = "Memulihkan %d playlist & %d daftar lagu terhapus",
+    shuffleModeNormal = "Normal",
+    shuffleModeRegular = "Acak Biasa",
+    shuffleModeSmart = "Smart Shuffle",
+    queueSheetTitle = "Antrean Lagu",
+    smartShuffleRecBadge = "Rekomendasi Cerdas",
+    smartShuffleSaveAction = "Simpan lagu ini",
+    smartShuffleRejectAction = "Tolak rekomendasi ini",
+    smartShuffleSavedBannerFormat = "\"%s\" disimpan ke koleksi Anda",
+    smartShuffleRejectedBannerFormat = "\"%s\" dihapus & rekomendasi disesuaikan"
 )
 
 fun englishStrings(): AppStrings = AppStrings(
@@ -419,5 +428,14 @@ fun englishStrings(): AppStrings = AppStrings(
     backupSectionTitle = "Backup & Deleted History",
     backupSectionDesc = "Playlists and deleted song blacklist auto-sync to Documents/EnbeesMusic/enbees_backup.json",
     backupRestoreAction = "Restore Backup JSON",
-    backupRestoreSuccessFormat = "Restored %d playlists & %d deleted-song rules"
+    backupRestoreSuccessFormat = "Restored %d playlists & %d deleted-song rules",
+    shuffleModeNormal = "Normal",
+    shuffleModeRegular = "Shuffle",
+    shuffleModeSmart = "Smart Shuffle",
+    queueSheetTitle = "Playing Queue",
+    smartShuffleRecBadge = "Smart Pick",
+    smartShuffleSaveAction = "Save track",
+    smartShuffleRejectAction = "Reject track",
+    smartShuffleSavedBannerFormat = "Saved \"%s\" to your collection",
+    smartShuffleRejectedBannerFormat = "Removed \"%s\" and adapted recommendations"
 )

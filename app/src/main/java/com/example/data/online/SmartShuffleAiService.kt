@@ -2,6 +2,7 @@ package com.example.data.online
 
 import android.util.Log
 import com.example.data.local.TrackEntity
+import com.example.repository.MetadataParser
 import com.example.repository.OnlineStreamRepository
 import com.google.firebase.ai.type.Schema
 import kotlinx.coroutines.CancellationException
@@ -64,12 +65,12 @@ class SmartShuffleAiService {
     }
 
     fun markRecommendationUsed(title: String, artist: String) {
-        val normTitle = OnlineStreamRepository.cleanRawTrackTitle(title).lowercase().trim()
-        val normArtist = OnlineStreamRepository.cleanRawArtist(artist).lowercase().trim()
+        val normTitle = MetadataParser.normalize(MetadataParser.cleanRawTitle(title))
+        val normArtist = MetadataParser.normalize(MetadataParser.cleanUploaderArtist(artist).ifBlank { artist })
         synchronized(lock) {
             queuedRecommendations.removeAll { rec ->
-                val rTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
-                val rArtist = OnlineStreamRepository.cleanRawArtist(rec.artist).lowercase().trim()
+                val rTitle = MetadataParser.normalize(MetadataParser.cleanRawTitle(rec.title))
+                val rArtist = MetadataParser.normalize(MetadataParser.cleanUploaderArtist(rec.artist).ifBlank { rec.artist })
                 rTitle == normTitle && (normArtist.isBlank() || rArtist.isBlank() || rArtist == normArtist)
             }
         }
@@ -77,15 +78,21 @@ class SmartShuffleAiService {
 
     fun peekCachedSessionPlan(
         anchorKey: String,
-        excludedTitlesAndArtists: Set<String>
+        excludedTitlesAndArtists: Set<String>,
+        rejectedIdentityKeys: Set<String> = emptySet(),
+        rejectedArtists: Set<String> = emptySet()
     ): SmartShuffleAiPlan? {
         synchronized(lock) {
             if (activeAnchorKey != null && activeAnchorKey != anchorKey) return null
             val genre = activeDetectedGenre ?: return null
             val language = activeDetectedLanguage ?: return null
             val remaining = queuedRecommendations.filterNot { rec ->
-                val normTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
-                normTitle in excludedTitlesAndArtists
+                val idKey = MetadataParser.buildIdentityKey(rec.artist, rec.title)
+                val normTitle = MetadataParser.cleanRawTitle(rec.title).lowercase().trim()
+                val normArtist = MetadataParser.normalize(rec.artist)
+                idKey in rejectedIdentityKeys ||
+                    normTitle in excludedTitlesAndArtists ||
+                    (normArtist.isNotBlank() && normArtist in rejectedArtists)
             }
             if (remaining.size < 2) return null
             return SmartShuffleAiPlan(
@@ -101,14 +108,21 @@ class SmartShuffleAiService {
         recentlyPlayedTitles: List<String>,
         excludedCoreTitles: Set<String>,
         useCachedPoolIfAvailable: Boolean = true,
-        playlistSeedTracks: List<TrackEntity> = emptyList()
+        playlistSeedTracks: List<TrackEntity> = emptyList(),
+        boostedArtists: List<String> = emptyList(),
+        rejectedArtists: List<String> = emptyList(),
+        rejectedGenres: List<String> = emptyList(),
+        rejectedIdentityKeys: Set<String> = emptySet()
     ): Result<SmartShuffleAiPlan> {
-        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(seedTrack.title).ifBlank { seedTrack.title.trim() }
-        val cleanArtist = OnlineStreamRepository.cleanRawArtist(seedTrack.artist).ifBlank { seedTrack.artist.trim() }
+        val parsedSeed = MetadataParser.parse(seedTrack)
+        val cleanTitle = parsedSeed.trueTitle.ifBlank { seedTrack.title.trim() }
+        val cleanArtist = parsedSeed.trueArtist
         val anchorKey = "${seedTrack.stableId}|${playlistSeedTracks.take(3).joinToString(",") { it.stableId }}"
+        val normRejectedArtists = rejectedArtists.map { MetadataParser.normalize(it) }.filter { it.isNotBlank() }.toSet()
 
         if (useCachedPoolIfAvailable) {
-            peekCachedSessionPlan(anchorKey, excludedCoreTitles)?.let { return Result.success(it) }
+            peekCachedSessionPlan(anchorKey, excludedCoreTitles, rejectedIdentityKeys, normRejectedArtists)
+                ?.let { return Result.success(it) }
         }
 
         val round = roundCounter.incrementAndGet()
@@ -123,8 +137,9 @@ class SmartShuffleAiService {
             .distinctBy { it.stableId }
             .take(5)
             .mapNotNull { t ->
-                val tTitle = OnlineStreamRepository.cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
-                val tArtist = OnlineStreamRepository.cleanRawArtist(t.artist)
+                val parsed = MetadataParser.parse(t)
+                val tTitle = parsed.trueTitle.ifBlank { t.title.trim() }
+                val tArtist = parsed.trueArtist
                 if (tTitle.isBlank()) null
                 else if (tArtist.isNotBlank()) "- $tTitle by $tArtist"
                 else "- $tTitle"
@@ -140,8 +155,10 @@ class SmartShuffleAiService {
             appendLine()
             appendLine("Primary Anchor Song (Do NOT drift away from this vibe):")
             appendLine("- Title: $cleanTitle")
-            appendLine("- Artist: ${cleanArtist.ifBlank { "Unknown" }}")
-            if (seedTrack.album.isNotBlank()) {
+            if (cleanArtist.isNotBlank()) {
+                appendLine("- Artist: $cleanArtist")
+            }
+            if (seedTrack.album.isNotBlank() && !OnlineStreamRepository.isGenericAlbumLabel(seedTrack.album)) {
                 appendLine("- Album/Context: ${seedTrack.album}")
             }
             if (genreEraProfile.genreLabel.isNotBlank() || genreEraProfile.eraLabel.isNotBlank()) {
@@ -152,6 +169,15 @@ class SmartShuffleAiService {
                 appendLine("Playlist Context Tracks (keep the radio cohesive with this playlist's overall sound):")
                 appendLine(playlistContextLines)
             }
+            if (boostedArtists.isNotEmpty()) {
+                appendLine("- Listener Liked (+) Artists to favor more: ${boostedArtists.distinct().take(6).joinToString(", ")}")
+            }
+            if (rejectedArtists.isNotEmpty()) {
+                appendLine("- Listener Disliked/Skipped Artists to AVOID: ${rejectedArtists.distinct().take(8).joinToString(", ")}")
+            }
+            if (rejectedGenres.isNotEmpty()) {
+                appendLine("- Listener Disliked/Skipped Sub-genres to AVOID: ${rejectedGenres.distinct().take(6).joinToString(", ")}")
+            }
             if (activeAnchorKey == anchorKey && activeDetectedLanguage != null && activeDetectedGenre != null && useCachedPoolIfAvailable) {
                 appendLine("- Locked Session Language: $activeDetectedLanguage")
                 appendLine("- Locked Session Genre & Mood: $activeDetectedGenre")
@@ -160,7 +186,7 @@ class SmartShuffleAiService {
             appendLine()
             appendLine("Strict Spotify Smart Shuffle Rules:")
             appendLine("1. Accurately identify detectedLanguage (primary vocal language of the anchor song, e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental) and detectedGenre (specific subgenre + mood/tempo + musical era, e.g., '90s Indonesian Slow Rock', 'Indonesian Acoustic Pop Ballad', 'Modern R&B Soul').")
-            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, musical era/decade (e.g., 90s Indo Slow Rock -> another classic popular Indo Slow Rock), mood, energy level, and vocal style.")
+            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, musical era/decade, mood, energy level, and vocal style.")
             appendLine("3. Order the 8 recommendations from closest immediate Spotify Song Radio matches (#1-#4: iconic artists & tracks fans of the anchor song play right next to it) to fresh-but-cohesive neighbors (#5-#8), across varied artists (max 2 songs by the anchor artist).")
             appendLine("4. Use exact, clean official studio song titles & artist names so live music search finds the real studio audio cleanly. Avoid mashups, slowed/reverb edits, nightcore, DJ remixes, or karaoke unless the anchor song itself is one.")
             appendLine("5. NEVER include the anchor song, live/acoustic duplicates of excluded tracks, or anything from the Excluded list below.")
@@ -182,16 +208,20 @@ class SmartShuffleAiService {
             val parsed = parseSmartShuffleAiJson(rawJson)
                 ?: return Result.failure(IllegalStateException("Unable to parse Gemini AI Smart Shuffle recommendations."))
 
-            val cleanNormTitle = OnlineStreamRepository.normalizeTitleForDuplicate(seedTrack.title)
+            val cleanNormTitle = OnlineStreamRepository.normalizeTitleForDuplicate(cleanTitle)
             val filteredRecs = parsed.recommendations.filter { rec ->
                 val normTitle = OnlineStreamRepository.normalizeTitleForDuplicate(rec.title)
-                val coreTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val coreTitle = MetadataParser.cleanRawTitle(rec.title).lowercase().trim()
+                val recIdKey = MetadataParser.buildIdentityKey(rec.artist, rec.title)
+                val recArtistNorm = MetadataParser.normalize(rec.artist)
                 val blockedBollywood = !allowIndianBollywood &&
                     OnlineStreamRepository.isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")
                 normTitle.isNotBlank() &&
                     normTitle != cleanNormTitle &&
                     coreTitle !in excludedCoreTitles &&
                     normTitle !in excludedCoreTitles &&
+                    recIdKey !in rejectedIdentityKeys &&
+                    (recArtistNorm.isBlank() || recArtistNorm !in normRejectedArtists) &&
                     !blockedBollywood
             }
 

@@ -33,10 +33,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Search
@@ -60,10 +65,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -72,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +105,9 @@ import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsSyncHint
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.FormatSpecBadge
+import com.example.ui.displayArtist
+import com.example.ui.displaySubtitle
+import com.example.ui.displayTitle
 import com.example.ui.formatDurationClock
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
@@ -104,6 +115,7 @@ import com.example.ui.theme.LocalEnbeesAccents
 import com.example.viewmodel.EqUiState
 import com.example.viewmodel.LyricsUiStatus
 import com.example.viewmodel.PlaybackRepeatMode
+import com.example.viewmodel.PlaybackShuffleMode
 import com.example.viewmodel.PlayerUiState
 
 @Composable
@@ -138,7 +150,10 @@ fun PlayerScreen(
     isAiSyncingLyrics: Boolean = false,
     onAiResyncLyrics: (TrackEntity, LyricsSyncHint) -> Unit = { _, _ -> },
     onShiftLyricsTiming: (TrackEntity, Long) -> Unit = { _, _ -> },
-    onSuggestLyricsQuery: (TrackEntity) -> String = { it.title }
+    onSuggestLyricsQuery: (TrackEntity) -> String = { it.title },
+    onSelectQueueIndex: (Int) -> Unit = {},
+    onAcceptSmartRecommendation: (TrackEntity) -> Unit = {},
+    onRejectSmartRecommendation: (TrackEntity) -> Unit = {}
 ) {
     BackHandler { onClose() }
 
@@ -157,6 +172,7 @@ fun PlayerScreen(
     var showManualLyricsDialog by remember { mutableStateOf(false) }
     var showOnlineSearchDialog by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
 
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderDragPos by remember { mutableFloatStateOf(0f) }
@@ -389,17 +405,31 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val isCurrentSmartRec = track.stableId in playbackState.smartRecommendedIds
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isCurrentSmartRec) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = strings.smartShuffleRecBadge,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = track.displayTitle(),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${track.artist} • ${track.album}",
+                        text = track.displaySubtitle(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -467,15 +497,39 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val shuffleMode = playbackState.shuffleMode
+                val shuffleDesc = when (shuffleMode) {
+                    PlaybackShuffleMode.NORMAL -> strings.shuffleModeNormal
+                    PlaybackShuffleMode.REGULAR_SHUFFLE -> strings.shuffleModeRegular
+                    PlaybackShuffleMode.SMART_SHUFFLE -> strings.shuffleModeSmart
+                }
                 IconButton(
                     onClick = onToggleShuffle,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("now_playing_shuffle_cycle_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Acak",
-                        tint = if (playbackState.shuffleEnabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = shuffleDesc,
+                            tint = if (shuffleMode != PlaybackShuffleMode.NORMAL) {
+                                accents.goldAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        if (shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .align(Alignment.TopEnd)
+                            )
+                        }
+                    }
                 }
 
                 IconButton(
@@ -578,38 +632,92 @@ fun PlayerScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(strings.navPlaylists, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (!isOnlineTrack) {
-                    Surface(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onToggleSmartShuffle)
-                            .testTag("now_playing_smart_shuffle_button"),
-                        shape = RoundedCornerShape(50),
-                        color = if (smartShuffleEnabled) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (smartShuffleEnabled) accents.goldAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = strings.smartShuffleLabel,
-                                tint = if (smartShuffleEnabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = strings.smartShuffleLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (smartShuffleEnabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
+                val currentShuffleMode = playbackState.shuffleMode
+                val isSmartActive = currentShuffleMode == PlaybackShuffleMode.SMART_SHUFFLE
+                val isRegularActive = currentShuffleMode == PlaybackShuffleMode.REGULAR_SHUFFLE
+                val shuffleLabel = when (currentShuffleMode) {
+                    PlaybackShuffleMode.NORMAL -> strings.shuffleModeNormal
+                    PlaybackShuffleMode.REGULAR_SHUFFLE -> strings.shuffleModeRegular
+                    PlaybackShuffleMode.SMART_SHUFFLE -> strings.shuffleModeSmart
+                }
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onToggleShuffle)
+                        .testTag("now_playing_smart_shuffle_button"),
+                    shape = RoundedCornerShape(50),
+                    color = when {
+                        isSmartActive -> accents.hiResGoldBg
+                        isRegularActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        when {
+                            isSmartActive -> accents.goldAccent.copy(alpha = 0.85f)
+                            isRegularActive -> accents.goldAccent.copy(alpha = 0.5f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
                         }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSmartActive) Icons.Filled.AutoAwesome else Icons.Filled.Shuffle,
+                            contentDescription = shuffleLabel,
+                            tint = if (currentShuffleMode != PlaybackShuffleMode.NORMAL) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = shuffleLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (currentShuffleMode != PlaybackShuffleMode.NORMAL) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showQueueSheet = true }
+                        .testTag("now_playing_queue_button"),
+                    shape = RoundedCornerShape(50),
+                    color = if (playbackState.smartRecommendedIds.isNotEmpty()) {
+                        accents.hiResGoldBg
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (playbackState.smartRecommendedIds.isNotEmpty()) {
+                            accents.goldAccent.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                            contentDescription = strings.queueSheetTitle,
+                            tint = if (playbackState.smartRecommendedIds.isNotEmpty()) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${playbackState.queue.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (playbackState.smartRecommendedIds.isNotEmpty()) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
                 }
                 if (isOnlineTrack && onDownloadTrack != null) {
@@ -828,6 +936,206 @@ fun PlayerScreen(
                 TextButton(onClick = { showSleepTimerDialog = false }) { Text("Tutup") }
             }
         )
+    }
+
+    if (showQueueSheet) {
+        ActiveQueueBottomSheet(
+            queue = playbackState.queue,
+            currentIndex = playbackState.currentIndex,
+            smartRecommendedIds = playbackState.smartRecommendedIds,
+            shuffleMode = playbackState.shuffleMode,
+            onSelectIndex = { idx ->
+                onSelectQueueIndex(idx)
+                showQueueSheet = false
+            },
+            onAcceptRecommendation = onAcceptSmartRecommendation,
+            onRejectRecommendation = onRejectSmartRecommendation,
+            onDismiss = { showQueueSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActiveQueueBottomSheet(
+    queue: List<TrackEntity>,
+    currentIndex: Int,
+    smartRecommendedIds: Set<String>,
+    shuffleMode: PlaybackShuffleMode,
+    onSelectIndex: (Int) -> Unit,
+    onAcceptRecommendation: (TrackEntity) -> Unit,
+    onRejectRecommendation: (TrackEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.queueSheetTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val modeLabel = when (shuffleMode) {
+                        PlaybackShuffleMode.NORMAL -> strings.shuffleModeNormal
+                        PlaybackShuffleMode.REGULAR_SHUFFLE -> strings.shuffleModeRegular
+                        PlaybackShuffleMode.SMART_SHUFFLE -> "${strings.shuffleModeSmart} ✨ (3:1)"
+                    }
+                    Text(
+                        text = "${queue.size} • $modeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(strings.close, color = accents.goldAccent)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(queue, key = { idx, item -> "${item.stableId}_$idx" }) { index, item ->
+                    val isCurrent = index == currentIndex
+                    val isSmartRec = item.stableId in smartRecommendedIds
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectIndex(index) }
+                            .testTag("queue_item_$index"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            isSmartRec -> accents.hiResGoldBg.copy(alpha = 0.55f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            width = if (isCurrent || isSmartRec) 0.9.dp else 0.5.dp,
+                            color = when {
+                                isCurrent -> accents.goldAccent
+                                isSmartRec -> accents.goldAccent.copy(alpha = 0.55f)
+                                else -> accents.cardBorder
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                AlbumArtImage(
+                                    track = item,
+                                    modifier = Modifier.size(44.dp),
+                                    cornerRadius = 10.dp
+                                )
+                                if (isCurrent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.6f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.GraphicEq,
+                                            contentDescription = null,
+                                            tint = accents.goldAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isSmartRec) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = strings.smartShuffleRecBadge,
+                                            tint = accents.goldAccent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = item.displayTitle(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isCurrent) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = if (isSmartRec) {
+                                        "${item.displayArtist()} • ${strings.smartShuffleRecBadge}"
+                                    } else {
+                                        item.displayArtist()
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isSmartRec) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (isSmartRec) {
+                                IconButton(
+                                    onClick = { onAcceptRecommendation(item) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("queue_accept_rec_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = strings.smartShuffleSaveAction,
+                                        tint = accents.goldAccent
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRejectRecommendation(item) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("queue_reject_rec_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Remove,
+                                        contentDescription = strings.smartShuffleRejectAction,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1,7 +1,28 @@
 package com.example.ui
 
 import com.example.data.local.TrackEntity
+import com.example.repository.MetadataParser
 import java.util.Locale
+
+fun TrackEntity.displayTitle(): String = MetadataParser.displayTitle(this)
+
+fun TrackEntity.displayArtist(): String = MetadataParser.displayArtist(this)
+
+fun TrackEntity.displaySubtitle(): String {
+    val cleanArtist = displayArtist()
+    val cleanAlbum = album.trim()
+    val genericAlbums = setOf(
+        "", "youtube", "audius", "soundcloud", "hearthis", "hearthis.at",
+        "ccmixter", "internet archive", "jiosaavn", "bandcamp",
+        "musik online", "online", "koleksi pilihan", "enbees music",
+        "single", "unknown", "unknown album"
+    )
+    return if (cleanAlbum.lowercase(Locale.ROOT) in genericAlbums) {
+        cleanArtist
+    } else {
+        "$cleanArtist • $cleanAlbum"
+    }
+}
 
 fun formatDurationClock(ms: Long): String {
     val totalSec = (ms.coerceAtLeast(0L)) / 1000L

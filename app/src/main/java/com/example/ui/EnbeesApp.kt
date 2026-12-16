@@ -669,7 +669,7 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                         onSkipNext = viewModel::skipNext,
                         onSkipPrevious = viewModel::skipPrevious,
                         onSeekTo = viewModel::seekTo,
-                        onToggleShuffle = viewModel::toggleShuffle,
+                        onToggleShuffle = viewModel::cycleShuffleMode,
                         onCycleRepeat = viewModel::cycleRepeatMode,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onAddToPlaylist = { trackForPlaylistDialog = it },
@@ -692,7 +692,10 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                         isAiSyncingLyrics = isAiSyncingLyrics,
                         onAiResyncLyrics = viewModel::aiResyncLyrics,
                         onShiftLyricsTiming = viewModel::shiftLyricsTiming,
-                        onSuggestLyricsQuery = viewModel::suggestLyricsSearchQuery
+                        onSuggestLyricsQuery = viewModel::suggestLyricsSearchQuery,
+                        onSelectQueueIndex = viewModel::seekToQueueIndex,
+                        onAcceptSmartRecommendation = viewModel::acceptSmartRecommendation,
+                        onRejectSmartRecommendation = viewModel::rejectSmartRecommendation
                     )
                 }
             }

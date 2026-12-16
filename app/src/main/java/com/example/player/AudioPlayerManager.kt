@@ -67,6 +67,18 @@ enum class RepeatModeOption {
     ONE
 }
 
+enum class ShuffleModeOption {
+    NORMAL,
+    REGULAR_SHUFFLE,
+    SMART_SHUFFLE;
+
+    fun next(): ShuffleModeOption = when (this) {
+        NORMAL -> REGULAR_SHUFFLE
+        REGULAR_SHUFFLE -> SMART_SHUFFLE
+        SMART_SHUFFLE -> NORMAL
+    }
+}
+
 object PowerDataSaverConfig {
     @Volatile
     var isPowerDataSaverEnabled: Boolean = false
@@ -210,6 +222,8 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
+    val shuffleMode: ShuffleModeOption = ShuffleModeOption.NORMAL,
+    val smartRecommendedIds: Set<String> = emptySet(),
     val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
     val sessionListenedMs: Long = 0L,
     val sleepTimerRemainingMs: Long? = null,
@@ -227,7 +241,8 @@ class AudioPlayerManager(
     private val onQueueEnded: (TrackEntity) -> Unit = {},
     private val isSmartShuffleEnabled: () -> Boolean = { true },
     private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false },
-    private val onTrackReadyForPrefetch: (TrackEntity) -> Unit = {}
+    private val onTrackReadyForPrefetch: (TrackEntity) -> Unit = {},
+    private val onManualSkipNext: (track: TrackEntity, positionMs: Long, isSmartRecommendation: Boolean) -> Unit = { _, _, _ -> }
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -335,7 +350,16 @@ class AudioPlayerManager(
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            _state.value = _state.value.copy(shuffleEnabled = shuffleModeEnabled)
+            val currentMode = _state.value.shuffleMode
+            val nextMode = when {
+                currentMode == ShuffleModeOption.SMART_SHUFFLE && isSmartShuffleEnabled() -> ShuffleModeOption.SMART_SHUFFLE
+                shuffleModeEnabled -> ShuffleModeOption.REGULAR_SHUFFLE
+                else -> ShuffleModeOption.NORMAL
+            }
+            _state.value = _state.value.copy(
+                shuffleEnabled = nextMode != ShuffleModeOption.NORMAL,
+                shuffleMode = nextMode
+            )
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -396,7 +420,13 @@ class AudioPlayerManager(
             return
         }
 
-        val reconstructedQueue = (0 until count).map { i -> mediaController.getMediaItemAt(i).toTrackEntity() }
+        val reconstructedItems = (0 until count).map { i -> mediaController.getMediaItemAt(i) }
+        val reconstructedQueue = reconstructedItems.map { it.toTrackEntity() }
+        val reconstructedSmartIds = reconstructedItems.mapNotNullTo(HashSet()) { item ->
+            if (item.mediaMetadata.extras?.getBoolean(EXTRA_IS_SMART_RECOMMENDATION, false) == true) {
+                item.mediaId.takeIf { it.isNotBlank() }
+            } else null
+        }
         queueTracks = reconstructedQueue
         val idx = mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
         val current = reconstructedQueue[idx]
@@ -404,6 +434,11 @@ class AudioPlayerManager(
         val isBuffering = mediaController.playbackState == Player.STATE_BUFFERING
         val pos = mediaController.currentPosition.coerceAtLeast(0L)
         val dur = mediaController.duration.takeIf { it > 0 } ?: current.durationMs
+        val inferredMode = when {
+            isSmartShuffleEnabled() -> ShuffleModeOption.SMART_SHUFFLE
+            mediaController.shuffleModeEnabled -> ShuffleModeOption.REGULAR_SHUFFLE
+            else -> ShuffleModeOption.NORMAL
+        }
 
         lastStartedStableId = current.stableId
         lastTickTimeMs = System.currentTimeMillis()
@@ -415,7 +450,9 @@ class AudioPlayerManager(
             isBuffering = isBuffering,
             positionMs = pos,
             durationMs = dur,
-            shuffleEnabled = mediaController.shuffleModeEnabled,
+            shuffleEnabled = inferredMode != ShuffleModeOption.NORMAL,
+            shuffleMode = inferredMode,
+            smartRecommendedIds = reconstructedSmartIds,
             repeatMode = mediaController.repeatMode.toRepeatModeOption()
         )
 
@@ -448,9 +485,14 @@ class AudioPlayerManager(
         controller = null
     }
 
-    fun playQueue(tracks: List<TrackEntity>, startIndex: Int = 0) {
+    fun playQueue(
+        tracks: List<TrackEntity>,
+        startIndex: Int = 0,
+        smartRecommendedIds: Set<String> = emptySet(),
+        shuffleMode: ShuffleModeOption = _state.value.shuffleMode
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post { playQueue(tracks, startIndex) }
+            Handler(Looper.getMainLooper()).post { playQueue(tracks, startIndex, smartRecommendedIds, shuffleMode) }
             return
         }
         if (tracks.isEmpty()) return
@@ -466,6 +508,9 @@ class AudioPlayerManager(
                 currentIndex = safeIndex,
                 durationMs = targetTrack.durationMs,
                 positionMs = 0L,
+                smartRecommendedIds = smartRecommendedIds,
+                shuffleMode = shuffleMode,
+                shuffleEnabled = shuffleMode != ShuffleModeOption.NORMAL,
                 isSelfHealing = false,
                 errorMessage = null
             )
@@ -481,7 +526,12 @@ class AudioPlayerManager(
 
             controller?.let { c ->
                 c.volume = 1.0f
-                c.setMediaItems(tracks.map { it.toMediaItem() }, safeIndex, 0L)
+                c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
+                c.setMediaItems(
+                    tracks.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
+                    safeIndex,
+                    0L
+                )
                 c.prepare()
                 c.play()
                 startProgressLoop()
@@ -491,6 +541,108 @@ class AudioPlayerManager(
             _state.value = _state.value.copy(
                 errorMessage = "Unable to start audio: ${t.localizedMessage ?: "Player error"}"
             )
+        }
+    }
+
+    fun setShuffleModeOption(mode: ShuffleModeOption) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { setShuffleModeOption(mode) }
+            return
+        }
+        _state.value = _state.value.copy(
+            shuffleMode = mode,
+            shuffleEnabled = mode != ShuffleModeOption.NORMAL
+        )
+        controller?.shuffleModeEnabled = (mode == ShuffleModeOption.REGULAR_SHUFFLE)
+    }
+
+    fun syncQueuePreservingCurrent(
+        newQueue: List<TrackEntity>,
+        smartRecommendedIds: Set<String>,
+        shuffleMode: ShuffleModeOption
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post {
+                syncQueuePreservingCurrent(newQueue, smartRecommendedIds, shuffleMode)
+            }
+            return
+        }
+        if (newQueue.isEmpty()) return
+        val current = _state.value.currentTrack
+        val newCurrIdx = if (current != null) {
+            newQueue.indexOfFirst { it.stableId == current.stableId || it.uriString == current.uriString }
+        } else 0
+
+        if (current == null || newCurrIdx < 0) {
+            playQueue(newQueue, 0, smartRecommendedIds, shuffleMode)
+            return
+        }
+
+        queueTracks = newQueue
+        val c = controller
+        if (c == null || c.mediaItemCount == 0) {
+            _state.value = _state.value.copy(
+                queue = newQueue,
+                currentIndex = newCurrIdx,
+                smartRecommendedIds = smartRecommendedIds,
+                shuffleMode = shuffleMode,
+                shuffleEnabled = shuffleMode != ShuffleModeOption.NORMAL
+            )
+            return
+        }
+
+        c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
+        val currCtrlIdx = c.currentMediaItemIndex.coerceIn(0, (c.mediaItemCount - 1).coerceAtLeast(0))
+        val currItem = c.getMediaItemAt(currCtrlIdx)
+        val currentStillMatches = currItem.mediaId == current.stableId
+
+        if (!currentStillMatches) {
+            val pos = c.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = c.isPlaying || c.playWhenReady
+            c.setMediaItems(
+                newQueue.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
+                newCurrIdx,
+                pos
+            )
+            c.prepare()
+            if (wasPlaying) c.play()
+        } else {
+            for (i in c.mediaItemCount - 1 downTo currCtrlIdx + 1) {
+                c.removeMediaItem(i)
+            }
+            for (i in currCtrlIdx - 1 downTo 0) {
+                c.removeMediaItem(i)
+            }
+            val before = newQueue.take(newCurrIdx)
+            if (before.isNotEmpty()) {
+                c.addMediaItems(0, before.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
+            }
+            val after = newQueue.drop(newCurrIdx + 1)
+            if (after.isNotEmpty()) {
+                c.addMediaItems(after.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
+            }
+        }
+
+        _state.value = _state.value.copy(
+            queue = newQueue,
+            currentIndex = c.currentMediaItemIndex.takeIf { it in newQueue.indices } ?: newCurrIdx,
+            smartRecommendedIds = smartRecommendedIds,
+            shuffleMode = shuffleMode,
+            shuffleEnabled = shuffleMode != ShuffleModeOption.NORMAL
+        )
+    }
+
+    fun markSmartRecommendationSaved(stableId: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { markSmartRecommendationSaved(stableId) }
+            return
+        }
+        val updatedIds = _state.value.smartRecommendedIds - stableId
+        _state.value = _state.value.copy(smartRecommendedIds = updatedIds)
+        val c = controller ?: return
+        val idx = queueTracks.indexOfFirst { it.stableId == stableId }
+        if (idx in 0 until c.mediaItemCount && idx != c.currentMediaItemIndex) {
+            c.replaceMediaItem(idx, queueTracks[idx].toMediaItem(isSmartRecommendation = false))
         }
     }
 
@@ -555,10 +707,15 @@ class AudioPlayerManager(
 
     fun skipNext() {
         val c = controller ?: return
+        val currentTrack = _state.value.currentTrack
+        val posMs = c.currentPosition.coerceAtLeast(0L)
+        if (currentTrack != null) {
+            val isSmartRec = currentTrack.stableId in _state.value.smartRecommendedIds
+            onManualSkipNext(currentTrack, posMs, isSmartRec)
+        }
         if (c.hasNextMediaItem()) {
             c.seekToNextMediaItem()
         } else {
-            val currentTrack = _state.value.currentTrack
             if (currentTrack != null && c.repeatMode == Player.REPEAT_MODE_OFF &&
                 (currentTrack.isOnlineStream || isSmartShuffleEnabled())
             ) {
@@ -581,9 +738,34 @@ class AudioPlayerManager(
         }
     }
 
-    fun toggleShuffle() {
+    fun seekToQueueIndex(index: Int) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { seekToQueueIndex(index) }
+            return
+        }
+        if (index !in queueTracks.indices) return
         val c = controller ?: return
-        c.shuffleModeEnabled = !c.shuffleModeEnabled
+        val targetTrack = queueTracks[index]
+        notifiedQueueEndForStableId = null
+        lastReadyPrefetchStableId = null
+        _state.value = _state.value.copy(
+            currentTrack = targetTrack,
+            currentIndex = index,
+            positionMs = 0L,
+            durationMs = targetTrack.durationMs,
+            isSelfHealing = false,
+            errorMessage = null
+        )
+        if (index < c.mediaItemCount) {
+            c.seekTo(index, 0L)
+            c.prepare()
+            c.play()
+        }
+    }
+
+    fun toggleShuffle() {
+        val next = _state.value.shuffleMode.next()
+        setShuffleModeOption(next)
     }
 
     fun cycleRepeatMode() {
@@ -642,9 +824,9 @@ class AudioPlayerManager(
         appendSmartShuffleTrackIfMissing(resolved)
     }
 
-    fun appendSmartShuffleTrackIfMissing(track: TrackEntity) {
+    fun appendSmartShuffleTrackIfMissing(track: TrackEntity, isSmartRecommendation: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post { appendSmartShuffleTrackIfMissing(track) }
+            Handler(Looper.getMainLooper()).post { appendSmartShuffleTrackIfMissing(track, isSmartRecommendation) }
             return
         }
         if (track.uriString.isBlank()) return
@@ -652,15 +834,24 @@ class AudioPlayerManager(
                 it.stableId == track.stableId || it.uriString == track.uriString || isSameCoreSong(it, track)
             }
         ) return
+        val newSmartIds = if (isSmartRecommendation) {
+            _state.value.smartRecommendedIds + track.stableId
+        } else {
+            _state.value.smartRecommendedIds
+        }
         queueTracks = queueTracks + track
-        _state.value = _state.value.copy(queue = queueTracks)
-        controller?.addMediaItem(track.toMediaItem())
+        _state.value = _state.value.copy(queue = queueTracks, smartRecommendedIds = newSmartIds)
+        controller?.addMediaItem(track.toMediaItem(isSmartRecommendation = isSmartRecommendation))
     }
 
-    fun replaceOrAppendNextPrebufferedTrack(currentTrackStableId: String, nextTrack: TrackEntity) {
+    fun replaceOrAppendNextPrebufferedTrack(
+        currentTrackStableId: String,
+        nextTrack: TrackEntity,
+        isSmartRecommendation: Boolean = false
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post {
-                replaceOrAppendNextPrebufferedTrack(currentTrackStableId, nextTrack)
+                replaceOrAppendNextPrebufferedTrack(currentTrackStableId, nextTrack, isSmartRecommendation)
             }
             return
         }
@@ -678,12 +869,14 @@ class AudioPlayerManager(
             val existingNext = queueTracks[nextIdx]
             if (existingNext.stableId == nextTrack.stableId || isSameCoreSong(existingNext, nextTrack)) {
                 val updatedQueue = queueTracks.toMutableList().also { it[nextIdx] = nextTrack }
+                val keepSmart = isSmartRecommendation || (existingNext.stableId in _state.value.smartRecommendedIds)
+                val updatedIds = if (keepSmart) _state.value.smartRecommendedIds + nextTrack.stableId else _state.value.smartRecommendedIds
                 queueTracks = updatedQueue
-                _state.value = _state.value.copy(queue = updatedQueue)
+                _state.value = _state.value.copy(queue = updatedQueue, smartRecommendedIds = updatedIds)
                 if (nextIdx < c.mediaItemCount) {
                     val existingItemUri = c.getMediaItemAt(nextIdx).localConfiguration?.uri?.toString()
                     if (existingItemUri != nextTrack.uriString) {
-                        c.replaceMediaItem(nextIdx, nextTrack.toMediaItem())
+                        c.replaceMediaItem(nextIdx, nextTrack.toMediaItem(isSmartRecommendation = keepSmart))
                     }
                 }
             }
@@ -695,14 +888,25 @@ class AudioPlayerManager(
             }
         ) return
 
+        val updatedIds = if (isSmartRecommendation) {
+            _state.value.smartRecommendedIds + nextTrack.stableId
+        } else {
+            _state.value.smartRecommendedIds
+        }
         queueTracks = queueTracks + nextTrack
-        _state.value = _state.value.copy(queue = queueTracks)
-        c.addMediaItem(nextTrack.toMediaItem())
+        _state.value = _state.value.copy(queue = queueTracks, smartRecommendedIds = updatedIds)
+        c.addMediaItem(nextTrack.toMediaItem(isSmartRecommendation = isSmartRecommendation))
     }
 
     fun removeTrackFromQueue(uriString: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { removeTrackFromQueue(uriString) }
+            return
+        }
         val idx = queueTracks.indexOfFirst { it.uriString == uriString || it.stableId == uriString }
         if (idx < 0) return
+        val removedStableId = queueTracks[idx].stableId
+        val newSmartIds = _state.value.smartRecommendedIds - removedStableId - uriString
         val newQueue = queueTracks.filterNot { it.uriString == uriString || it.stableId == uriString }
         queueTracks = newQueue
         val c = controller
@@ -713,6 +917,7 @@ class AudioPlayerManager(
                 queue = emptyList(),
                 currentTrack = null,
                 currentIndex = -1,
+                smartRecommendedIds = emptySet(),
                 isPlaying = false,
                 positionMs = 0L,
                 durationMs = 0L
@@ -728,12 +933,17 @@ class AudioPlayerManager(
                 queue = newQueue,
                 currentTrack = nextTrack,
                 currentIndex = nextIdx,
+                smartRecommendedIds = newSmartIds,
                 durationMs = nextTrack.durationMs,
                 positionMs = 0L
             )
         } else {
             val newCurrIdx = newQueue.indexOfFirst { it.stableId == _state.value.currentTrack?.stableId }
-            _state.value = _state.value.copy(queue = newQueue, currentIndex = newCurrIdx)
+            _state.value = _state.value.copy(
+                queue = newQueue,
+                currentIndex = newCurrIdx,
+                smartRecommendedIds = newSmartIds
+            )
         }
     }
 
@@ -802,7 +1012,8 @@ class AudioPlayerManager(
         }
     }
 
-    private fun TrackEntity.toMediaItem(): MediaItem = buildMediaItemForTrack(this)
+    private fun TrackEntity.toMediaItem(isSmartRecommendation: Boolean = false): MediaItem =
+        buildMediaItemForTrack(this, isSmartRecommendation)
 
     private fun MediaItem.toTrackEntity(): TrackEntity {
         val extras = mediaMetadata.extras
@@ -863,6 +1074,7 @@ class AudioPlayerManager(
         private const val EXTRA_DATE_ADDED_SEC = "enbees_added"
         private const val EXTRA_IS_FAVORITE = "enbees_fav"
         private const val EXTRA_IS_IMPORTED_SAF = "enbees_saf"
+        private const val EXTRA_IS_SMART_RECOMMENDATION = "enbees_smart_rec"
 
         fun shouldTriggerAutoAdvanceOnEnded(
             durationMs: Long,
@@ -876,7 +1088,7 @@ class AudioPlayerManager(
             return currentPositionMs >= thresholdMs
         }
 
-        fun buildMediaItemForTrack(track: TrackEntity): MediaItem {
+        fun buildMediaItemForTrack(track: TrackEntity, isSmartRecommendation: Boolean = false): MediaItem {
             val artworkBytes = AlbumArtResolver.peekMemory(track.uriString) ?: AlbumArtResolver.peekMemory(track.stableId)
             val artworkUri = when {
                 track.filePath.startsWith("http", ignoreCase = true) -> Uri.parse(track.filePath)
@@ -907,6 +1119,7 @@ class AudioPlayerManager(
                 putLong(EXTRA_DATE_ADDED_SEC, track.dateAddedSec)
                 putBoolean(EXTRA_IS_FAVORITE, track.isFavorite)
                 putBoolean(EXTRA_IS_IMPORTED_SAF, track.isImportedSaf)
+                putBoolean(EXTRA_IS_SMART_RECOMMENDATION, isSmartRecommendation)
             }
 
             val metadata = MediaMetadata.Builder()
