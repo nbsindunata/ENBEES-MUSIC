@@ -1,23 +1,33 @@
 package com.example.data.online
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.example.data.local.TrackEntity
 import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.AudioInspector
 import com.example.player.AudioPlayerManager
+import com.example.player.BackupStreamRegistry
 import com.example.player.PLAYBACK_HTTP_USER_AGENT
 import com.example.player.StreamHeadersRegistry
 import com.example.repository.OnlineStreamRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -27,6 +37,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -63,54 +74,154 @@ class OnlineTrackDownloader(
         track: TrackEntity,
         onProgress: (Int) -> Unit
     ): Result<DownloadedTrackResult> = withContext(Dispatchers.IO) {
+        ensureDownloadNotificationChannel()
+        val notifId = ((track.stableId.hashCode() and 0x7FFFFFFF) % 100_000) + 4100
+        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(track.title)
+            .ifBlank { track.title.trim().ifBlank { "Enbees Track" } }
+        var lastNotifiedPct = -1
+
+        fun reportProgress(pct: Int) {
+            val clamped = pct.coerceIn(0, 100)
+            onProgress(clamped)
+            if (clamped != lastNotifiedPct && (clamped == 1 || clamped == 100 || clamped - lastNotifiedPct >= 5)) {
+                lastNotifiedPct = clamped
+                postDownloadProgressNotification(notifId, cleanTitle, clamped)
+            }
+        }
+
         try {
-            onProgress(1)
-            val resolved = onlineStreamRepository.resolveTrackForDownload(track).getOrElse { err ->
+            reportProgress(1)
+            val resolution = onlineStreamRepository.resolveDownloadCandidates(track).getOrElse { err ->
+                postDownloadFinishedNotification(notifId, cleanTitle, success = false, subtitle = err.localizedMessage)
                 return@withContext Result.failure(err)
             }
-            val streamUrl = resolved.uriString
-            if (!streamUrl.startsWith("http", ignoreCase = true)) {
-                return@withContext Result.failure(IllegalStateException("Stream URL is not downloadable."))
+
+            val initialCandidates = resolution.candidateStreams.filter {
+                it.uriString.startsWith("http", ignoreCase = true)
+            }
+            if (initialCandidates.isEmpty()) {
+                val err = IllegalStateException("Stream URL is not downloadable.")
+                postDownloadFinishedNotification(notifId, cleanTitle, success = false, subtitle = err.message)
+                return@withContext Result.failure(err)
             }
 
-            val isHls = AudioPlayerManager.isHlsMediaSource(streamUrl, resolved.mimeType)
-            if (isHls) {
-                return@withContext downloadHlsToMediaStore(
-                    originalTrack = track,
-                    resolvedTrack = resolved,
-                    playlistUrl = streamUrl,
-                    onProgress = onProgress
-                )
+            var lastError: Throwable? = null
+            val attemptedUrls = HashSet<String>()
+
+            suspend fun tryDownloadCandidate(candidate: TrackEntity): Result<DownloadedTrackResult> {
+                val url = candidate.uriString
+                if (!attemptedUrls.add(url)) {
+                    return Result.failure(IllegalStateException("Candidate URL already attempted"))
+                }
+                val isHls = AudioPlayerManager.isHlsMediaSource(url, candidate.mimeType)
+                return if (isHls) {
+                    downloadHlsToMediaStore(
+                        originalTrack = track,
+                        resolvedTrack = candidate,
+                        playlistUrl = url,
+                        onProgress = ::reportProgress
+                    )
+                } else {
+                    downloadProgressiveChunkedToMediaStore(
+                        originalTrack = track,
+                        resolvedTrack = candidate,
+                        streamUrl = url,
+                        onProgress = ::reportProgress
+                    )
+                }
             }
 
-            return@withContext downloadProgressiveToMediaStore(
-                originalTrack = track,
-                resolvedTrack = resolved,
-                streamUrl = streamUrl,
-                onProgress = onProgress
+            for (candidate in initialCandidates) {
+                currentCoroutineContext().ensureActive()
+                val attempt = tryDownloadCandidate(candidate)
+                if (attempt.isSuccess) {
+                    val result = attempt.getOrThrow()
+                    postDownloadFinishedNotification(
+                        notificationId = notifId,
+                        title = cleanTitle,
+                        success = true,
+                        subtitle = result.displayPath
+                    )
+                    return@withContext attempt
+                }
+                lastError = attempt.exceptionOrNull()
+                Log.w(TAG, "Download candidate failed (${candidate.formatLabel}), trying fallback: ${lastError?.message}")
+            }
+
+            // Force cross-strategy re-resolution (.m4a / alternate YouTube client / cross-platform mirror) if all initial streams failed (e.g. HTTP 403)
+            val healedTrack = onlineStreamRepository.healFailedOnlineTrack(
+                track = resolution.primaryTrack,
+                errorCode = 403,
+                errorMessage = lastError?.message ?: "HTTP 403 fallback"
+            ).getOrNull()
+
+            if (healedTrack != null && healedTrack.uriString.startsWith("http", ignoreCase = true)) {
+                val healedBackups = BackupStreamRegistry.peekAllBackupStreams(healedTrack.uriString)
+                    .filter { it.startsWith("http", ignoreCase = true) && !AudioPlayerManager.isHlsMediaSource(it) }
+                    .map { bUrl ->
+                        val isM4a = bUrl.contains("mp4", true) || bUrl.contains("itag=140", true) || bUrl.contains(".m4a", true)
+                        healedTrack.copy(
+                            uriString = bUrl,
+                            formatLabel = if (isM4a) "AAC" else healedTrack.formatLabel,
+                            mimeType = if (isM4a) "audio/mp4" else healedTrack.mimeType
+                        )
+                    }
+                val healedCandidates = (listOf(healedTrack) + healedBackups).distinctBy { it.uriString }
+                for (healedCand in healedCandidates) {
+                    currentCoroutineContext().ensureActive()
+                    val attempt = tryDownloadCandidate(healedCand)
+                    if (attempt.isSuccess) {
+                        val result = attempt.getOrThrow()
+                        postDownloadFinishedNotification(
+                            notificationId = notifId,
+                            title = cleanTitle,
+                            success = true,
+                            subtitle = result.displayPath
+                        )
+                        return@withContext attempt
+                    }
+                    lastError = attempt.exceptionOrNull()
+                }
+            }
+
+            val finalError = lastError ?: IllegalStateException("Download failed on all audio formats.")
+            postDownloadFinishedNotification(
+                notificationId = notifId,
+                title = cleanTitle,
+                success = false,
+                subtitle = finalError.localizedMessage
             )
-        } catch (ce: kotlinx.coroutines.CancellationException) {
+            Result.failure(finalError)
+        } catch (ce: CancellationException) {
+            NotificationManagerCompat.from(context).cancel(notifId)
             throw ce
         } catch (t: Throwable) {
             Log.e(TAG, "Download failed for ${track.title}: ${t.message}", t)
+            postDownloadFinishedNotification(notifId, cleanTitle, success = false, subtitle = t.localizedMessage)
             Result.failure(t)
         }
     }
 
-    private suspend fun downloadProgressiveToMediaStore(
+    private suspend fun downloadProgressiveChunkedToMediaStore(
         originalTrack: TrackEntity,
         resolvedTrack: TrackEntity,
         streamUrl: String,
         onProgress: (Int) -> Unit
     ): Result<DownloadedTrackResult> {
-        val request = buildAuthorizedRequest(streamUrl)
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                return Result.failure(IllegalStateException("HTTP ${response.code} while downloading audio"))
+        val firstRangeEnd = DOWNLOAD_CHUNK_SIZE_BYTES - 1L
+        val firstReq = buildAuthorizedRequest(streamUrl, rangeHeader = "bytes=0-$firstRangeEnd")
+
+        httpClient.newCall(firstReq).execute().use { firstResp ->
+            if (!firstResp.isSuccessful) {
+                return Result.failure(IllegalStateException("HTTP ${firstResp.code} while downloading audio"))
             }
-            val body = response.body ?: return Result.failure(IllegalStateException("Empty download response"))
-            val contentType = response.header("Content-Type")
-            val totalBytes = body.contentLength().coerceAtLeast(0L)
+            val firstBody = firstResp.body
+                ?: return Result.failure(IllegalStateException("Empty download response"))
+            val contentType = firstResp.header("Content-Type")
+            if (isNonAudioErrorContentType(contentType)) {
+                return Result.failure(IllegalStateException("Server returned non-audio content ($contentType)"))
+            }
+
             val meta = resolveAudioFormatMeta(streamUrl, contentType, resolvedTrack)
             val cleanArtist = cleanArtistForTag(originalTrack.artist.ifBlank { resolvedTrack.artist })
             val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(originalTrack.title)
@@ -128,27 +239,86 @@ class OnlineTrackDownloader(
             var bytesWritten = 0L
             var completedSuccessfully = false
             try {
-                sink.outputStream.use { out ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(16 * 1024)
+                if (firstResp.code == 206) {
+                    val totalFromRange = parseTotalBytesFromContentRange(firstResp.header("Content-Range")) ?: 0L
+                    sink.outputStream.use { out ->
                         var lastReportedPct = 1
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            out.write(buffer, 0, read)
-                            bytesWritten += read
-                            if (totalBytes > 0L) {
-                                val pct = ((bytesWritten * 98L) / totalBytes).toInt().coerceIn(2, 99)
+                        firstBody.byteStream().use { input ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                out.write(buf, 0, read)
+                                bytesWritten += read
+                                if (totalFromRange > 0L) {
+                                    val pct = ((bytesWritten * 98L) / totalFromRange).toInt().coerceIn(2, 99)
+                                    if (pct != lastReportedPct) {
+                                        lastReportedPct = pct
+                                        onProgress(pct)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (totalFromRange > bytesWritten) {
+                            val remainingChunks = computeByteRangeChunks(totalFromRange, DOWNLOAD_CHUNK_SIZE_BYTES)
+                                .filter { it.first >= bytesWritten }
+
+                            for (chunkRange in remainingChunks) {
+                                val startByte = maxOf(chunkRange.first, bytesWritten)
+                                if (startByte > chunkRange.last) continue
+                                val chunkBytes = fetchChunkWithRetry(streamUrl, startByte, chunkRange.last)
+                                out.write(chunkBytes)
+                                bytesWritten += chunkBytes.size
+                                val pct = ((bytesWritten * 98L) / totalFromRange).toInt().coerceIn(2, 99)
                                 if (pct != lastReportedPct) {
                                     lastReportedPct = pct
                                     onProgress(pct)
                                 }
                             }
+                        } else if (totalFromRange == 0L) {
+                            // Server responded 206 with Content-Range: bytes 0-.../* (unknown total)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val nextStart = bytesWritten
+                                val nextEnd = nextStart + DOWNLOAD_CHUNK_SIZE_BYTES - 1L
+                                val nextChunk = fetchOptionalNextChunk(streamUrl, nextStart, nextEnd) ?: break
+                                if (nextChunk.isEmpty()) break
+                                out.write(nextChunk)
+                                bytesWritten += nextChunk.size
+                                onProgress((lastReportedPct + 3).coerceAtMost(95).also { lastReportedPct = it })
+                                if (nextChunk.size < DOWNLOAD_CHUNK_SIZE_BYTES) break
+                            }
                         }
+                        out.flush()
                     }
-                    out.flush()
+                } else {
+                    // Server returned 200 OK ignoring Range header -> stream full response safely
+                    val totalBytes = firstBody.contentLength().coerceAtLeast(0L)
+                    sink.outputStream.use { out ->
+                        firstBody.byteStream().use { input ->
+                            val buffer = ByteArray(16 * 1024)
+                            var lastReportedPct = 1
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                out.write(buffer, 0, read)
+                                bytesWritten += read
+                                if (totalBytes > 0L) {
+                                    val pct = ((bytesWritten * 98L) / totalBytes).toInt().coerceIn(2, 99)
+                                    if (pct != lastReportedPct) {
+                                        lastReportedPct = pct
+                                        onProgress(pct)
+                                    }
+                                }
+                            }
+                        }
+                        out.flush()
+                    }
                 }
+
                 if (bytesWritten <= 0L) {
                     throw IllegalStateException("Downloaded audio file was empty.")
                 }
@@ -177,6 +347,63 @@ class OnlineTrackDownloader(
                 )
             )
         }
+    }
+
+    private suspend fun fetchChunkWithRetry(url: String, startByte: Long, endByte: Long): ByteArray {
+        var lastError: Throwable? = null
+        for (attempt in 1..MAX_CHUNK_RETRIES) {
+            currentCoroutineContext().ensureActive()
+            val req = buildAuthorizedRequest(url, rangeHeader = "bytes=$startByte-$endByte")
+            val attemptResult = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IOException("HTTP ${resp.code} on byte range $startByte-$endByte")
+                    }
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    if (bytes.isEmpty()) {
+                        throw IOException("Empty byte range $startByte-$endByte")
+                    }
+                    bytes
+                }
+            }
+            if (attemptResult.isSuccess) return attemptResult.getOrThrow()
+            lastError = attemptResult.exceptionOrNull()
+            if (attempt < MAX_CHUNK_RETRIES) {
+                delay(350L * attempt)
+            }
+        }
+        throw lastError ?: IOException("Chunk download failed after retries ($startByte-$endByte)")
+    }
+
+    private suspend fun fetchOptionalNextChunk(url: String, startByte: Long, endByte: Long): ByteArray? {
+        for (attempt in 1..MAX_CHUNK_RETRIES) {
+            currentCoroutineContext().ensureActive()
+            val req = buildAuthorizedRequest(url, rangeHeader = "bytes=$startByte-$endByte")
+            var hitEof = false
+            val res = runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 416) {
+                        hitEof = true
+                        return@use null
+                    }
+                    if (!resp.isSuccessful) {
+                        throw IOException("HTTP ${resp.code} on range $startByte-$endByte")
+                    }
+                    resp.body?.bytes()
+                }
+            }
+            if (hitEof) return null
+            if (res.isSuccess) return res.getOrNull()
+            if (attempt < MAX_CHUNK_RETRIES) delay(350L * attempt)
+            else throw (res.exceptionOrNull() ?: IOException("Failed chunk $startByte-$endByte"))
+        }
+        return null
+    }
+
+    private fun isNonAudioErrorContentType(contentType: String?): Boolean {
+        val ct = contentType.orEmpty().lowercase()
+        return listOf("text/html", "application/xhtml", "application/json", "text/xml", "application/xml")
+            .any { ct.contains(it) }
     }
 
     private suspend fun downloadHlsToMediaStore(
@@ -238,7 +465,7 @@ class OnlineTrackDownloader(
                 val totalCount = allUrls.size.coerceAtLeast(1)
                 allUrls.forEachIndexed { idx, segUrl ->
                     currentCoroutineContext().ensureActive()
-                    val segBytes = fetchBytes(segUrl)
+                    val segBytes = fetchBytesWithRetry(segUrl)
                         ?: throw IllegalStateException("Failed downloading HLS audio segment ${idx + 1}/$totalCount")
                     out.write(segBytes)
                     bytesWritten += segBytes.size
@@ -326,6 +553,68 @@ class OnlineTrackDownloader(
         }
     }
 
+    private fun ensureDownloadNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (nm.getNotificationChannel(DOWNLOAD_NOTIFICATION_CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    DOWNLOAD_NOTIFICATION_CHANNEL_ID,
+                    "Unduhan Audio",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Progres unduhan lagu Enbees Music"
+                    setSound(null, null)
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+        return true
+    }
+
+    private fun postDownloadProgressNotification(notificationId: Int, title: String, progressPct: Int) {
+        if (!canPostNotifications()) return
+        runCatching {
+            val builder = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText("Mengunduh audio ($progressPct%)")
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setProgress(100, progressPct.coerceIn(0, 100), progressPct <= 1)
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        }
+    }
+
+    private fun postDownloadFinishedNotification(
+        notificationId: Int,
+        title: String,
+        success: Boolean,
+        subtitle: String?
+    ) {
+        if (!canPostNotifications()) return
+        runCatching {
+            val icon = if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
+            val statusTitle = if (success) "Unduhan Selesai: $title" else "Unduhan Gagal: $title"
+            val builder = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(icon)
+                .setContentTitle(statusTitle)
+                .setContentText(subtitle?.takeIf { it.isNotBlank() } ?: if (success) "Tersimpan di Music/$ENBEES_MUSIC_FOLDER" else "Coba ulangi unduhan")
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setProgress(0, 0, false)
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        }
+    }
+
     private fun resolveMediaPlaylist(baseUrl: String, text: String): Pair<String, String>? {
         val lines = text.lines().map { it.trim() }
         val hasSegments = lines.any { it.isNotEmpty() && !it.startsWith("#") && !it.contains(".m3u8", ignoreCase = true) }
@@ -354,12 +643,26 @@ class OnlineTrackDownloader(
         }.getOrNull()
     }
 
-    private fun buildAuthorizedRequest(url: String): Request {
+    private suspend fun fetchBytesWithRetry(url: String): ByteArray? {
+        for (attempt in 1..MAX_CHUNK_RETRIES) {
+            currentCoroutineContext().ensureActive()
+            val bytes = fetchBytes(url)
+            if (bytes != null) return bytes
+            if (attempt < MAX_CHUNK_RETRIES) delay(300L * attempt)
+        }
+        return null
+    }
+
+    private fun buildAuthorizedRequest(url: String, rangeHeader: String? = null): Request {
         val ua = StreamHeadersRegistry.getUserAgent(url).ifBlank { PLAYBACK_HTTP_USER_AGENT }
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", ua)
             .header("Accept", "*/*")
+            .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+        if (!rangeHeader.isNullOrBlank()) {
+            builder.header("Range", rangeHeader)
+        }
         StreamHeadersRegistry.getReferer(url)?.let { builder.header("Referer", it) }
         StreamHeadersRegistry.getOrigin(url)?.let { builder.header("Origin", it) }
         StreamHeadersRegistry.getCookie(url)?.let { builder.header("Cookie", it) }
@@ -540,9 +843,34 @@ class OnlineTrackDownloader(
     companion object {
         private const val TAG = "OnlineTrackDownloader"
         const val ENBEES_MUSIC_FOLDER = "Enbees Music"
+        const val DOWNLOAD_CHUNK_SIZE_BYTES = 512L * 1024L
+        const val MAX_CHUNK_RETRIES = 3
+        const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "enbees_downloads"
 
         private val ILLEGAL_FILENAME_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]+""")
         private val MULTISPACE = Regex("""\s+""")
+
+        fun computeByteRangeChunks(
+            totalBytes: Long,
+            chunkSizeBytes: Long = DOWNLOAD_CHUNK_SIZE_BYTES
+        ): List<LongRange> {
+            if (totalBytes <= 0L || chunkSizeBytes <= 0L) return emptyList()
+            val ranges = mutableListOf<LongRange>()
+            var start = 0L
+            while (start < totalBytes) {
+                val end = minOf(start + chunkSizeBytes - 1L, totalBytes - 1L)
+                ranges.add(start..end)
+                start = end + 1L
+            }
+            return ranges
+        }
+
+        fun parseTotalBytesFromContentRange(header: String?): Long? {
+            val clean = header?.trim().orEmpty()
+            if (clean.isBlank()) return null
+            val match = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE).find(clean)
+            return match?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
+        }
 
         private fun cleanArtistForTag(rawArtist: String): String {
             val cleaned = OnlineStreamRepository.cleanRawArtist(rawArtist)

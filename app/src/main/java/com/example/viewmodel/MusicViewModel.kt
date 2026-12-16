@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.IntentSender
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -14,9 +15,11 @@ import com.example.data.local.DailyListeningEntity
 import com.example.data.local.EnbeesDatabase
 import com.example.data.local.EqPresetEntity
 import com.example.data.local.LyricsEntity
+import com.example.data.local.MediaDeleteOutcome
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistTrackCrossRef
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.PublicBackupManager
 import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcLibTrackDto
@@ -61,12 +64,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -165,6 +171,7 @@ data class EqUiState(
     val bassBoostStrength: Int = 250,
     val virtualizerStrength: Int = 180,
     val preAmpDb: Float = 0f,
+    val carAudioBoostEnabled: Boolean = false,
     val activePresetName: String = "Warm Walnut"
 )
 
@@ -192,6 +199,11 @@ data class GoogleAccountUiState(
     val email: String = ""
 )
 
+data class PendingMediaDeleteRequest(
+    val intentSender: IntentSender,
+    val track: TrackEntity
+)
+
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val appVersionName: String = BuildConfig.VERSION_NAME
@@ -203,9 +215,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricsDao = db.lyricsDao()
     private val equalizerDao = db.equalizerDao()
     private val dailyListeningDao = db.dailyListeningDao()
+    private val deletedSongDao = db.deletedSongDao()
 
     private val preferencesRepository = PreferencesRepository(application)
-    private val scanner = MusicLibraryScanner(application, trackDao)
+    private val publicBackupManager = PublicBackupManager(application)
+    private val libraryRestoreMutex = Mutex()
+    @Volatile
+    private var hasCompletedInitialBackupRestore = false
+    private val scanner = MusicLibraryScanner(application, trackDao, deletedSongDao)
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
     private val onlineStreamRepository = OnlineStreamRepository(application)
     private val trackDownloader = OnlineTrackDownloader(application, onlineStreamRepository)
@@ -222,6 +239,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var smartShufflePlaylistSeeds: List<TrackEntity> = emptyList()
     private val smartShuffleSessionExcludedIds = Collections.synchronizedSet(HashSet<String>())
     private val smartShuffleTrackLabels = ConcurrentHashMap<String, String>()
+    private val recentSessionPlayedTracks = Collections.synchronizedList(mutableListOf<TrackEntity>())
+    @Volatile
+    private var lastPrefetchedForTrackId: String? = null
 
     private val audioPlayerManager: AudioPlayerManager = AudioPlayerManager(
         context = application,
@@ -233,6 +253,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         isSmartShuffleEnabled = { preferences.value.smartShuffleEnabled },
         onRequestStreamHealing = { track, resumePos, errCode, errMsg ->
             handleRequestStreamHealing(track, resumePos, errCode, errMsg)
+        },
+        onTrackReadyForPrefetch = { readyTrack ->
+            handleTrackReadyForPrefetch(readyTrack)
         }
     )
     private val equalizerManager = EqualizerManager(equalizerDao, preferencesRepository, viewModelScope)
@@ -262,6 +285,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _pendingMediaDeletePermission = MutableStateFlow<PendingMediaDeleteRequest?>(null)
+    val pendingMediaDeletePermission: StateFlow<PendingMediaDeleteRequest?> = _pendingMediaDeletePermission.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -530,6 +556,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 PowerDataSaverConfig.isPowerDataSaverEnabled = enabled
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            publicBackupManager.syncDeletedSongsFromPublicBackup(db)
+        }
         audioPlayerManager.connect()
         observeListeningReminder()
         observeAutoFetchLyrics()
@@ -554,6 +583,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setBassBoost(strength: Int) = equalizerManager.setBassBoost(strength)
     fun setVirtualizer(strength: Int) = equalizerManager.setVirtualizer(strength)
     fun setPreAmp(db: Float) = equalizerManager.setPreAmp(db)
+    fun setCarAudioBoostEnabled(enabled: Boolean) = equalizerManager.setCarAudioBoostEnabled(enabled)
+    fun toggleCarAudioBoost() = equalizerManager.setCarAudioBoostEnabled(!equalizerManager.state.value.carAudioBoostEnabled)
     fun applyEqPreset(preset: EqPresetEntity) = equalizerManager.applyPreset(preset)
     fun saveCustomEqPreset(name: String) = equalizerManager.saveCurrentAsPreset(name)
     fun deleteCustomEqPreset(id: Long) = equalizerManager.deleteCustomPreset(id)
@@ -600,6 +631,79 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun recordSessionPlayedTrack(track: TrackEntity) {
+        synchronized(recentSessionPlayedTracks) {
+            recentSessionPlayedTracks.removeAll { it.stableId == track.stableId }
+            recentSessionPlayedTracks.add(0, track)
+            while (recentSessionPlayedTracks.size > 20) {
+                recentSessionPlayedTracks.removeAt(recentSessionPlayedTracks.lastIndex)
+            }
+        }
+    }
+
+    private fun handleTrackReadyForPrefetch(readyTrack: TrackEntity) {
+        recordSessionPlayedTrack(readyTrack)
+        val snapshot = playbackState.value
+        if (snapshot.repeatMode != PlaybackRepeatMode.OFF) return
+        if (lastPrefetchedForTrackId == readyTrack.stableId && smartShuffleLookaheadJob?.isActive == true) return
+        lastPrefetchedForTrackId = readyTrack.stableId
+
+        val currentIdx = snapshot.currentIndex
+        if (currentIdx < 0) return
+
+        val nextIdx = currentIdx + 1
+        if (nextIdx < snapshot.queue.size) {
+            val nextTrack = snapshot.queue[nextIdx]
+            if (nextTrack.isOnlineStream && !nextTrack.uriString.startsWith("http", ignoreCase = true)) {
+                smartShuffleLookaheadJob?.cancel()
+                smartShuffleLookaheadJob = viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        val resolved = onlineStreamRepository.resolveTrackForDownload(nextTrack).getOrNull()
+                            ?: return@launch
+                        val readyNext = resolved.withSyncedFavorite(favoriteStableIds.value)
+                        audioPlayerManager.replaceOrAppendNextPrebufferedTrack(readyTrack.stableId, readyNext)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Pre-buffer queue next skipped: ${t.message}")
+                    }
+                }
+            }
+            return
+        }
+
+        if (!readyTrack.isOnlineStream && !preferences.value.smartShuffleEnabled) return
+        smartShuffleLookaheadJob?.cancel()
+        smartShuffleLookaheadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val anchor = smartShuffleAnchorTrack ?: readyTrack
+                val nextInfo = resolveNextSmartShuffleCandidate(
+                    seedTrack = readyTrack,
+                    anchorTrack = anchor,
+                    playlistSeedTracks = smartShufflePlaylistSeeds
+                )
+                val nextTrack = nextInfo.pickedTrack ?: return@launch
+                val currentNow = playbackState.value
+                if (currentNow.repeatMode != PlaybackRepeatMode.OFF ||
+                    currentNow.currentTrack?.stableId != readyTrack.stableId
+                ) {
+                    return@launch
+                }
+                smartShuffleSessionExcludedIds.add(nextTrack.stableId)
+                smartShuffleTrackLabels[nextTrack.stableId] = buildSmartShuffleDisplayLabel(
+                    track = nextTrack,
+                    detectedLanguage = nextInfo.detectedLanguage,
+                    detectedGenre = nextInfo.detectedGenre
+                )
+                audioPlayerManager.replaceOrAppendNextPrebufferedTrack(readyTrack.stableId, nextTrack)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(TAG, "Immediate pre-fetch next skipped: ${t.message}")
+            }
+        }
+    }
+
     private fun observeSmartShuffleLookahead() {
         viewModelScope.launch {
             combine(
@@ -619,34 +723,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 trigger.copy(enabled = enabled)
             }.collectLatest { trigger ->
                 val seedTrack = trigger.track ?: return@collectLatest
-                if (!trigger.enabled || trigger.repeatMode != PlaybackRepeatMode.OFF) {
+                if ((!seedTrack.isOnlineStream && !trigger.enabled) ||
+                    trigger.repeatMode != PlaybackRepeatMode.OFF
+                ) {
                     return@collectLatest
                 }
-                val desiredLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
                 val remainingAhead = trigger.queueSize - 1 - trigger.currentIndex
-                if (trigger.currentIndex < 0 || remainingAhead >= desiredLookahead) {
+                if (trigger.currentIndex < 0 || remainingAhead >= 1) {
                     return@collectLatest
                 }
-                delay(150L)
+                if (lastPrefetchedForTrackId == seedTrack.stableId && smartShuffleLookaheadJob?.isActive == true) {
+                    return@collectLatest
+                }
                 if (smartShufflePlaylistSeeds.isNotEmpty() && preResolveQueueJob?.isActive == true) {
                     var waitedMs = 0L
-                    while (preResolveQueueJob?.isActive == true && waitedMs < 2400L) {
-                        delay(250L)
-                        waitedMs += 250L
+                    while (preResolveQueueJob?.isActive == true && waitedMs < 1800L) {
+                        delay(150L)
+                        waitedMs += 150L
                     }
                 }
                 val latestPlayback = playbackState.value
                 val latestRemaining = latestPlayback.queue.size - 1 - latestPlayback.currentIndex
-                val latestLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
-                if (!preferences.value.smartShuffleEnabled ||
+                if ((!seedTrack.isOnlineStream && !preferences.value.smartShuffleEnabled) ||
                     latestPlayback.repeatMode != PlaybackRepeatMode.OFF ||
                     latestPlayback.currentTrack?.stableId != seedTrack.stableId ||
                     latestPlayback.currentIndex < 0 ||
-                    latestRemaining >= latestLookahead
+                    latestRemaining >= 1
                 ) {
                     return@collectLatest
                 }
 
+                lastPrefetchedForTrackId = seedTrack.stableId
                 smartShuffleLookaheadJob?.cancel()
                 smartShuffleLookaheadJob = launch(Dispatchers.IO) {
                     try {
@@ -664,12 +771,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         val nextTrack = nextInfo.pickedTrack ?: return@launch
                         val currentNow = playbackState.value
                         val currentRemaining = currentNow.queue.size - 1 - currentNow.currentIndex
-                        val targetLookahead = if (preferences.value.powerDataSaverEnabled) 1 else 2
-                        if (!preferences.value.smartShuffleEnabled ||
+                        if ((!seedTrack.isOnlineStream && !preferences.value.smartShuffleEnabled) ||
                             currentNow.repeatMode != PlaybackRepeatMode.OFF ||
                             currentNow.currentTrack?.stableId != seedTrack.stableId ||
                             currentNow.currentIndex < 0 ||
-                            currentRemaining >= targetLookahead
+                            currentRemaining >= 1
                         ) {
                             return@launch
                         }
@@ -679,7 +785,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             detectedLanguage = nextInfo.detectedLanguage,
                             detectedGenre = nextInfo.detectedGenre
                         )
-                        audioPlayerManager.appendSmartShuffleTrackIfMissing(nextTrack)
+                        audioPlayerManager.replaceOrAppendNextPrebufferedTrack(seedTrack.stableId, nextTrack)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
@@ -732,7 +838,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         anchorTrack: TrackEntity = seedTrack,
         playlistSeedTracks: List<TrackEntity> = emptyList()
     ): ResolvedSmartShuffleCandidate {
-        val historyTracks = last100PlayedTracks.value
+        val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
+        val dbRecent20 = runCatching { trackDao.getRecentlyPlayedTracksLimit20() }.getOrDefault(emptyList())
+        val historyTracks = (sessionRecent + dbRecent20 + last100PlayedTracks.value.take(20))
+            .distinctBy { it.stableId }
+            .take(20)
         val currentQueue = playbackState.value.queue
         val combinedRecent = (historyTracks + currentQueue).distinctBy { it.stableId }
         val extraExcluded = buildSet {
@@ -779,7 +889,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleQueueEnded(finishedTrack: TrackEntity) {
-        if (!preferences.value.smartShuffleEnabled) return
+        if (!finishedTrack.isOnlineStream && !preferences.value.smartShuffleEnabled) return
         if (playbackState.value.repeatMode != PlaybackRepeatMode.OFF) return
         if (autoPlaySimilarJob?.isActive == true && pendingSmartShuffleForTrackId == finishedTrack.stableId) {
             return
@@ -890,7 +1000,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ): Boolean {
         val videoId = OnlineStreamRepository.extractVideoIdFromUrl(track.stableId) ?: track.stableId
         if (!onlineStreamRepository.selfHealingEngine.canAttemptAutoHeal(videoId, maxAttempts = 3)) {
-            if (preferences.value.smartShuffleEnabled && playbackState.value.repeatMode == PlaybackRepeatMode.OFF) {
+            if ((track.isOnlineStream || preferences.value.smartShuffleEnabled) &&
+                playbackState.value.repeatMode == PlaybackRepeatMode.OFF
+            ) {
                 advanceSmartShuffleAfterError(track, errorMessage)
                 return true
             }
@@ -911,7 +1023,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     _statusBanner.value = strings.selfHealingStreamHint
                 }.onFailure { err ->
                     Log.w(TAG, "Auto-healing could not recover ${track.stableId}: ${err.message}")
-                    if (preferences.value.smartShuffleEnabled && playbackState.value.repeatMode == PlaybackRepeatMode.OFF) {
+                    if ((track.isOnlineStream || preferences.value.smartShuffleEnabled) &&
+                        playbackState.value.repeatMode == PlaybackRepeatMode.OFF
+                    ) {
                         advanceSmartShuffleAfterError(track, err.localizedMessage ?: errorMessage)
                     } else {
                         audioPlayerManager.setSelfHealingStatus(
@@ -939,7 +1053,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val isOnlineTrack = track.isOnlineStream
 
-                if (powerSaverEnabled) {
+                if (powerSaverEnabled && !isOnlineTrack) {
                     _isAutoFetchingLyrics.value = false
                     return@collectLatest
                 }
@@ -1160,11 +1274,46 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun ensureBackupRestoredBeforeMutation() {
+        if (hasCompletedInitialBackupRestore) return
+        libraryRestoreMutex.withLock {
+            if (hasCompletedInitialBackupRestore) return
+            publicBackupManager.syncDeletedSongsFromPublicBackup(db)
+            val prefs = preferencesRepository.preferencesFlow.first()
+            if (!prefs.hasRestoredBackupOnInstall) {
+                val restoredCount = publicBackupManager.restorePlaylistsFromPublicBackup(db)
+                if (_hasAudioPermission.value || restoredCount == 0) {
+                    preferencesRepository.setHasRestoredBackupOnInstall(true)
+                }
+            }
+            hasCompletedInitialBackupRestore = true
+        }
+    }
+
+    private suspend fun restoreBackupAndScanMediaStore(): Int = libraryRestoreMutex.withLock {
+        publicBackupManager.syncDeletedSongsFromPublicBackup(db)
+        val count = scanner.syncMediaStoreLibrary()
+        val prefs = preferencesRepository.preferencesFlow.first()
+        if (!prefs.hasRestoredBackupOnInstall) {
+            publicBackupManager.restorePlaylistsFromPublicBackup(db)
+            preferencesRepository.setHasRestoredBackupOnInstall(true)
+        }
+        hasCompletedInitialBackupRestore = true
+        count
+    }
+
+    private fun schedulePublicBackupSync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
+        }
+    }
+
     fun syncLibrary() {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            val count = scanner.syncMediaStoreLibrary()
+            val count = restoreBackupAndScanMediaStore()
             _isSyncing.value = false
             val isId = isIndonesianLocale()
             _statusBanner.value = if (count > 0) {
@@ -1202,7 +1351,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOnlineMode(enabled: Boolean) {
         _isOnlineMode.value = enabled
-        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value && !preferences.value.powerDataSaverEnabled) {
+        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value) {
             searchOnlineMusic(_onlineQuery.value)
         }
     }
@@ -1233,7 +1382,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         onlineSuggestJob = viewModelScope.launch {
-            delay(200L)
             val suggestions = runCatching {
                 onlineStreamRepository.suggestOnlineQueries(trimmed)
             }.getOrDefault(emptyList())
@@ -1263,25 +1411,40 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineError.value = null
+            var receivedAnyResult = false
             try {
-                val res = onlineStreamRepository.searchUnified(query)
-                res.onSuccess { bundle ->
-                    _rawOnlineTracks.value = bundle.tracks
-                    _onlinePlaylists.value = bundle.playlists
-                    if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty()) {
-                        _onlineError.value = if (isIndonesianLocale()) {
-                            "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
-                        } else {
-                            "No matching tracks found for \"$query\". Try another keyword."
+                onlineStreamRepository.searchUnifiedStreaming(query).collect { res ->
+                    res.onSuccess { bundle ->
+                        if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
+                            receivedAnyResult = true
+                            _rawOnlineTracks.value = bundle.tracks
+                            _onlinePlaylists.value = bundle.playlists
+                            _onlineError.value = null
+                            _isSearchingOnline.value = false
+                        } else if (!receivedAnyResult) {
+                            _rawOnlineTracks.value = emptyList()
+                            _onlinePlaylists.value = emptyList()
+                        }
+                    }.onFailure { err ->
+                        if (!receivedAnyResult) {
+                            _onlineError.value = err.localizedMessage
+                                ?: "Failed to load online music. Check your connection."
                         }
                     }
-                }.onFailure { err ->
-                    _onlineError.value = err.localizedMessage ?: "Failed to load online music. Check your connection."
+                }
+                if (!receivedAnyResult && _onlineError.value == null) {
+                    _onlineError.value = if (isIndonesianLocale()) {
+                        "Tidak ada lagu yang cocok untuk \"$query\". Coba kata kunci lain."
+                    } else {
+                        "No matching tracks found for \"$query\". Try another keyword."
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                _onlineError.value = t.localizedMessage ?: "Network error while searching online music."
+                if (!receivedAnyResult) {
+                    _onlineError.value = t.localizedMessage ?: "Network error while searching online music."
+                }
             } finally {
                 _isSearchingOnline.value = false
             }
@@ -1334,22 +1497,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             startControllerQueue(syncedTrack, syncedQueue)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
-                            if (!preferences.value.powerDataSaverEnabled) {
-                                preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
-                                    try {
-                                        onlineStreamRepository.preResolveUpcomingTracks(
-                                            selectedTrack = track,
-                                            queue = queue
-                                        ) { nextResolved ->
-                                            withContext(Dispatchers.Main) {
-                                                audioPlayerManager.appendResolvedTrackIfMissing(
-                                                    nextResolved.withSyncedFavorite(favoriteStableIds.value)
-                                                )
-                                            }
+                            preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
+                                try {
+                                    onlineStreamRepository.preResolveUpcomingTracks(
+                                        selectedTrack = track,
+                                        queue = queue
+                                    ) { nextResolved ->
+                                        withContext(Dispatchers.Main) {
+                                            audioPlayerManager.appendResolvedTrackIfMissing(
+                                                nextResolved.withSyncedFavorite(favoriteStableIds.value)
+                                            )
                                         }
-                                    } catch (e: Throwable) {
-                                        Log.w(TAG, "Pre-resolve upcoming failed: ${e.message}")
                                     }
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "Pre-resolve upcoming failed: ${e.message}")
                                 }
                             }
                         } catch (t: Throwable) {
@@ -1431,6 +1592,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 playlistDao.addTracksToPlaylist(refs)
             }
+            ensureBackupRestoredBeforeMutation()
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
             _statusBanner.value = String.format(activeStrings().playlistSavedFormat, playlist.title)
         }
     }
@@ -1452,8 +1615,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val strings = activeStrings()
                 result.onSuccess { downloaded ->
+                    val dlBlacklist = PublicBackupManager.buildDeletedSongEntity(downloaded.localTrack)
+                    val origBlacklist = PublicBackupManager.buildDeletedSongEntity(track)
+                    deletedSongDao.deleteByMatchKey(dlBlacklist.matchKey)
+                    deletedSongDao.deleteByMatchKey(origBlacklist.matchKey)
+                    deletedSongDao.deleteByTrackId(downloaded.localTrack.stableId)
+                    deletedSongDao.deleteByTrackId(track.stableId)
                     trackDao.upsertTrack(downloaded.localTrack)
                     _completedDownloadedStableIds.update { it + key }
+                    ensureBackupRestoredBeforeMutation()
+                    publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
                     withContext(Dispatchers.Main) {
                         _statusBanner.value = String.format(strings.downloadCompleteFormat, downloaded.localTrack.title)
                     }
@@ -1501,6 +1672,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startControllerQueue(track: TrackEntity, queue: List<TrackEntity>) {
         try {
+            recordSessionPlayedTrack(track)
+            lastPrefetchedForTrackId = null
             val list = if (queue.any { it.stableId == track.stableId || it.uriString == track.uriString }) {
                 queue
             } else {
@@ -1564,20 +1737,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
             playlistDao.insertPlaylist(
                 PlaylistEntity(name = trimmed, description = description.trim())
             )
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
         }
     }
 
     fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
             playlistDao.deletePlaylist(playlistId)
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
         }
     }
 
     fun addTrackToPlaylist(playlistId: Long, track: TrackEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
             val stable = if (track.isOnlineStream) {
                 trackDao.upsertOnlineTrackPreservingStats(track).stableId
             } else {
@@ -1586,6 +1764,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             playlistDao.addTrackToPlaylist(
                 PlaylistTrackCrossRef(playlistId = playlistId, trackUri = stable)
             )
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
             _statusBanner.value = if (isIndonesianLocale()) {
                 "\"${track.title}\" ditambahkan ke daftar putar"
             } else {
@@ -1596,7 +1775,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeTrackFromPlaylist(playlistId: Long, trackUri: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
             playlistDao.removeTrackFromPlaylist(playlistId, trackUri)
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
         }
     }
 
@@ -1635,20 +1816,90 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lastRemovedTrack: TrackEntity? = null
 
     fun removeTrackFromList(track: TrackEntity) {
-        lastRemovedTrack = track
-        audioPlayerManager.removeTrackFromQueue(track.uriString)
-        viewModelScope.launch(Dispatchers.IO) {
-            playlistDao.removeTrackFromAllPlaylists(track.stableId)
-            if (track.isImportedSaf) {
-                trackDao.deleteTrackPermanently(track.stableId)
-            } else {
-                trackDao.setTrackRemoved(track.stableId, true)
+        if (PublicBackupManager.isDownloadedInEnbeesFolder(track)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                when (val outcome = publicBackupManager.deleteDownloadedTrackPhysically(track)) {
+                    is MediaDeleteOutcome.Deleted -> {
+                        finalizeTrackDeletion(track = track, isPhysicalPermanent = true)
+                    }
+                    is MediaDeleteOutcome.NeedsUserPermission -> {
+                        _pendingMediaDeletePermission.value = PendingMediaDeleteRequest(
+                            intentSender = outcome.intentSender,
+                            track = outcome.track
+                        )
+                    }
+                    is MediaDeleteOutcome.Failed -> {
+                        withContext(Dispatchers.Main) {
+                            showErrorWithToast(outcome.message)
+                        }
+                    }
+                }
             }
-            _statusBanner.value = if (isIndonesianLocale()) {
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                finalizeTrackDeletion(track = track, isPhysicalPermanent = false)
+            }
+        }
+    }
+
+    fun onMediaDeletePermissionResult(granted: Boolean) {
+        val pending = _pendingMediaDeletePermission.value
+        _pendingMediaDeletePermission.value = null
+        if (!granted || pending == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = publicBackupManager.completePendingMediaDeleteAfterGrant(pending.track)
+            if (ok) {
+                finalizeTrackDeletion(track = pending.track, isPhysicalPermanent = true)
+            } else {
+                withContext(Dispatchers.Main) {
+                    showErrorWithToast(
+                        if (isIndonesianLocale()) "Gagal menghapus file audio." else "Unable to delete audio file."
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun finalizeTrackDeletion(track: TrackEntity, isPhysicalPermanent: Boolean) {
+        withContext(Dispatchers.Main) {
+            audioPlayerManager.removeTrackFromQueue(track.uriString)
+            lastRemovedTrack = if (isPhysicalPermanent) null else track
+        }
+        ensureBackupRestoredBeforeMutation()
+        playlistDao.removeTrackFromAllPlaylists(track.stableId)
+        if (isPhysicalPermanent || track.isImportedSaf) {
+            trackDao.deleteTrackPermanently(track.stableId)
+        } else {
+            trackDao.setTrackRemoved(track.stableId, true)
+        }
+        if (!track.isOnlineStream) {
+            val blacklistEntry = PublicBackupManager.buildDeletedSongEntity(track)
+            deletedSongDao.insertDeletedSong(blacklistEntry)
+            val deletedKey = buildDownloadMatchKey(track.title, track.artist)
+            val deletedTitleOnly = cleanDownloadTitle(track.title)
+            val matchedOnlineIds = knownOnlineTracks.value
+                .filter { online ->
+                    buildDownloadMatchKey(online.title, online.artist) == deletedKey ||
+                        (deletedTitleOnly.isNotBlank() && cleanDownloadTitle(online.title) == deletedTitleOnly)
+                }
+                .mapTo(HashSet()) { it.stableId }
+            if (matchedOnlineIds.isNotEmpty()) {
+                _completedDownloadedStableIds.update { it - matchedOnlineIds }
+            }
+        }
+        publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
+
+        val bannerMsg = if (isPhysicalPermanent) {
+            String.format(activeStrings().permanentDeleteNoticeFormat, track.title)
+        } else {
+            if (isIndonesianLocale()) {
                 "${track.title} dihapus dari daftar"
             } else {
                 "Removed ${track.title} from list"
             }
+        }
+        withContext(Dispatchers.Main) {
+            _statusBanner.value = bannerMsg
         }
     }
 
@@ -1656,15 +1907,48 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val track = lastRemovedTrack ?: return
         lastRemovedTrack = null
         viewModelScope.launch(Dispatchers.IO) {
+            ensureBackupRestoredBeforeMutation()
             if (track.isImportedSaf) {
                 trackDao.upsertTrack(track.copy(isRemovedByUser = false))
             } else {
                 trackDao.setTrackRemoved(track.stableId, false)
             }
-            _statusBanner.value = if (isIndonesianLocale()) {
-                "${track.title} dipulihkan ke daftar"
+            if (!track.isOnlineStream) {
+                val entry = PublicBackupManager.buildDeletedSongEntity(track)
+                deletedSongDao.deleteByMatchKey(entry.matchKey)
+                deletedSongDao.deleteByTrackId(track.stableId)
+            }
+            publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
+            withContext(Dispatchers.Main) {
+                _statusBanner.value = if (isIndonesianLocale()) {
+                    "${track.title} dipulihkan ke daftar"
+                } else {
+                    "Restored ${track.title}"
+                }
+            }
+        }
+    }
+
+    fun importPublicBackupFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = publicBackupManager.importBackupFromUri(db, uri)
+            if (summary != null) {
+                preferencesRepository.setHasRestoredBackupOnInstall(true)
+                hasCompletedInitialBackupRestore = true
+                scanner.syncMediaStoreLibrary()
+                withContext(Dispatchers.Main) {
+                    _statusBanner.value = String.format(
+                        activeStrings().backupRestoreSuccessFormat,
+                        summary.restoredPlaylistsCount,
+                        summary.restoredDeletedSongsCount
+                    )
+                }
             } else {
-                "Restored ${track.title}"
+                withContext(Dispatchers.Main) {
+                    showErrorWithToast(
+                        if (isIndonesianLocale()) "File backup JSON tidak valid." else "Invalid backup JSON file."
+                    )
+                }
             }
         }
     }
@@ -2024,6 +2308,7 @@ private fun EqualizerUiState.toUi(): EqUiState = EqUiState(
     bassBoostStrength = bassBoostStrength,
     virtualizerStrength = virtualizerStrength,
     preAmpDb = preAmpDb,
+    carAudioBoostEnabled = carAudioBoostEnabled,
     activePresetName = activePresetName
 )
 

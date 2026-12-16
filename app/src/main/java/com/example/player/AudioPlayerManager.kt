@@ -226,7 +226,8 @@ class AudioPlayerManager(
     },
     private val onQueueEnded: (TrackEntity) -> Unit = {},
     private val isSmartShuffleEnabled: () -> Boolean = { true },
-    private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false }
+    private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false },
+    private val onTrackReadyForPrefetch: (TrackEntity) -> Unit = {}
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -239,6 +240,7 @@ class AudioPlayerManager(
     private var pendingUnflushedMs: Long = 0L
     private var lastTickTimeMs: Long = 0L
     private var lastStartedStableId: String? = null
+    private var lastReadyPrefetchStableId: String? = null
     private var notifiedQueueEndForStableId: String? = null
 
     private fun Int.toRepeatModeOption(): RepeatModeOption = when (this) {
@@ -251,6 +253,9 @@ class AudioPlayerManager(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             lastTickTimeMs = System.currentTimeMillis()
             val c = controller
+            if (isPlaying && c != null && c.volume < 0.99f) {
+                c.volume = 1.0f
+            }
             val buffering = c?.playbackState == Player.STATE_BUFFERING
             _state.value = _state.value.copy(isPlaying = isPlaying, isBuffering = buffering)
             if (isPlaying || buffering) {
@@ -267,6 +272,7 @@ class AudioPlayerManager(
                 ?: mediaItem?.toTrackEntity()
             val index = controller?.currentMediaItemIndex ?: -1
             notifiedQueueEndForStableId = null
+            lastReadyPrefetchStableId = null
             _state.value = _state.value.copy(
                 currentTrack = matched,
                 currentIndex = index,
@@ -284,6 +290,10 @@ class AudioPlayerManager(
                     trackDao.recordTrackStarted(stable, System.currentTimeMillis())
                 }
             }
+            if (controller?.playbackState == Player.STATE_READY && matched != null && lastReadyPrefetchStableId != matched.stableId) {
+                lastReadyPrefetchStableId = matched.stableId
+                onTrackReadyForPrefetch(matched)
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -299,11 +309,25 @@ class AudioPlayerManager(
 
             if (c.isPlaying || buffering) startProgressLoop() else stopProgressLoop()
 
+            if (playbackState == Player.STATE_READY) {
+                if (c.volume < 0.99f) {
+                    c.volume = 1.0f
+                }
+                if (currentTrack != null && lastReadyPrefetchStableId != currentTrack.stableId) {
+                    lastReadyPrefetchStableId = currentTrack.stableId
+                    onTrackReadyForPrefetch(currentTrack)
+                }
+            }
+
             if (playbackState == Player.STATE_ENDED &&
                 currentTrack != null &&
-                c.repeatMode == Player.REPEAT_MODE_OFF &&
-                !c.hasNextMediaItem() &&
-                notifiedQueueEndForStableId != currentTrack.stableId
+                notifiedQueueEndForStableId != currentTrack.stableId &&
+                shouldTriggerAutoAdvanceOnEnded(
+                    durationMs = dur,
+                    currentPositionMs = c.currentPosition.coerceAtLeast(0L),
+                    repeatMode = c.repeatMode,
+                    hasNextMediaItem = c.hasNextMediaItem()
+                )
             ) {
                 notifiedQueueEndForStableId = currentTrack.stableId
                 onQueueEnded(currentTrack)
@@ -435,6 +459,7 @@ class AudioPlayerManager(
             queueTracks = tracks
             val targetTrack = tracks[safeIndex]
             notifiedQueueEndForStableId = null
+            lastReadyPrefetchStableId = null
             _state.value = _state.value.copy(
                 queue = tracks,
                 currentTrack = targetTrack,
@@ -455,6 +480,7 @@ class AudioPlayerManager(
             }
 
             controller?.let { c ->
+                c.volume = 1.0f
                 c.setMediaItems(tracks.map { it.toMediaItem() }, safeIndex, 0L)
                 c.prepare()
                 c.play()
@@ -512,6 +538,7 @@ class AudioPlayerManager(
         } else if (c.playbackState == Player.STATE_IDLE && queueTracks.isNotEmpty()) {
             playQueue(queueTracks, _state.value.currentIndex.coerceAtLeast(0))
         } else {
+            if (c.volume < 0.99f) c.volume = 1.0f
             c.play()
         }
     }
@@ -532,7 +559,9 @@ class AudioPlayerManager(
             c.seekToNextMediaItem()
         } else {
             val currentTrack = _state.value.currentTrack
-            if (currentTrack != null && c.repeatMode == Player.REPEAT_MODE_OFF && isSmartShuffleEnabled()) {
+            if (currentTrack != null && c.repeatMode == Player.REPEAT_MODE_OFF &&
+                (currentTrack.isOnlineStream || isSmartShuffleEnabled())
+            ) {
                 notifiedQueueEndForStableId = currentTrack.stableId
                 onQueueEnded(currentTrack)
             } else if (queueTracks.size > 1 || (queueTracks.isNotEmpty() && c.repeatMode != Player.REPEAT_MODE_OFF)) {
@@ -626,6 +655,49 @@ class AudioPlayerManager(
         queueTracks = queueTracks + track
         _state.value = _state.value.copy(queue = queueTracks)
         controller?.addMediaItem(track.toMediaItem())
+    }
+
+    fun replaceOrAppendNextPrebufferedTrack(currentTrackStableId: String, nextTrack: TrackEntity) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post {
+                replaceOrAppendNextPrebufferedTrack(currentTrackStableId, nextTrack)
+            }
+            return
+        }
+        if (nextTrack.uriString.isBlank()) return
+        val active = _state.value.currentTrack ?: return
+        if (active.stableId != currentTrackStableId) return
+
+        val c = controller ?: return
+        val currentIdx = c.currentMediaItemIndex.takeIf { it >= 0 }
+            ?: queueTracks.indexOfFirst { it.stableId == currentTrackStableId }
+        if (currentIdx < 0) return
+
+        val nextIdx = currentIdx + 1
+        if (nextIdx < queueTracks.size) {
+            val existingNext = queueTracks[nextIdx]
+            if (existingNext.stableId == nextTrack.stableId || isSameCoreSong(existingNext, nextTrack)) {
+                val updatedQueue = queueTracks.toMutableList().also { it[nextIdx] = nextTrack }
+                queueTracks = updatedQueue
+                _state.value = _state.value.copy(queue = updatedQueue)
+                if (nextIdx < c.mediaItemCount) {
+                    val existingItemUri = c.getMediaItemAt(nextIdx).localConfiguration?.uri?.toString()
+                    if (existingItemUri != nextTrack.uriString) {
+                        c.replaceMediaItem(nextIdx, nextTrack.toMediaItem())
+                    }
+                }
+            }
+            return
+        }
+
+        if (queueTracks.any {
+                it.stableId == nextTrack.stableId || it.uriString == nextTrack.uriString || isSameCoreSong(it, nextTrack)
+            }
+        ) return
+
+        queueTracks = queueTracks + nextTrack
+        _state.value = _state.value.copy(queue = queueTracks)
+        c.addMediaItem(nextTrack.toMediaItem())
     }
 
     fun removeTrackFromQueue(uriString: String) {
@@ -730,62 +802,7 @@ class AudioPlayerManager(
         }
     }
 
-    private fun TrackEntity.toMediaItem(): MediaItem {
-        val artworkBytes = AlbumArtResolver.peekMemory(uriString) ?: AlbumArtResolver.peekMemory(stableId)
-        val artworkUri = when {
-            filePath.startsWith("http", ignoreCase = true) -> Uri.parse(filePath)
-            albumId > 0L -> Uri.parse("content://media/external/audio/albumart/$albumId")
-            else -> null
-        }
-
-        val extras = Bundle().apply {
-            putString(EXTRA_URI_STRING, uriString)
-            putString(EXTRA_CANONICAL_URI, canonicalUri)
-            putLong(EXTRA_MEDIA_STORE_ID, mediaStoreId)
-            putString(EXTRA_TITLE, title)
-            putString(EXTRA_ARTIST, artist)
-            putString(EXTRA_ALBUM, album)
-            putLong(EXTRA_ALBUM_ID, albumId)
-            putLong(EXTRA_DURATION_MS, durationMs)
-            putString(EXTRA_FOLDER_NAME, folderName)
-            putString(EXTRA_FILE_PATH, filePath)
-            putLong(EXTRA_FILE_SIZE_BYTES, fileSizeBytes)
-            putString(EXTRA_MIME_TYPE, mimeType)
-            putString(EXTRA_FORMAT_LABEL, formatLabel)
-            putInt(EXTRA_SAMPLE_RATE_HZ, sampleRateHz)
-            putInt(EXTRA_BIT_DEPTH, bitDepth)
-            putInt(EXTRA_BITRATE_KBPS, bitrateKbps)
-            putInt(EXTRA_CHANNELS, channels)
-            putBoolean(EXTRA_IS_LOSSLESS, isLossless)
-            putBoolean(EXTRA_IS_HIRES, isHiRes)
-            putLong(EXTRA_DATE_ADDED_SEC, dateAddedSec)
-            putBoolean(EXTRA_IS_FAVORITE, isFavorite)
-            putBoolean(EXTRA_IS_IMPORTED_SAF, isImportedSaf)
-        }
-
-        val metadata = MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
-            .setExtras(extras)
-            .apply {
-                if (artworkBytes != null) {
-                    setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                } else if (artworkUri != null) {
-                    setArtworkUri(artworkUri)
-                }
-            }
-            .build()
-
-        return MediaItem.Builder()
-            .setMediaId(stableId)
-            .setUri(Uri.parse(uriString))
-            .apply {
-                if (isHlsMediaSource(uriString, mimeType)) setMimeType(MimeTypes.APPLICATION_M3U8)
-            }
-            .setMediaMetadata(metadata)
-            .build()
-    }
+    private fun TrackEntity.toMediaItem(): MediaItem = buildMediaItemForTrack(this)
 
     private fun MediaItem.toTrackEntity(): TrackEntity {
         val extras = mediaMetadata.extras
@@ -847,6 +864,75 @@ class AudioPlayerManager(
         private const val EXTRA_IS_FAVORITE = "enbees_fav"
         private const val EXTRA_IS_IMPORTED_SAF = "enbees_saf"
 
+        fun shouldTriggerAutoAdvanceOnEnded(
+            durationMs: Long,
+            currentPositionMs: Long,
+            repeatMode: Int,
+            hasNextMediaItem: Boolean
+        ): Boolean {
+            if (repeatMode != Player.REPEAT_MODE_OFF || hasNextMediaItem) return false
+            if (durationMs <= 0L) return false
+            val thresholdMs = (durationMs - 2000L).coerceAtLeast(0L)
+            return currentPositionMs >= thresholdMs
+        }
+
+        fun buildMediaItemForTrack(track: TrackEntity): MediaItem {
+            val artworkBytes = AlbumArtResolver.peekMemory(track.uriString) ?: AlbumArtResolver.peekMemory(track.stableId)
+            val artworkUri = when {
+                track.filePath.startsWith("http", ignoreCase = true) -> Uri.parse(track.filePath)
+                track.albumId > 0L -> Uri.parse("content://media/external/audio/albumart/${track.albumId}")
+                else -> null
+            }
+
+            val extras = Bundle().apply {
+                putString(EXTRA_URI_STRING, track.uriString)
+                putString(EXTRA_CANONICAL_URI, track.canonicalUri)
+                putLong(EXTRA_MEDIA_STORE_ID, track.mediaStoreId)
+                putString(EXTRA_TITLE, track.title)
+                putString(EXTRA_ARTIST, track.artist)
+                putString(EXTRA_ALBUM, track.album)
+                putLong(EXTRA_ALBUM_ID, track.albumId)
+                putLong(EXTRA_DURATION_MS, track.durationMs)
+                putString(EXTRA_FOLDER_NAME, track.folderName)
+                putString(EXTRA_FILE_PATH, track.filePath)
+                putLong(EXTRA_FILE_SIZE_BYTES, track.fileSizeBytes)
+                putString(EXTRA_MIME_TYPE, track.mimeType)
+                putString(EXTRA_FORMAT_LABEL, track.formatLabel)
+                putInt(EXTRA_SAMPLE_RATE_HZ, track.sampleRateHz)
+                putInt(EXTRA_BIT_DEPTH, track.bitDepth)
+                putInt(EXTRA_BITRATE_KBPS, track.bitrateKbps)
+                putInt(EXTRA_CHANNELS, track.channels)
+                putBoolean(EXTRA_IS_LOSSLESS, track.isLossless)
+                putBoolean(EXTRA_IS_HIRES, track.isHiRes)
+                putLong(EXTRA_DATE_ADDED_SEC, track.dateAddedSec)
+                putBoolean(EXTRA_IS_FAVORITE, track.isFavorite)
+                putBoolean(EXTRA_IS_IMPORTED_SAF, track.isImportedSaf)
+            }
+
+            val metadata = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album)
+                .setExtras(extras)
+                .apply {
+                    if (artworkBytes != null) {
+                        setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    } else if (artworkUri != null) {
+                        setArtworkUri(artworkUri)
+                    }
+                }
+                .build()
+
+            return MediaItem.Builder()
+                .setMediaId(track.stableId)
+                .setUri(Uri.parse(track.uriString))
+                .apply {
+                    if (isHlsMediaSource(track.uriString, track.mimeType)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                }
+                .setMediaMetadata(metadata)
+                .build()
+        }
+
         fun isHlsMediaSource(uriString: String, mimeType: String? = null): Boolean {
             val mime = mimeType.orEmpty()
             val url = uriString.lowercase()
@@ -870,10 +956,9 @@ class AudioPlayerManager(
             val renderersFactory = DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
 
-            val maxBufferMs = if (PowerDataSaverConfig.isPowerDataSaverEnabled) 25_000 else 45_000
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, maxBufferMs, 200, 600)
-                .setTargetBufferBytes(20 * 1024 * 1024)
+                .setBufferDurationsMs(15_000, 45_000, 200, 600)
+                .setTargetBufferBytes(24 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(20_000, false)
                 .build()
@@ -905,6 +990,10 @@ class AudioPlayerManager(
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
+                .apply {
+                    playWhenReady = false
+                    volume = 1.0f
+                }
         }
 
         @OptIn(UnstableApi::class)

@@ -75,6 +75,15 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE uriString = :uriString LIMIT 1")
     suspend fun getTrackByUri(uriString: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND lastPlayedAtMs > 0 ORDER BY lastPlayedAtMs DESC LIMIT 1")
+    suspend fun getMostRecentlyPlayedTrack(): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 AND lastPlayedAtMs > 0 ORDER BY lastPlayedAtMs DESC LIMIT 20")
+    suspend fun getRecentlyPlayedTracksLimit20(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE isRemovedByUser = 0 ORDER BY lastPlayedAtMs DESC, dateAddedSec DESC LIMIT 1")
+    suspend fun getFallbackTrackForResume(): TrackEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
@@ -208,6 +217,15 @@ interface PlaylistDao {
 
     @Query("DELETE FROM playlist_tracks WHERE trackUri = :trackUri")
     suspend fun removeTrackFromAllPlaylists(trackUri: String)
+
+    @Query("SELECT * FROM playlists ORDER BY createdAtMs DESC")
+    suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY sortOrder ASC")
+    suspend fun getAllPlaylistCrossRefsSnapshot(): List<PlaylistTrackCrossRef>
+
+    @Query("SELECT * FROM playlists WHERE LOWER(TRIM(name)) = LOWER(TRIM(:name)) LIMIT 1")
+    suspend fun getPlaylistByNameIgnoreCase(name: String): PlaylistEntity?
 }
 
 @Dao
@@ -262,4 +280,22 @@ interface DailyListeningDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDaily(entity: DailyListeningEntity)
+}
+
+@Dao
+interface DeletedSongDao {
+    @Query("SELECT * FROM deleted_songs ORDER BY deletedAtMs DESC")
+    suspend fun getAllDeletedSongs(): List<DeletedSongEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeletedSong(entry: DeletedSongEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDeletedSongs(entries: List<DeletedSongEntity>)
+
+    @Query("DELETE FROM deleted_songs WHERE matchKey = :matchKey")
+    suspend fun deleteByMatchKey(matchKey: String)
+
+    @Query("DELETE FROM deleted_songs WHERE trackId = :trackId")
+    suspend fun deleteByTrackId(trackId: String)
 }

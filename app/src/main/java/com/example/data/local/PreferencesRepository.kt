@@ -40,6 +40,8 @@ data class UserAudioPreferences(
     val lastUpdateCheckMs: Long = 0L,
     val powerDataSaverEnabled: Boolean = false,
     val aiOptimizationSummary: String = "",
+    val carAudioBoostEnabled: Boolean = false,
+    val hasRestoredBackupOnInstall: Boolean = false,
     val isLoaded: Boolean = false
 )
 
@@ -68,6 +70,8 @@ class PreferencesRepository(private val context: Context) {
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val POWER_DATA_SAVER_ENABLED = booleanPreferencesKey("power_data_saver_enabled")
         val AI_OPTIMIZATION_SUMMARY = stringPreferencesKey("ai_optimization_summary")
+        val CAR_AUDIO_BOOST_ENABLED = booleanPreferencesKey("car_audio_boost_enabled")
+        val HAS_RESTORED_BACKUP_ON_INSTALL = booleanPreferencesKey("has_restored_backup_on_install")
     }
 
     val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
@@ -103,6 +107,8 @@ class PreferencesRepository(private val context: Context) {
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
             powerDataSaverEnabled = prefs[Keys.POWER_DATA_SAVER_ENABLED] ?: false,
             aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
+            carAudioBoostEnabled = prefs[Keys.CAR_AUDIO_BOOST_ENABLED] ?: false,
+            hasRestoredBackupOnInstall = prefs[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] ?: false,
             isLoaded = true
         )
     }
@@ -134,6 +140,18 @@ class PreferencesRepository(private val context: Context) {
         context.enbeesDataStore.edit {
             it[Keys.BIT_PERFECT_MODE] = enabled
             if (enabled) it[Keys.EQ_ENABLED] = false
+        }
+    }
+
+    suspend fun setCarAudioBoostEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit {
+            it[Keys.CAR_AUDIO_BOOST_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setHasRestoredBackupOnInstall(restored: Boolean) {
+        context.enbeesDataStore.edit {
+            it[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] = restored
         }
     }
 

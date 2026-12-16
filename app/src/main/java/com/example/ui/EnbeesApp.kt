@@ -1,12 +1,14 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -228,6 +230,7 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
             val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
             val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
             val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
+            val pendingMediaDeletePermission by viewModel.pendingMediaDeletePermission.collectAsStateWithLifecycle()
 
             var showNowPlaying by remember { mutableStateOf(false) }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
@@ -263,6 +266,29 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                 val trackUri = playbackState.currentTrack?.uriString
                 if (uri != null && trackUri != null) {
                     viewModel.importLrcFile(trackUri, uri)
+                }
+            }
+
+            val backupImportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.importPublicBackupFile(uri)
+                }
+            }
+
+            val mediaDeleteLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                viewModel.onMediaDeletePermissionResult(result.resultCode == Activity.RESULT_OK)
+            }
+
+            LaunchedEffect(pendingMediaDeletePermission) {
+                val req = pendingMediaDeletePermission ?: return@LaunchedEffect
+                runCatching {
+                    mediaDeleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
+                }.onFailure {
+                    viewModel.onMediaDeletePermissionResult(false)
                 }
             }
 
@@ -601,7 +627,12 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                                         onSignOutGoogle = viewModel::signOutGoogle,
                                         isOptimizingPowerAi = isOptimizingPowerAi,
                                         onTogglePowerDataSaver = viewModel::setPowerDataSaverEnabled,
-                                        onOptimizeBatteryAndDataWithAi = { viewModel.optimizeBatteryAndDataWithAi(context) }
+                                        onOptimizeBatteryAndDataWithAi = { viewModel.optimizeBatteryAndDataWithAi(context) },
+                                        carAudioBoostEnabled = eqState.carAudioBoostEnabled,
+                                        onToggleCarAudioBoost = viewModel::setCarAudioBoostEnabled,
+                                        onImportBackupFile = {
+                                            backupImportLauncher.launch(arrayOf("application/json", "*/*"))
+                                        }
                                     )
                                 }
                             }

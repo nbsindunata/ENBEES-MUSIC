@@ -578,36 +578,38 @@ fun PlayerScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(strings.navPlaylists, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onToggleSmartShuffle)
-                        .testTag("now_playing_smart_shuffle_button"),
-                    shape = RoundedCornerShape(50),
-                    color = if (smartShuffleEnabled) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        0.75.dp,
-                        if (smartShuffleEnabled) accents.goldAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (!isOnlineTrack) {
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onToggleSmartShuffle)
+                            .testTag("now_playing_smart_shuffle_button"),
+                        shape = RoundedCornerShape(50),
+                        color = if (smartShuffleEnabled) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (smartShuffleEnabled) accents.goldAccent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                        )
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = strings.smartShuffleLabel,
-                            tint = if (smartShuffleEnabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = strings.smartShuffleLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (smartShuffleEnabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = strings.smartShuffleLabel,
+                                tint = if (smartShuffleEnabled) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = strings.smartShuffleLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (smartShuffleEnabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 if (isOnlineTrack && onDownloadTrack != null) {

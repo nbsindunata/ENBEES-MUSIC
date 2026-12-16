@@ -131,6 +131,9 @@ class SmartShuffleAiService {
             }
             .joinToString("\n")
 
+        val allowIndianBollywood = OnlineStreamRepository.isIndianOrBollywoodTrack(seedTrack)
+        val genreEraProfile = OnlineStreamRepository.detectGenreAndEraProfile(seedTrack)
+
         val prompt = buildString {
             appendLine("You are Spotify's Smart Shuffle & Song Radio music curator for Enbees Music.")
             appendLine("Your job is to pick 8 seamless, cohesive follow-up tracks so the user gets a true Spotify Smart Shuffle experience — never abrupt genre jumps, never random mismatches.")
@@ -140,6 +143,9 @@ class SmartShuffleAiService {
             appendLine("- Artist: ${cleanArtist.ifBlank { "Unknown" }}")
             if (seedTrack.album.isNotBlank()) {
                 appendLine("- Album/Context: ${seedTrack.album}")
+            }
+            if (genreEraProfile.genreLabel.isNotBlank() || genreEraProfile.eraLabel.isNotBlank()) {
+                appendLine("- Detected Style/Era Cue: ${listOf(genreEraProfile.genreLabel, genreEraProfile.eraLabel).filter { it.isNotBlank() }.joinToString(" / ")}")
             }
             if (playlistContextLines.isNotBlank()) {
                 appendLine()
@@ -153,11 +159,14 @@ class SmartShuffleAiService {
             appendLine("- Continuous Radio Round: $round")
             appendLine()
             appendLine("Strict Spotify Smart Shuffle Rules:")
-            appendLine("1. Accurately identify detectedLanguage (primary vocal language of the anchor song, e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental) and detectedGenre (specific subgenre + mood/tempo, e.g., 'Indonesian Acoustic Pop Ballad', 'Indie Folk Pop', 'Modern R&B Soul').")
-            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, mood, energy level, tempo, and vocal style.")
-            appendLine("3. Order the 8 recommendations from closest immediate Spotify Song Radio matches (#1-#4: artists & tracks fans of the anchor song play right next to it) to fresh-but-cohesive neighbors (#5-#8), across varied artists (max 2 songs by the anchor artist).")
+            appendLine("1. Accurately identify detectedLanguage (primary vocal language of the anchor song, e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental) and detectedGenre (specific subgenre + mood/tempo + musical era, e.g., '90s Indonesian Slow Rock', 'Indonesian Acoustic Pop Ballad', 'Modern R&B Soul').")
+            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, musical era/decade (e.g., 90s Indo Slow Rock -> another classic popular Indo Slow Rock), mood, energy level, and vocal style.")
+            appendLine("3. Order the 8 recommendations from closest immediate Spotify Song Radio matches (#1-#4: iconic artists & tracks fans of the anchor song play right next to it) to fresh-but-cohesive neighbors (#5-#8), across varied artists (max 2 songs by the anchor artist).")
             appendLine("4. Use exact, clean official studio song titles & artist names so live music search finds the real studio audio cleanly. Avoid mashups, slowed/reverb edits, nightcore, DJ remixes, or karaoke unless the anchor song itself is one.")
             appendLine("5. NEVER include the anchor song, live/acoustic duplicates of excluded tracks, or anything from the Excluded list below.")
+            if (!allowIndianBollywood) {
+                appendLine("6. STRICTLY PROHIBITED: NEVER recommend Hindi, Bollywood, Punjabi, Tamil, or Indian songs/soundtracks (e.g., T-Series, Arijit Singh, Atif Aslam, Bollywood OST) because the anchor song is NOT Indian/Hindi.")
+            }
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()
                 appendLine("Excluded Recently Played / Queued Songs:")
@@ -173,11 +182,17 @@ class SmartShuffleAiService {
             val parsed = parseSmartShuffleAiJson(rawJson)
                 ?: return Result.failure(IllegalStateException("Unable to parse Gemini AI Smart Shuffle recommendations."))
 
+            val cleanNormTitle = OnlineStreamRepository.normalizeTitleForDuplicate(seedTrack.title)
             val filteredRecs = parsed.recommendations.filter { rec ->
-                val normTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val normTitle = OnlineStreamRepository.normalizeTitleForDuplicate(rec.title)
+                val coreTitle = OnlineStreamRepository.cleanRawTrackTitle(rec.title).lowercase().trim()
+                val blockedBollywood = !allowIndianBollywood &&
+                    OnlineStreamRepository.isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")
                 normTitle.isNotBlank() &&
-                    normTitle != cleanTitle.lowercase().trim() &&
-                    normTitle !in excludedCoreTitles
+                    normTitle != cleanNormTitle &&
+                    coreTitle !in excludedCoreTitles &&
+                    normTitle !in excludedCoreTitles &&
+                    !blockedBollywood
             }
 
             val finalPlan = parsed.copy(recommendations = filteredRecs)

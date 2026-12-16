@@ -199,7 +199,16 @@ fun indonesianStrings(): AppStrings = AppStrings(
     aiSyncTooLate = "Lirik Muncul Terlalu Lambat",
     lyricsShiftedEarlierFormat = "Lirik dimajukan %.1f dtk",
     lyricsShiftedLaterFormat = "Lirik dimundurkan +%.1f dtk",
-    aiSyncCompleteMsg = "Waktu lirik berhasil disinkronkan oleh AI"
+    aiSyncCompleteMsg = "Waktu lirik berhasil disinkronkan oleh AI",
+    carAudioBoostLabel = "Boost Mobil / BT",
+    carAudioBoostTitle = "Bluetooth / Car Audio Boost",
+    carAudioBoostDesc = "Tambah penguatan preamp LoudnessEnhancer (+5 dB) agar suara di head unit Bluetooth mobil lantang dan bertenaga tanpa pecah",
+    audioSettingsSectionTitle = "Pengaturan Audio & Bluetooth",
+    permanentDeleteNoticeFormat = "\"%s\" dihapus permanen",
+    backupSectionTitle = "Cadangan & Riwayat Hapus",
+    backupSectionDesc = "Playlist dan daftar lagu terhapus otomatis disinkronkan ke Documents/EnbeesMusic/enbees_backup.json",
+    backupRestoreAction = "Pulihkan File Backup",
+    backupRestoreSuccessFormat = "Memulihkan %d playlist & %d daftar lagu terhapus"
 )
 
 fun englishStrings(): AppStrings = AppStrings(
@@ -401,5 +410,14 @@ fun englishStrings(): AppStrings = AppStrings(
     aiSyncTooLate = "Lyrics Appear Too Late",
     lyricsShiftedEarlierFormat = "Lyrics shifted %.1fs earlier",
     lyricsShiftedLaterFormat = "Lyrics shifted +%.1fs later",
-    aiSyncCompleteMsg = "Lyric timing synchronized with AI"
+    aiSyncCompleteMsg = "Lyric timing synchronized with AI",
+    carAudioBoostLabel = "Car / BT Boost",
+    carAudioBoostTitle = "Bluetooth / Car Audio Boost",
+    carAudioBoostDesc = "Add clean +5 dB LoudnessEnhancer preamp boost for louder Bluetooth speakers & car head units without distortion",
+    audioSettingsSectionTitle = "Audio & Bluetooth Settings",
+    permanentDeleteNoticeFormat = "Permanently deleted \"%s\"",
+    backupSectionTitle = "Backup & Deleted History",
+    backupSectionDesc = "Playlists and deleted song blacklist auto-sync to Documents/EnbeesMusic/enbees_backup.json",
+    backupRestoreAction = "Restore Backup JSON",
+    backupRestoreSuccessFormat = "Restored %d playlists & %d deleted-song rules"
 )

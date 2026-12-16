@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.example.data.local.DeletedSongDao
+import com.example.data.local.PublicBackupManager
 import com.example.data.local.TrackDao
 import com.example.data.local.TrackEntity
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +27,8 @@ import kotlinx.coroutines.withContext
 
 class MusicLibraryScanner(
     private val context: Context,
-    private val trackDao: TrackDao
+    private val trackDao: TrackDao,
+    private val deletedSongDao: DeletedSongDao? = null
 ) {
     suspend fun syncMediaStoreLibrary(): Int = withContext(Dispatchers.IO) {
         AlbumArtResolver.clearNoArtCache()
@@ -38,19 +41,23 @@ class MusicLibraryScanner(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
 
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.MIME_TYPE,
-            MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DATA
-        )
+        val deletedSongs = deletedSongDao?.getAllDeletedSongs().orEmpty()
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            add(MediaStore.Audio.Media.MIME_TYPE)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_ADDED)
+            add(MediaStore.Audio.Media.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Audio.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
 
         val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf("3000") // At least 3 seconds to skip short notification clips
@@ -74,6 +81,9 @@ class MusicLibraryScanner(
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
@@ -87,10 +97,18 @@ class MusicLibraryScanner(
                     val fileSize = cursor.getLong(sizeCol)
                     val durationMs = cursor.getLong(durCol)
                     val rawPath = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
-                    val folderName = rawPath
-                        .substringBeforeLast('/', "")
-                        .substringAfterLast('/', "Music")
-                        .ifBlank { "Music" }
+                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) ?: "" else ""
+                    val folderName = when {
+                        rawPath.isNotBlank() -> rawPath
+                            .substringBeforeLast('/', "")
+                            .substringAfterLast('/', "Music")
+                            .ifBlank { "Music" }
+                        relPath.isNotBlank() -> relPath
+                            .trimEnd('/')
+                            .substringAfterLast('/', "Music")
+                            .ifBlank { "Music" }
+                        else -> "Music"
+                    }
 
                     val existing = existingByUri[uriStr]
                     val specs = AudioInspector.inspect(
@@ -128,7 +146,7 @@ class MusicLibraryScanner(
                         mediaStoreAlbum ?: specs.album ?: "Koleksi Tunggal"
                     }
 
-                    discovered += TrackEntity(
+                    val candidateTrack = TrackEntity(
                         uriString = uriStr,
                         mediaStoreId = id,
                         title = rawTitle,
@@ -154,7 +172,11 @@ class MusicLibraryScanner(
                         lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
                         isImportedSaf = false,
                         hasCustomTags = existing?.hasCustomTags ?: false,
-                        isRemovedByUser = existing?.isRemovedByUser ?: false
+                        isRemovedByUser = false
+                    )
+                    val isBlacklisted = PublicBackupManager.isTrackBlacklisted(candidateTrack, deletedSongs)
+                    discovered += candidateTrack.copy(
+                        isRemovedByUser = (existing?.isRemovedByUser ?: false) || isBlacklisted
                     )
                 }
             }

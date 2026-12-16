@@ -1287,6 +1287,340 @@ class ExampleUnitTest {
         assertFalse(result.recommendedAutoUpdateCheck)
         assertEquals(2, result.tips.size)
     }
+
+    @Test
+    fun carAudioBoost_constantIsWithinSafePreampRange() {
+        val boostMb = com.example.player.EqualizerManager.CAR_AUDIO_BOOST_MB
+        assertTrue("CAR_AUDIO_BOOST_MB ($boostMb) must be in 400..600 mB", boostMb in 400..600)
+    }
+
+    @Test
+    fun antiBollywoodAndGenreEraLock_blocksHindiUnlessSeedIsIndian() {
+        val indoSlowRockSeed = TrackEntity(
+            uriString = "enbees://youtube/nike1",
+            title = "Nike Ardilla - Bintang Kehidupan (Official Music Video)",
+            artist = "Nike Ardilla",
+            album = "Bintang Kehidupan",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val bollywoodCandidate = TrackEntity(
+            uriString = "enbees://jiosaavn/bolly1",
+            title = "Kesariya Tera Ishq Hai Piya - Brahmastra",
+            artist = "Arijit Singh & Pritam",
+            album = "T-Series Bollywood Hits",
+            folderName = "ONLINE:JIOSAAVN"
+        )
+        val indoSameEraCandidate = TrackEntity(
+            uriString = "enbees://youtube/poppy1",
+            title = "Poppy Mercury - Surat Undangan (Official Audio)",
+            artist = "Poppy Mercury",
+            album = "Slow Rock 90an",
+            folderName = "ONLINE:YOUTUBE"
+        )
+
+        assertTrue(OnlineStreamRepository.isIndianOrBollywoodTrack(bollywoodCandidate))
+        assertFalse(OnlineStreamRepository.isIndianOrBollywoodTrack(indoSlowRockSeed))
+
+        val profile = OnlineStreamRepository.detectGenreAndEraProfile(indoSlowRockSeed)
+        assertTrue(profile.genreLabel.contains("Slow Rock", ignoreCase = true))
+
+        val filteredForIndo = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(bollywoodCandidate, indoSameEraCandidate),
+            finishedTrack = indoSlowRockSeed,
+            recentlyPlayedStableIds = emptySet(),
+            recentlyPlayedTracks = emptyList()
+        )
+        assertEquals(listOf(indoSameEraCandidate), filteredForIndo)
+
+        val hindiSeed = bollywoodCandidate.copy(uriString = "enbees://youtube/hindiSeed")
+        val anotherBollywoodTrack = TrackEntity(
+            uriString = "enbees://jiosaavn/bolly2",
+            title = "Tum Hi Ho - Aashiqui 2",
+            artist = "Arijit Singh & Mithoon",
+            album = "Bollywood Classics",
+            folderName = "ONLINE:JIOSAAVN"
+        )
+        val filteredForHindi = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(anotherBollywoodTrack, indoSameEraCandidate),
+            finishedTrack = hindiSeed,
+            recentlyPlayedStableIds = emptySet(),
+            recentlyPlayedTracks = emptyList()
+        )
+        assertTrue(filteredForHindi.contains(anotherBollywoodTrack))
+    }
+
+    @Test
+    fun crossPlatformAntiDuplicateAndLast20Exclusion_filtersNormalizedDuplicatesAndRecent20() {
+        val seed = TrackEntity(
+            uriString = "enbees://youtube/seed_dewa",
+            title = "Dewa 19 - Risalah Hati (Official Video)",
+            artist = "Dewa 19",
+            album = "Bintang Lima",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        val sameSongSoundCloud = TrackEntity(
+            uriString = "enbees://soundcloud/risalah_sc",
+            title = "Risalah Hati [Lyrics] HD Audio",
+            artist = "Dewa 19 - Topic",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD"
+        )
+        val recentHistory = (1..20).map { i ->
+            TrackEntity(
+                uriString = "enbees://youtube/recent_$i",
+                title = "Lagu Lama $i",
+                artist = "Artis $i",
+                album = "Album $i",
+                folderName = "ONLINE:YOUTUBE"
+            )
+        }
+        val candidateFromRecent20 = recentHistory[19].copy(uriString = "enbees://audius/recent_dup_20")
+        val freshTrack = TrackEntity(
+            uriString = "enbees://youtube/sheila_sephia",
+            title = "Sheila On 7 - Sephia",
+            artist = "Sheila On 7",
+            album = "Kisah Klasik",
+            folderName = "ONLINE:YOUTUBE"
+        )
+
+        val filtered = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(sameSongSoundCloud, candidateFromRecent20, freshTrack),
+            finishedTrack = seed,
+            recentlyPlayedStableIds = recentHistory.map { it.stableId }.toSet(),
+            recentlyPlayedTracks = recentHistory
+        )
+        assertEquals(listOf(freshTrack), filtered)
+    }
+
+    @Test
+    fun onlineTrackDownloader_computesByteRangeChunksAndContentRange() {
+        val total = com.example.data.online.OnlineTrackDownloader.parseTotalBytesFromContentRange("bytes 0-0/1200000")
+        assertEquals(1_200_000L, total)
+        assertNull(com.example.data.online.OnlineTrackDownloader.parseTotalBytesFromContentRange("invalid"))
+
+        val chunks = com.example.data.online.OnlineTrackDownloader.computeByteRangeChunks(
+            totalBytes = 1_200_000L,
+            chunkSizeBytes = 524_288L
+        )
+        assertEquals(3, chunks.size)
+        assertEquals(0L..524_287L, chunks[0])
+        assertEquals(524_288L..1_048_575L, chunks[1])
+        assertEquals(1_048_576L..1_199_999L, chunks[2])
+    }
+
+    @Test
+    fun playerGuards_preventEarlyAutoAdvanceAndIgnorePhantomHeadsetKeys() {
+        // Auto-advance guard on STATE_ENDED
+        assertFalse(
+            AudioPlayerManager.shouldTriggerAutoAdvanceOnEnded(
+                durationMs = 200_000L,
+                currentPositionMs = 45_000L,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+                hasNextMediaItem = false
+            )
+        )
+        assertTrue(
+            AudioPlayerManager.shouldTriggerAutoAdvanceOnEnded(
+                durationMs = 200_000L,
+                currentPositionMs = 198_500L,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+                hasNextMediaItem = false
+            )
+        )
+
+        // Phantom BT / Wired headset key guard
+        assertTrue(
+            com.example.player.PlaybackService.shouldIgnorePhantomMediaKey(
+                keyCode = android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+                repeatCount = 0,
+                nowElapsedMs = 5_000L,
+                lastDeviceConnectedAtMs = 4_200L,
+                lastHeadsetHookAtMs = 0L
+            )
+        )
+        assertFalse(
+            com.example.player.PlaybackService.shouldIgnorePhantomMediaKey(
+                keyCode = android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+                repeatCount = 0,
+                nowElapsedMs = 8_000L,
+                lastDeviceConnectedAtMs = 4_200L,
+                lastHeadsetHookAtMs = 0L
+            )
+        )
+        assertTrue(
+            com.example.player.PlaybackService.shouldIgnorePhantomMediaKey(
+                keyCode = android.view.KeyEvent.KEYCODE_HEADSETHOOK,
+                repeatCount = 0,
+                nowElapsedMs = 10_200L,
+                lastDeviceConnectedAtMs = 1_000L,
+                lastHeadsetHookAtMs = 10_000L
+            )
+        )
+    }
+
+    @Test
+    fun searchOrdering_prioritizesOriginalVersionsOverHighBitrateRemixesUnlessExplicitlySearched() {
+        val losslessRemix = TrackEntity(
+            uriString = "https://audius.co/stream/kangen_koplo.flac",
+            title = "Kangen (DJ Koplo Jedag Jedug Remix)",
+            artist = "DJ Velocity",
+            album = "Bootleg",
+            folderName = "ONLINE:AUDIUS",
+            formatLabel = "FLAC",
+            bitrateKbps = 1200,
+            isLossless = true
+        )
+        val slowedReverb = TrackEntity(
+            uriString = "enbees://soundcloud/kangen_slowed",
+            title = "Kangen (Slowed + Reverb Nightcore 8D)",
+            artist = "Slowed Hub",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            formatLabel = "MP3",
+            bitrateKbps = 320
+        )
+        val karaokeCover = TrackEntity(
+            uriString = "enbees://youtube/kangen_karaoke",
+            title = "Kangen (Karaoke Instrumental Cover)",
+            artist = "Karaoke Studio",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            formatLabel = "OPUS",
+            bitrateKbps = 192
+        )
+        val officialYtLowBitrate = TrackEntity(
+            uriString = "enbees://youtube/kangen_official",
+            title = "Dewa 19 - Kangen (Official Music Video)",
+            artist = "Aquarius Musikindo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            formatLabel = "OPUS",
+            bitrateKbps = 160
+        )
+        val officialJioSaavn320 = TrackEntity(
+            uriString = "https://aac.saavncdn.com/kangen_320.mp4",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Dewa 19",
+            folderName = "ONLINE:JIOSAAVN",
+            formatLabel = "AAC",
+            bitrateKbps = 320
+        )
+
+        val sortedOriginalSearch = OnlineStreamRepository.sortBySearchRelevanceThenQuality(
+            tracks = listOf(losslessRemix, slowedReverb, karaokeCover, officialYtLowBitrate, officialJioSaavn320),
+            query = "Dewa 19 Kangen"
+        )
+
+        // Originals must outrank high-bitrate remixes/covers, ordered by bitrate among originals
+        assertEquals(officialJioSaavn320, sortedOriginalSearch[0])
+        assertEquals(officialYtLowBitrate, sortedOriginalSearch[1])
+        assertTrue(sortedOriginalSearch.indexOf(officialYtLowBitrate) < sortedOriginalSearch.indexOf(losslessRemix))
+        assertTrue(sortedOriginalSearch.indexOf(officialYtLowBitrate) < sortedOriginalSearch.indexOf(slowedReverb))
+        assertTrue(sortedOriginalSearch.indexOf(officialYtLowBitrate) < sortedOriginalSearch.indexOf(karaokeCover))
+
+        // When user explicitly searches "remix", remixes matching that tag must NOT be penalized
+        val clubRemix = TrackEntity(
+            uriString = "https://soundcloud.com/kangen_club_remix",
+            title = "Kangen (Club Remix)",
+            artist = "Club Mixers",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            formatLabel = "MP3",
+            bitrateKbps = 320
+        )
+        assertTrue(OnlineStreamRepository.isNonOriginalVariant(losslessRemix, "Dewa 19 Kangen"))
+        assertTrue(OnlineStreamRepository.isNonOriginalVariant(clubRemix, "Dewa 19 Kangen"))
+        assertFalse(OnlineStreamRepository.isNonOriginalVariant(clubRemix, "Kangen remix"))
+        assertTrue(
+            OnlineStreamRepository.computeOriginalityScore(officialYtLowBitrate, "Dewa 19 Kangen") >
+                OnlineStreamRepository.computeOriginalityScore(losslessRemix, "Dewa 19 Kangen")
+        )
+    }
+
+    @Test
+    fun publicBackupManager_serializesAndBlacklistsDeletedSongsAcrossReinstalls() {
+        val downloadedTrack = TrackEntity(
+            uriString = "content://media/external/audio/media/901",
+            canonicalUri = "content://media/external/audio/media/901",
+            title = "Bintang Kehidupan (Official Video)",
+            artist = "Nike Ardilla",
+            album = "Bintang Kehidupan",
+            folderName = "Enbees Music",
+            filePath = "/storage/emulated/0/Music/Enbees Music/Nike Ardilla - Bintang Kehidupan.m4a",
+            bitrateKbps = 320
+        )
+        assertTrue(com.example.data.local.PublicBackupManager.isDownloadedInEnbeesFolder(downloadedTrack))
+
+        val deletedEntity = com.example.data.local.PublicBackupManager.buildDeletedSongEntity(downloadedTrack)
+        assertEquals(downloadedTrack.stableId, deletedEntity.trackId)
+        assertEquals(downloadedTrack.filePath, deletedEntity.filePath)
+        assertTrue(deletedEntity.normalizedTitleArtist.contains("bintang kehidupan"))
+
+        // After uninstall/reinstall MediaStore assigns a brand-new content URI ID, yet blacklist still matches!
+        val rescannedAfterReinstall = downloadedTrack.copy(
+            uriString = "content://media/external/audio/media/9999",
+            canonicalUri = "content://media/external/audio/media/9999",
+            title = "Bintang Kehidupan",
+            artist = "Nike Ardilla - Topic",
+            filePath = ""
+        )
+        assertTrue(
+            com.example.data.local.PublicBackupManager.isTrackBlacklisted(
+                track = rescannedAfterReinstall,
+                deletedSongs = listOf(deletedEntity)
+            )
+        )
+
+        val unrelatedTrack = downloadedTrack.copy(
+            uriString = "content://media/external/audio/media/555",
+            canonicalUri = "content://media/external/audio/media/555",
+            title = "Seberkas Sinar",
+            artist = "Nike Ardilla",
+            filePath = "/storage/emulated/0/Music/Enbees Music/Nike Ardilla - Seberkas Sinar.m4a"
+        )
+        assertFalse(
+            com.example.data.local.PublicBackupManager.isTrackBlacklisted(
+                track = unrelatedTrack,
+                deletedSongs = listOf(deletedEntity)
+            )
+        )
+
+        val backupDoc = com.example.data.local.EnbeesBackupDocument(
+            version = 1,
+            updatedAtMs = 1_700_000_000_000L,
+            playlists = listOf(
+                com.example.data.local.BackupPlaylist(
+                    name = "Favorit Mobil",
+                    description = "Slow Rock 90an",
+                    tracks = listOf(
+                        com.example.data.local.BackupPlaylistTrack(
+                            title = "Kangen",
+                            artist = "Dewa 19",
+                            uriString = "enbees://youtube/kangen1",
+                            folderName = "ONLINE:YOUTUBE"
+                        )
+                    )
+                )
+            ),
+            deleted_songs = listOf(
+                com.example.data.local.BackupDeletedSong(
+                    trackId = deletedEntity.trackId,
+                    filePath = deletedEntity.filePath,
+                    normalizedTitleArtist = deletedEntity.normalizedTitleArtist,
+                    deletedAtMs = deletedEntity.deletedAtMs
+                )
+            )
+        )
+        val json = com.example.data.local.PublicBackupManager.serializeBackupDocument(backupDoc)
+        val parsed = com.example.data.local.PublicBackupManager.parseBackupDocument(json)
+        assertTrue(parsed != null)
+        assertEquals(1, parsed!!.playlists.size)
+        assertEquals("Favorit Mobil", parsed.playlists[0].name)
+        assertEquals("Kangen", parsed.playlists[0].tracks[0].title)
+        assertEquals(1, parsed.deleted_songs.size)
+        assertEquals(deletedEntity.normalizedTitleArtist, parsed.deleted_songs[0].normalizedTitleArtist)
+    }
 }
 
 

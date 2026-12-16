@@ -34,7 +34,8 @@ data class EqualizerUiState(
     val bassBoostStrength: Int = 250,
     val virtualizerStrength: Int = 180,
     val preAmpDb: Float = 0f,
-    val activePresetName: String = "Warm Walnut"
+    val activePresetName: String = "Warm Walnut",
+    val carAudioBoostEnabled: Boolean = false
 ) {
     companion object {
         fun defaultBands(): List<EqBandUi> = listOf(
@@ -230,7 +231,8 @@ class EqualizerManager(
             bassBoostStrength = prefs.bassBoostStrength,
             virtualizerStrength = prefs.virtualizerStrength,
             preAmpDb = prefs.preAmpDb,
-            activePresetName = prefs.activePresetName
+            activePresetName = prefs.activePresetName,
+            carAudioBoostEnabled = prefs.carAudioBoostEnabled
         )
         applyHardwareEffects()
     }
@@ -321,11 +323,22 @@ class EqualizerManager(
 
         runCatching {
             loudnessEnhancer?.let { le ->
-                le.enabled = active && current.preAmpDb > 0.1f
-                if (active) {
-                    le.setTargetGain((current.preAmpDb * 100f).roundToInt().coerceIn(0, 1200))
+                val baseMb = if (active) (current.preAmpDb * 100f).roundToInt().coerceIn(0, 900) else 0
+                val carBoostMb = if (current.carAudioBoostEnabled) CAR_AUDIO_BOOST_MB else 0
+                val targetMb = (baseMb + carBoostMb).coerceIn(0, 950)
+                le.enabled = targetMb > 0
+                if (targetMb > 0) {
+                    le.setTargetGain(targetMb)
                 }
             }
+        }
+    }
+
+    fun setCarAudioBoostEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(carAudioBoostEnabled = enabled)
+        applyHardwareEffects()
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setCarAudioBoostEnabled(enabled)
         }
     }
 
@@ -473,5 +486,9 @@ class EqualizerManager(
 
     fun release() {
         releaseHardwareEffects()
+    }
+
+    companion object {
+        const val CAR_AUDIO_BOOST_MB = 500
     }
 }

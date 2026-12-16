@@ -29,6 +29,14 @@ object BackupStreamRegistry {
         }
     }
 
+    fun peekAllBackupStreams(currentUri: String): List<String> {
+        if (currentUri.isBlank()) return emptyList()
+        val list = backupUrlsByMediaUri[currentUri] ?: return emptyList()
+        synchronized(list) {
+            return list.toList()
+        }
+    }
+
     fun hasBackup(currentUri: String): Boolean {
         if (currentUri.isBlank()) return false
         val list = backupUrlsByMediaUri[currentUri] ?: return false

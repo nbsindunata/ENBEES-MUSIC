@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistTrackCrossRef::class,
         LyricsEntity::class,
         EqPresetEntity::class,
-        DailyListeningEntity::class
+        DailyListeningEntity::class,
+        DeletedSongEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class EnbeesDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class EnbeesDatabase : RoomDatabase() {
     abstract fun lyricsDao(): LyricsDao
     abstract fun equalizerDao(): EqualizerDao
     abstract fun dailyListeningDao(): DailyListeningDao
+    abstract fun deletedSongDao(): DeletedSongDao
 
     companion object {
         const val DATABASE_NAME = "enbees_audio.db"
@@ -50,6 +52,22 @@ abstract class EnbeesDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS deleted_songs (
+                        matchKey TEXT NOT NULL PRIMARY KEY,
+                        trackId TEXT NOT NULL DEFAULT '',
+                        filePath TEXT NOT NULL DEFAULT '',
+                        normalizedTitleArtist TEXT NOT NULL DEFAULT '',
+                        deletedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): EnbeesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -57,7 +75,7 @@ abstract class EnbeesDatabase : RoomDatabase() {
                     EnbeesDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

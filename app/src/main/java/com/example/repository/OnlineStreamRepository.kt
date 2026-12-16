@@ -20,7 +20,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
@@ -137,6 +141,17 @@ data class SmartShuffleSelectionResult(
 data class SmartShuffleOutcome(
     val selection: SmartShuffleSelectionResult? = null,
     val aiErrorMessage: String? = null
+)
+
+data class GenreEraProfile(
+    val genreLabel: String,
+    val eraLabel: String,
+    val searchKeywords: List<String>
+)
+
+data class DownloadResolutionResult(
+    val primaryTrack: TrackEntity,
+    val candidateStreams: List<TrackEntity>
 )
 
 class OnlineStreamRepository(
@@ -258,7 +273,7 @@ class OnlineStreamRepository(
         withContext(Dispatchers.IO) {
             try {
                 ensureNewPipeInitialized()
-                val effectiveQuery = query.trim().ifBlank { "trending music official audio" }
+                val effectiveQuery = query.trim().ifBlank { "musik populer indonesia official audio" }
                 val searchExtractor = ServiceList.YouTube.getSearchExtractor(effectiveQuery)
                 searchExtractor.fetchPage()
 
@@ -556,6 +571,138 @@ class OnlineStreamRepository(
         all.filterNot { it == preferred }.forEach { add(it) }
     }
 
+    private fun buildMergedSearchBundle(
+        bundles: List<OnlineSearchResultBundle>,
+        cleanQuery: String
+    ): OnlineSearchResultBundle {
+        val allowBollywood = cleanQuery.isNotBlank() && isIndianOrBollywoodQuery(cleanQuery)
+        val uniqueTracks = bundles
+            .flatMap { it.tracks }
+            .distinctBy { it.uriString }
+            .distinctBy {
+                "${it.folderName}|${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}|${it.formatLabel}|${it.bitrateKbps}"
+            }
+            .let { list ->
+                if (cleanQuery.isBlank() && !allowBollywood) {
+                    list.filterNot { isIndianOrBollywoodTrack(it) }
+                } else {
+                    list
+                }
+            }
+
+        val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
+        val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
+            .distinctBy { "${it.platform.name}:${it.id}" }
+
+        return OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
+    }
+
+    fun searchUnifiedStreaming(query: String): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
+        val cleanQuery = query.trim()
+        val cacheKey = cleanQuery.lowercase()
+        val cached = searchCache[cacheKey]
+        val now = System.currentTimeMillis()
+        if (cached != null && now - cached.timestampMs < 3 * 60_000L) {
+            send(Result.success(cached.bundle))
+            return@channelFlow
+        }
+
+        val mutex = Mutex()
+        val collectedBundles = mutableListOf<OnlineSearchResultBundle>()
+        var lastEmittedBundle: OnlineSearchResultBundle? = null
+        val isBlankDiscovery = cleanQuery.isBlank()
+
+        val jobs = buildList {
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(4200L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3600L) { runCatching { fetchAudius(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3800L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            if (!isBlankDiscovery) {
+                add(launch(Dispatchers.IO) {
+                    withTimeoutOrNull(3500L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() }?.let { b ->
+                        val merged = mutex.withLock {
+                            collectedBundles.add(b)
+                            buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        }
+                        if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                    }
+                })
+            }
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3600L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3200L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3500L) { runCatching { fetchBandcamp(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                    }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
+        }
+
+        jobs.forEach { it.join() }
+
+        val finalBundle = lastEmittedBundle
+        if (finalBundle == null && collectedBundles.isEmpty()) {
+            send(
+                Result.failure(
+                    IllegalStateException("Tidak dapat terhubung ke layanan musik online. Periksa koneksi internet Anda.")
+                )
+            )
+        } else if (finalBundle != null && finalBundle.tracks.isNotEmpty()) {
+            searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
+        }
+    }
+
     suspend fun searchUnified(query: String): Result<OnlineSearchResultBundle> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         val cacheKey = cleanQuery.lowercase()
@@ -566,15 +713,18 @@ class OnlineStreamRepository(
         }
 
         coroutineScope {
-            val bundles = listOf(
-                async { withTimeoutOrNull(3600L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() } },
-                async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() } },
-                async { withTimeoutOrNull(3100L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() } },
+            val isBlankDiscovery = cleanQuery.isBlank()
+            val bundles = listOfNotNull(
+                async { withTimeoutOrNull(3800L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() } },
+                if (!isBlankDiscovery) {
+                    async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() } }
+                } else null,
+                async { withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() } },
                 async { withTimeoutOrNull(3400L) { runCatching { fetchAudius(cleanQuery) }.getOrNull() } },
-                async { withTimeoutOrNull(3100L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() } },
+                async { withTimeoutOrNull(3200L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() } },
                 async { withTimeoutOrNull(3400L) { runCatching { fetchBandcamp(cleanQuery) }.getOrNull() } },
                 async { withTimeoutOrNull(3600L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() } },
-                async { withTimeoutOrNull(3800L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() } }
+                async { withTimeoutOrNull(4200L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() } }
             ).awaitAll().filterNotNull()
 
             if (bundles.isEmpty()) {
@@ -583,19 +733,8 @@ class OnlineStreamRepository(
                 )
             }
 
-            val uniqueTracks = bundles
-                .flatMap { it.tracks }
-                .distinctBy { it.uriString }
-                .distinctBy {
-                    "${it.folderName}|${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}|${it.formatLabel}|${it.bitrateKbps}"
-                }
-
-            val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
-            val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
-                .distinctBy { "${it.platform.name}:${it.id}" }
-
-            val resultBundle = OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
-            if (sortedTracks.isNotEmpty()) {
+            val resultBundle = buildMergedSearchBundle(bundles, cleanQuery)
+            if (resultBundle.tracks.isNotEmpty()) {
                 searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), resultBundle)
             }
             Result.success(resultBundle)
@@ -728,18 +867,22 @@ class OnlineStreamRepository(
         anchorTrack: TrackEntity = finishedTrack,
         playlistSeedTracks: List<TrackEntity> = emptyList()
     ): SmartShuffleOutcome = withContext(Dispatchers.IO) {
+        val recentHistory = recentlyPlayedTracks.take(20.coerceAtLeast(recentlyPlayedTracks.size))
+        val excludedTracks = (recentHistory + finishedTrack + anchorTrack).distinctBy { it.stableId }
+        val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack) || isIndianOrBollywoodTrack(finishedTrack)
+        val genreEraProfile = detectGenreAndEraProfile(anchorTrack)
+
         val excludedStableIds = buildSet {
             addAll(extraExcludedStableIds)
-            recentlyPlayedTracks.forEach { add(it.stableId) }
-            add(finishedTrack.stableId)
-            add(anchorTrack.stableId)
+            excludedTracks.forEach { add(it.stableId) }
         }
         val excludedCoreTitles = buildSet {
-            addAll(extractCoreTrackTitles(finishedTrack))
-            addAll(extractCoreTrackTitles(anchorTrack))
-            recentlyPlayedTracks.forEach { addAll(extractCoreTrackTitles(it)) }
+            excludedTracks.forEach { t ->
+                addAll(extractCoreTrackTitles(t))
+                normalizeTitleForDuplicate(t.title).takeIf { it.isNotBlank() }?.let(::add)
+            }
         }
-        val recentTitleArtistList = recentlyPlayedTracks.take(50).mapNotNull { t ->
+        val recentTitleArtistList = recentHistory.take(20).mapNotNull { t ->
             val titlePart = cleanRawTrackTitle(t.title).ifBlank { t.title.trim() }
             val artistPart = cleanRawArtist(t.artist)
             when {
@@ -781,6 +924,9 @@ class OnlineStreamRepository(
             } else aiPlan.recommendations.shuffled()
 
             for (rec in orderedRecs.take(6)) {
+                if (!allowIndianBollywood && isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")) {
+                    continue
+                }
                 smartShuffleAiService.markRecommendationUsed(rec.title, rec.artist)
                 val query = listOf(rec.artist, rec.title).filter { it.isNotBlank() }.joinToString(" ").trim()
                 if (query.isBlank()) continue
@@ -791,7 +937,9 @@ class OnlineStreamRepository(
                     finishedTrack = finishedTrack,
                     recentlyPlayedStableIds = excludedStableIds,
                     recentlyPlayedCoreTitles = excludedCoreTitles,
-                    expectedLanguage = expectedLanguage
+                    expectedLanguage = expectedLanguage,
+                    recentlyPlayedTracks = excludedTracks,
+                    allowIndianBollywood = allowIndianBollywood
                 ).filter { cand ->
                     isAcceptableAiSearchMatch(rec.title, rec.artist, cand, anchorTrack)
                 }
@@ -819,7 +967,7 @@ class OnlineStreamRepository(
                         return@withContext SmartShuffleOutcome(
                             selection = SmartShuffleSelectionResult(
                                 track = resolved,
-                                detectedGenre = rec.genre.ifBlank { aiGenreHint.orEmpty() },
+                                detectedGenre = rec.genre.ifBlank { aiGenreHint ?: genreEraProfile.genreLabel },
                                 detectedLanguage = rec.language.ifBlank { aiLanguageHint ?: expectedLanguage.displayName },
                                 usedAi = true
                             ),
@@ -835,17 +983,21 @@ class OnlineStreamRepository(
         val detectedLang = TrackLanguage.fromLabel(aiLanguageHint)
             .takeIf { it != TrackLanguage.UNKNOWN }
             ?: detectTrackLanguageHint(anchorTrack)
-        val genreHint = aiGenreHint ?: detectGenreForTrack(anchorTrack, cleanArtist, cleanTitle)
+        val genreHint = aiGenreHint?.takeIf { it.isNotBlank() }
+            ?: genreEraProfile.genreLabel.takeIf { it.isNotBlank() }
+            ?: detectGenreForTrack(anchorTrack, cleanArtist, cleanTitle)
 
         val langQueryPrefix = detectedLang.queryKeyword
         val genreQueries = buildList {
             if (cleanArtist.isNotBlank()) {
+                add("$cleanArtist lagu populer")
                 add("$cleanArtist popular songs")
-                add(cleanArtist)
             }
+            genreEraProfile.searchKeywords.forEach { kw -> add(kw) }
             if (!genreHint.isNullOrBlank() && langQueryPrefix.isNotBlank()) {
-                add("$langQueryPrefix $genreHint songs")
-                add("$genreHint $langQueryPrefix music")
+                val eraPart = genreEraProfile.eraLabel.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                add("$langQueryPrefix $genreHint$eraPart songs")
+                add("$genreHint$eraPart $langQueryPrefix music")
             }
             if (!genreHint.isNullOrBlank()) add("$genreHint songs")
             if (cleanTitle.isNotBlank()) add(cleanTitle)
@@ -860,7 +1012,9 @@ class OnlineStreamRepository(
                 finishedTrack = finishedTrack,
                 recentlyPlayedStableIds = excludedStableIds,
                 recentlyPlayedCoreTitles = excludedCoreTitles,
-                expectedLanguage = detectedLang
+                expectedLanguage = detectedLang,
+                recentlyPlayedTracks = excludedTracks,
+                allowIndianBollywood = allowIndianBollywood
             )
             for (cand in filtered) {
                 if (seenIds.add(cand.stableId)) collectedPool.add(cand)
@@ -869,12 +1023,17 @@ class OnlineStreamRepository(
         }
 
         val anchorArtistTokens = tokenizeForMatch(cleanArtist)
+        val genreTokens = tokenizeForMatch("${genreEraProfile.genreLabel} ${genreEraProfile.eraLabel}")
         val prioritizedPool = collectedPool.sortedByDescending { cand ->
             val artistBonus = if (anchorArtistTokens.isNotEmpty()) {
                 tokenOverlapScore(anchorArtistTokens, tokenizeForMatch("${cand.artist} ${cand.title}"))
             } else 0.0
             val langBonus = if (detectedLang != TrackLanguage.UNKNOWN && detectTrackLanguageHint(cand) == detectedLang) 1.0 else 0.0
-            artistBonus * 2.0 + langBonus
+            val genreEraBonus = if (genreTokens.isNotEmpty()) {
+                tokenOverlapScore(genreTokens, tokenizeForMatch("${cand.title} ${cand.artist} ${cand.album}")) * 1.2
+            } else 0.0
+            val ytBonus = if (OnlinePlatform.fromTrack(cand) == OnlinePlatform.YOUTUBE) 0.4 else 0.0
+            (artistBonus * 2.0) + langBonus + genreEraBonus + ytBonus
         }
 
         val randomizedCandidates = if (prioritizedPool.size > 4) {
@@ -1025,6 +1184,49 @@ class OnlineStreamRepository(
 
     suspend fun resolveTrackForDownload(track: TrackEntity): Result<TrackEntity> = withContext(Dispatchers.IO) {
         resolveSingleTrackResult(track)
+    }
+
+    suspend fun resolveDownloadCandidates(track: TrackEntity): Result<DownloadResolutionResult> = withContext(Dispatchers.IO) {
+        val primaryResult = resolveSingleTrackResult(track)
+        val primary = primaryResult.getOrElse { return@withContext Result.failure(it) }
+
+        val backupUrls = BackupStreamRegistry.peekAllBackupStreams(primary.uriString)
+            .filter { it.startsWith("http", ignoreCase = true) && !AudioPlayerManager.isHlsMediaSource(it) }
+
+        val backupTracks = backupUrls.map { bUrl ->
+            val lower = bUrl.lowercase()
+            val isM4a = lower.contains("mime=audio%2fmp4") ||
+                lower.contains("mime=audio/mp4") ||
+                lower.contains("itag=140") ||
+                lower.contains("itag=139") ||
+                lower.contains(".m4a")
+            val isOpus = lower.contains("mime=audio%2fwebm") ||
+                lower.contains("mime=audio/webm") ||
+                lower.contains("itag=251") ||
+                lower.contains("itag=250") ||
+                lower.contains("itag=249") ||
+                lower.contains(".opus") ||
+                lower.contains(".webm")
+            primary.copy(
+                uriString = bUrl,
+                formatLabel = when {
+                    isM4a -> "AAC"
+                    isOpus -> "OPUS"
+                    else -> primary.formatLabel
+                },
+                mimeType = when {
+                    isM4a -> "audio/mp4"
+                    isOpus -> "audio/webm"
+                    else -> primary.mimeType
+                }
+            )
+        }
+
+        // Order progressive non-HLS primary first, then .m4a/AAC fallbacks before other backups
+        val m4aBackups = backupTracks.filter { it.formatLabel == "AAC" || it.mimeType.contains("mp4", true) }
+        val otherBackups = backupTracks.filterNot { it in m4aBackups }
+        val candidates = (listOf(primary) + m4aBackups + otherBackups).distinctBy { it.uriString }
+        Result.success(DownloadResolutionResult(primaryTrack = primary, candidateStreams = candidates))
     }
 
     private suspend fun resolveSingleTrack(track: TrackEntity): TrackEntity? =
@@ -2125,7 +2327,9 @@ class OnlineStreamRepository(
     private fun fetchYouTubeViaInvidious(baseUrl: String, query: String): OnlineSearchResultBundle {
         val tracks = mutableListOf<TrackEntity>()
         if (query.isBlank()) {
-            val body = httpGet("$baseUrl/api/v1/popular", fast = true) ?: return OnlineSearchResultBundle(emptyList(), emptyList())
+            val body = httpGet("$baseUrl/api/v1/popular?region=ID", fast = true)
+                ?: httpGet("$baseUrl/api/v1/search?q=${encode("musik populer indonesia")}&type=video&region=ID", fast = true)
+                ?: return OnlineSearchResultBundle(emptyList(), emptyList())
             val arr = JSONArray(body)
             for (i in 0 until arr.length().coerceAtMost(8)) arr.optJSONObject(i)?.let { parseInvidiousVideo(it)?.let(tracks::add) }
         } else {
@@ -3323,29 +3527,105 @@ class OnlineStreamRepository(
             tracks.sortedWith(AUDIO_QUALITY_COMPARATOR)
 
         private val SEARCH_VARIANT_TAGS = listOf(
-            "remix", "breakbeat", "slowed", "reverb", "sped up", "karaoke",
-            "cover", "instrumental", "nightcore", "1 hour", "full album",
-            "nonstop", "reaction", "live"
+            "remix", "dj", "jedag jedug", "slowed", "reverb", "speed up", "sped up",
+            "nightcore", "8d", "cover", "karaoke", "instrumental", "mashup", "bootleg",
+            "koplo", "breakbeat", "lofi", "lo-fi", "chipmunk", "1 hour", "full album",
+            "nonstop", "reaction"
         )
+
+        private val NON_ORIGINAL_KEYWORDS = listOf(
+            "remix", "dj", "jedag jedug", "slowed", "reverb", "speed up", "sped up",
+            "nightcore", "8d", "cover", "karaoke", "instrumental", "mashup", "bootleg",
+            "koplo", "breakbeat", "chipmunk"
+        )
+
+        private val OFFICIAL_ORIGINAL_KEYWORDS = listOf(
+            "official audio", "official video", "official music video",
+            "official mv", "official lyric video", "official visualizer"
+        )
+
+        private val LYRIC_ORIGINAL_KEYWORDS = listOf("lyrics", "lyric", "lirik")
+
+        private fun containsKeywordToken(textLower: String, keywordLower: String): Boolean {
+            if (textLower.isBlank() || keywordLower.isBlank()) return false
+            return Regex("""(?<!\p{L}|\p{N})${Regex.escape(keywordLower)}(?!\p{L}|\p{N})""")
+                .containsMatchIn(textLower)
+        }
+
+        fun isNonOriginalVariant(track: TrackEntity, query: String): Boolean =
+            computeOriginalityScore(track, query) < 0
+
+        fun computeOriginalityScore(track: TrackEntity, query: String): Int {
+            val lowerText = "${track.title} ${track.artist} ${track.album}".lowercase()
+            val queryLower = query.trim().lowercase()
+            val queryWantsLongMix = listOf("album", "mix", "full", "nonstop", "concert", "live")
+                .any { containsKeywordToken(queryLower, it) }
+
+            val unmatchedNonOriginalCount = NON_ORIGINAL_KEYWORDS.count { kw ->
+                containsKeywordToken(lowerText, kw) && !containsKeywordToken(queryLower, kw)
+            }
+            val hasLongMixTag = listOf("1 hour", "full album", "nonstop", "megamix")
+                .any { lowerText.contains(it) && !queryLower.contains(it) }
+            val isLongMixMismatch = (!queryWantsLongMix && track.durationMs > 900_000L) || hasLongMixTag
+
+            if (unmatchedNonOriginalCount > 0 || isLongMixMismatch) {
+                val basePenalty = unmatchedNonOriginalCount.coerceAtLeast(1) * 20
+                val mixPenalty = if (isLongMixMismatch) 15 else 0
+                return -(basePenalty + mixPenalty)
+            }
+
+            val hasOfficialTag = OFFICIAL_ORIGINAL_KEYWORDS.any { lowerText.contains(it) }
+            val hasLyricsTag = LYRIC_ORIGINAL_KEYWORDS.any { containsKeywordToken(lowerText, it) }
+
+            val cleanArtist = cleanRawArtist(track.artist).lowercase()
+            val artistLower = track.artist.lowercase()
+            val queryTokens = queryLower.replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                .split(Regex("""\s+""")).filter { it.length >= 2 }
+            val artistTokens = tokenizeForMatch(cleanArtist)
+            val isVerifiedArtistChannel = cleanArtist.isNotBlank() &&
+                cleanArtist !in GENERIC_ARTISTS &&
+                (
+                    artistLower.contains("- topic") ||
+                        artistLower.contains("vevo") ||
+                        artistLower.contains("official") ||
+                        (queryTokens.isNotEmpty() && artistTokens.any { aTok -> queryTokens.any { it == aTok } }) ||
+                        track.folderName.uppercase() in setOf("ONLINE:JIOSAAVN", "ONLINE:AUDIUS", "ONLINE:ARCHIVE")
+                    )
+
+            return when {
+                hasOfficialTag || isVerifiedArtistChannel -> 140
+                hasLyricsTag -> 130
+                else -> 110
+            }
+        }
 
         private data class RankedSearchTrack(
             val track: TrackEntity,
-            val tier: Int,
-            val specificity: Double,
-            val canonicalKey: String
+            val relevanceBucket: Int,
+            val originalityScore: Int
         )
 
         fun sortBySearchRelevanceThenQuality(tracks: List<TrackEntity>, query: String): List<TrackEntity> {
             val cleanQuery = query.trim()
-            if (cleanQuery.isBlank() || tracks.size <= 1) return sortByHighestAudioQuality(tracks)
+            if (tracks.size <= 1) return tracks
+            if (cleanQuery.isBlank()) {
+                return tracks.sortedWith(
+                    compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
+                        .then(AUDIO_QUALITY_COMPARATOR)
+                )
+            }
 
             val queryLower = cleanQuery.lowercase()
             val queryTokens = queryLower.replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
                 .split(Regex("""\s+""")).filter { it.isNotBlank() }.distinct()
-            if (queryTokens.isEmpty()) return sortByHighestAudioQuality(tracks)
+            if (queryTokens.isEmpty()) {
+                return tracks.sortedWith(
+                    compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
+                        .then(AUDIO_QUALITY_COMPARATOR)
+                )
+            }
 
             val normQuery = queryTokens.joinToString(" ")
-            val queryWantsLongMix = listOf("album", "mix", "full", "nonstop", "concert", "live").any { queryLower.contains(it) }
 
             val ranked = tracks.map { track ->
                 val cleanTitle = cleanRawTrackTitle(track.title).ifBlank { track.title.trim() }
@@ -3368,44 +3648,26 @@ class OnlineStreamRepository(
                         normArtistTitle.contains(normQuery) || normTitleArtist.contains(normQuery)
                     )
 
-                val lowerTitleAndArtist = "${track.title.lowercase()} ${track.artist.lowercase()}"
-                val unmatchedVariantTags = SEARCH_VARIANT_TAGS.filter { !queryLower.contains(it) && lowerTitleAndArtist.contains(it) }
-                val variantPenaltyCount = unmatchedVariantTags.size
-                val isLongMixMismatch = !queryWantsLongMix && track.durationMs > 900_000L
-
-                val tier = when {
-                    tokenCoverage >= 0.99 && variantPenaltyCount == 0 && !isLongMixMismatch -> 4
-                    (tokenCoverage >= 0.99 && (variantPenaltyCount > 0 || isLongMixMismatch)) ||
-                        (tokenCoverage >= 0.70 && variantPenaltyCount == 0 && !isLongMixMismatch) -> 3
+                val relevanceBucket = when {
+                    tokenCoverage >= 0.99 && isExactPhraseMatch -> 5
+                    tokenCoverage >= 0.99 -> 4
+                    tokenCoverage >= 0.70 -> 3
                     tokenCoverage >= 0.45 -> 2
                     tokenCoverage > 0.0 -> 1
                     else -> 0
                 }
-                val extraTokens = (combinedCleanTokens.size - queryTokens.size).coerceAtLeast(0)
-                val specificity = (if (isExactPhraseMatch) 2.5 else 0.0) + (tokenCoverage * 3.0) -
-                    (variantPenaltyCount * 1.1) - (if (isLongMixMismatch) 1.5 else 0.0) - (extraTokens * 0.05).coerceAtMost(0.6)
+                val originalityScore = computeOriginalityScore(track, cleanQuery)
 
-                val parsedPair = buildCleanSearchCandidates(track.title, track.artist).firstOrNull()
-                val canonicalTokens = tokenizeForMatch("${parsedPair?.first.orEmpty()} ${parsedPair?.second.orEmpty()}").sorted().joinToString(" ")
-                val variantSuffix = buildString {
-                    if (unmatchedVariantTags.isNotEmpty()) append("|var:${unmatchedVariantTags.sorted().joinToString(",")}")
-                    if (isLongMixMismatch) append("|longmix")
-                }
-                RankedSearchTrack(track, tier, specificity, canonicalTokens.ifBlank { cleanTitle.lowercase() } + variantSuffix)
-            }
-
-            val groupBestTier = HashMap<String, Int>()
-            val groupBestSpecificity = HashMap<String, Double>()
-            for (item in ranked) {
-                if (item.tier > (groupBestTier[item.canonicalKey] ?: -1)) groupBestTier[item.canonicalKey] = item.tier
-                if (item.specificity > (groupBestSpecificity[item.canonicalKey] ?: Double.NEGATIVE_INFINITY)) {
-                    groupBestSpecificity[item.canonicalKey] = item.specificity
-                }
+                RankedSearchTrack(
+                    track = track,
+                    relevanceBucket = relevanceBucket,
+                    originalityScore = originalityScore
+                )
             }
 
             return ranked.sortedWith(
-                compareByDescending<RankedSearchTrack> { groupBestTier[it.canonicalKey] ?: it.tier }
-                    .thenByDescending { ((groupBestSpecificity[it.canonicalKey] ?: it.specificity) * 4.0).toInt() }
+                compareByDescending<RankedSearchTrack> { it.relevanceBucket }
+                    .thenByDescending { it.originalityScore }
                     .thenComparator { a, b -> AUDIO_QUALITY_COMPARATOR.compare(a.track, b.track) }
             ).map { it.track }
         }
@@ -3604,12 +3866,150 @@ class OnlineStreamRepository(
             }
         }
 
+        private val INDIAN_BOLLYWOOD_MARKERS = setOf(
+            "hindi", "bollywood", "punjabi", "tamil", "telugu", "bhojpuri", "marathi",
+            "gujarati", "kannada", "malayalam", "bengali", "haryanvi", "desi",
+            "tseries", "zeemusic", "sonymusicindia", "saregama", "yrf", "tips",
+            "arijit", "atif", "shreya", "neha kakkar", "badshah", "diljit",
+            "lata mangeshkar", "kishore kumar", "sonu nigam", "udit narayan",
+            "kumar sanu", "jubin nautiyal", "alka yagnik", "pritam", "a r rahman",
+            "tum hi ho", "kesariya", "chaleya", "apna bana le", "humdard",
+            "tera ban jaunga", "pal pal dil ke paas", "kalank", "gerua", "janam"
+        )
+
+        fun isIndianOrBollywoodText(rawText: String): Boolean {
+            if (rawText.isBlank()) return false
+            for (ch in rawText) {
+                when (Character.UnicodeBlock.of(ch)) {
+                    Character.UnicodeBlock.DEVANAGARI,
+                    Character.UnicodeBlock.BENGALI,
+                    Character.UnicodeBlock.GURMUKHI,
+                    Character.UnicodeBlock.GUJARATI,
+                    Character.UnicodeBlock.TAMIL,
+                    Character.UnicodeBlock.TELUGU,
+                    Character.UnicodeBlock.KANNADA,
+                    Character.UnicodeBlock.MALAYALAM,
+                    Character.UnicodeBlock.ORIYA -> return true
+                }
+            }
+            val lower = rawText.lowercase()
+            if (listOf("t-series", "zee music", "sony music india", "tips official", "bollywood", "hindi song", "punjabi song", "lyrical: ", "full video song").any { lower.contains(it) }) {
+                return true
+            }
+            val tokens = tokenizeForMatch(lower)
+            if (tokens.any { it in INDIAN_BOLLYWOOD_MARKERS }) return true
+            return INDIAN_BOLLYWOOD_MARKERS.any { marker -> marker.contains(' ') && lower.contains(marker) }
+        }
+
+        fun isIndianOrBollywoodQuery(query: String): Boolean = isIndianOrBollywoodText(query)
+
+        fun isIndianOrBollywoodTrack(track: TrackEntity): Boolean {
+            val lang = detectTrackLanguageHint(track)
+            if (lang == TrackLanguage.HINDI) return true
+            return isIndianOrBollywoodText("${track.title} ${track.artist} ${track.album}")
+        }
+
+        fun normalizeTitleForDuplicate(raw: String): String {
+            return cleanRawTrackTitle(raw)
+                .lowercase()
+                .replace(Regex("""\b(?:official|video|lyric|lyrics|audio|mv|hd|hq|4k|uhd|live|acoustic|remastered|remaster|full|song|clip|music|version|topic)\b"""), " ")
+                .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        fun normalizeArtistForDuplicate(raw: String): String {
+            return cleanRawArtist(raw)
+                .lowercase()
+                .replace(Regex("""\b(?:official|channel|music|vevo|topic|records|entertainment)\b"""), " ")
+                .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        private val INDO_SLOW_ROCK_ARTISTS = setOf(
+            "nike ardilla", "inka christie", "poppy mercury", "sultan", "stinky",
+            "dewa", "dewa 19", "kla project", "peterpan", "noah", "chrisye",
+            "jamrud", "iwan fals", "padi", "sheila on 7", "ari lasso", "slank",
+            "cokelat", "boomerang", "gigi", "naff", "radja", "ada band", "ungu",
+            "element", "kerispatih", "kangen band", "deddy dores", "nicky astria",
+            "amy search", "exists", "iklim", "slam", "spoon", "may", "wings",
+            "ebiet g ade", "tommy j pisa", "betharia sonata", "broery marantika",
+            "andmesh", "judika", "rossa", "bcl", "krisdayanti", "vierra", "samsons"
+        )
+
+        private val INDO_DANGDUT_MARKERS = setOf(
+            "dangdut", "koplo", "campursari", "denny caknan", "happy asmara",
+            "rhoma irama", "rita sugiarto", "via vallen", "nella kharisma",
+            "evie tamala", "mansyur s", "meggy z", "iyeth bustami", "lesti"
+        )
+
+        private val INDO_MODERN_POP_ARTISTS = setOf(
+            "tulus", "mahalini", "raisa", "isyana", "lyodra", "tiara andini",
+            "ziva magnolya", "fabio asher", "rizky febian", "hindia", "feast",
+            "nadin amizah", "pamungkas", "kunto aji", "juicy luicy", "bernadya",
+            "yura yunita", "fiersa besari", "ardhito pramono", "sal priadi",
+            "for revenge", "last child", "virgoun", "budi doremi", "anji"
+        )
+
+        fun detectGenreAndEraProfile(track: TrackEntity): GenreEraProfile {
+            val combined = "${track.title} ${track.artist} ${track.album}".lowercase()
+            val normArtist = normalizeArtistForDuplicate(track.artist)
+            val lang = detectTrackLanguageHint(track)
+
+            if (INDO_DANGDUT_MARKERS.any { combined.contains(it) || normArtist.contains(it) }) {
+                return GenreEraProfile(
+                    genreLabel = "Dangdut Koplo",
+                    eraLabel = "Indonesia",
+                    searchKeywords = listOf("lagu dangdut populer indonesia", "dangdut klasik terbaik")
+                )
+            }
+            if (INDO_SLOW_ROCK_ARTISTS.any { combined.contains(it) || normArtist.contains(it) } ||
+                combined.contains("slow rock") || combined.contains("lawas") ||
+                combined.contains("90an") || combined.contains("nostalgia")
+            ) {
+                return GenreEraProfile(
+                    genreLabel = "Indonesian Slow Rock",
+                    eraLabel = "90s Classics",
+                    searchKeywords = listOf(
+                        "lagu slow rock indonesia populer 90an",
+                        "tembang kenangan slow rock indonesia terbaik"
+                    )
+                )
+            }
+            if (INDO_MODERN_POP_ARTISTS.any { combined.contains(it) || normArtist.contains(it) } ||
+                lang == TrackLanguage.INDONESIAN
+            ) {
+                return GenreEraProfile(
+                    genreLabel = "Indonesian Pop",
+                    eraLabel = "Modern",
+                    searchKeywords = listOf("lagu pop indonesia terbaru terpopuler", "musik pop indonesia hits")
+                )
+            }
+            if (listOf("rock", "metal", "grunge", "punk", "alternative", "queen", "scorpions", "bon jovi", "nirvana", "coldplay", "oasis", "linkin park").any { combined.contains(it) }) {
+                return GenreEraProfile(
+                    genreLabel = "Rock / Alternative",
+                    eraLabel = "Classic & Modern",
+                    searchKeywords = listOf("classic rock greatest hits official audio")
+                )
+            }
+            return GenreEraProfile(
+                genreLabel = KNOWN_GENRE_KEYWORDS.firstOrNull { combined.contains(it) }.orEmpty(),
+                eraLabel = "",
+                searchKeywords = emptyList()
+            )
+        }
+
         internal fun extractCoreTrackTitles(track: TrackEntity): Set<String> = buildSet {
             val cleaned = cleanRawTrackTitle(track.title).lowercase().trim()
             if (cleaned.isNotBlank()) add(cleaned)
+            val normDup = normalizeTitleForDuplicate(track.title)
+            if (normDup.isNotBlank()) add(normDup)
             buildCleanSearchCandidates(track.title, track.artist).forEach { (_, extractedTitle) ->
                 val norm = extractedTitle.lowercase().trim()
                 if (norm.isNotBlank()) add(norm)
+                val dup = normalizeTitleForDuplicate(extractedTitle)
+                if (dup.isNotBlank()) add(dup)
             }
             val normArtist = cleanRawArtist(track.artist).lowercase().trim()
             if (normArtist.length >= 2 && cleaned.startsWith("$normArtist ")) {
@@ -3619,13 +4019,16 @@ class OnlineStreamRepository(
 
         fun isSameCoreSong(a: TrackEntity, b: TrackEntity): Boolean {
             if (a.stableId == b.stableId || a.uriString == b.uriString) return true
+            val normA = normalizeTitleForDuplicate(a.title)
+            val normB = normalizeTitleForDuplicate(b.title)
             val titlesA = extractCoreTrackTitles(a)
             val titlesB = extractCoreTrackTitles(b)
-            if (titlesA.isEmpty() || titlesB.isEmpty() || titlesA.none { it in titlesB }) return false
+            val hasTitleMatch = (normA.isNotBlank() && normA == normB) || titlesA.any { it in titlesB }
+            if (!hasTitleMatch) return false
 
             if (a.durationMs > 15_000L && b.durationMs > 15_000L && abs(a.durationMs - b.durationMs) > 25_000L) return false
-            val artistA = cleanRawArtist(a.artist).lowercase().trim()
-            val artistB = cleanRawArtist(b.artist).lowercase().trim()
+            val artistA = normalizeArtistForDuplicate(a.artist)
+            val artistB = normalizeArtistForDuplicate(b.artist)
             if (artistA.isBlank() || artistB.isBlank() || artistA.contains("artis") || artistB.contains("artis") ||
                 artistA.contains("unknown") || artistB.contains("unknown") || artistA == artistB ||
                 artistA.contains(artistB) || artistB.contains(artistA)
@@ -3672,17 +4075,29 @@ class OnlineStreamRepository(
             finishedTrack: TrackEntity,
             recentlyPlayedStableIds: Set<String>,
             recentlyPlayedCoreTitles: Set<String> = emptySet(),
-            expectedLanguage: TrackLanguage = TrackLanguage.UNKNOWN
+            expectedLanguage: TrackLanguage = TrackLanguage.UNKNOWN,
+            recentlyPlayedTracks: List<TrackEntity> = emptyList(),
+            allowIndianBollywood: Boolean = isIndianOrBollywoodTrack(finishedTrack)
         ): List<TrackEntity> {
-            val refCoreTitles = extractCoreTrackTitles(finishedTrack) + recentlyPlayedCoreTitles
+            val recentWindow = (recentlyPlayedTracks.take(20) + finishedTrack).distinctBy { it.stableId }
+            val refCoreTitles = buildSet {
+                addAll(extractCoreTrackTitles(finishedTrack))
+                addAll(recentlyPlayedCoreTitles)
+                recentWindow.forEach { addAll(extractCoreTrackTitles(it)) }
+            }
+            val refStableIds = recentlyPlayedStableIds + recentWindow.map { it.stableId }
+
             val filtered = candidates.filter { cand ->
                 val candCoreTitles = extractCoreTrackTitles(cand)
                 val candLang = detectTrackLanguageHint(cand)
                 val languageCompatible = expectedLanguage == TrackLanguage.UNKNOWN ||
                     candLang == TrackLanguage.UNKNOWN || candLang == expectedLanguage
+                val bollywoodAllowed = allowIndianBollywood || !isIndianOrBollywoodTrack(cand)
+                val duplicateOfRecent = recentWindow.any { isSameCoreSong(it, cand) }
 
-                cand.stableId !in recentlyPlayedStableIds &&
-                    !isSameCoreSong(finishedTrack, cand) &&
+                bollywoodAllowed &&
+                    cand.stableId !in refStableIds &&
+                    !duplicateOfRecent &&
                     candCoreTitles.isNotEmpty() &&
                     candCoreTitles.none { it in refCoreTitles } &&
                     languageCompatible &&

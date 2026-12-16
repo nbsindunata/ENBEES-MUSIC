@@ -98,3 +98,12 @@ data class DailyListeningEntity(
     @PrimaryKey val dateKey: String,
     val totalListenedMs: Long = 0L
 )
+
+@Entity(tableName = "deleted_songs")
+data class DeletedSongEntity(
+    @PrimaryKey val matchKey: String,
+    val trackId: String = "",
+    val filePath: String = "",
+    val normalizedTitleArtist: String = "",
+    val deletedAtMs: Long = System.currentTimeMillis()
+)

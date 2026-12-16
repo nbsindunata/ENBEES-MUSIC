@@ -228,7 +228,18 @@ data class AppStrings(
     val aiSyncTooLate: String = "Lyrics Appear Too Late",
     val lyricsShiftedEarlierFormat: String = "Lyrics shifted %.1fs earlier",
     val lyricsShiftedLaterFormat: String = "Lyrics shifted +%.1fs later",
-    val aiSyncCompleteMsg: String = "Lyric timing synchronized with AI"
+    val aiSyncCompleteMsg: String = "Lyric timing synchronized with AI",
+    // Bluetooth / Car Audio Boost
+    val audioSettingsSectionTitle: String = "Audio & Bluetooth",
+    val carAudioBoostLabel: String = "Car / BT Boost",
+    val carAudioBoostTitle: String = "Bluetooth / Car Audio Boost",
+    val carAudioBoostDesc: String = "Add clean +5 dB LoudnessEnhancer preamp boost for Bluetooth & car head units",
+    // Public Backup & Permanently Deleted Songs
+    val permanentDeleteNoticeFormat: String = "Permanently deleted \"%s\"",
+    val backupSectionTitle: String = "Backup & Deleted History",
+    val backupSectionDesc: String = "Playlists and deleted song history auto-sync to Documents/EnbeesMusic/enbees_backup.json",
+    val backupRestoreAction: String = "Import Backup JSON",
+    val backupRestoreSuccessFormat: String = "Restored %d playlists & %d deleted-song rules"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

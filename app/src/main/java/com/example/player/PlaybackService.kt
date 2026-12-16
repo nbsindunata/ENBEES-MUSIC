@@ -2,16 +2,34 @@ package com.example.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionResult
 import com.example.MainActivity
+import com.example.data.local.EnbeesDatabase
+import com.example.repository.OnlineStreamRepository
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PlaybackService : MediaSessionService() {
 
@@ -19,6 +37,41 @@ class PlaybackService : MediaSessionService() {
     private var lastRecoveredMediaId: String? = null
     private var recoveryCountForCurrentMedia: Int = 0
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var lastAudioDeviceConnectedAtMs: Long = 0L
+
+    @Volatile
+    private var lastHeadsetHookAtMs: Long = 0L
+
+    private var audioManager: AudioManager? = null
+    private var isResumingLastTrack = false
+
+    private val streamRepository by lazy { OnlineStreamRepository(applicationContext) }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            val devices = addedDevices ?: return
+            val hasExternalHeadsetOrBt = devices.any { info ->
+                if (!info.isSink) return@any false
+                when (info.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
+                    else -> {
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.type == AudioDeviceInfo.TYPE_HEARING_AID) ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                    }
+                }
+            }
+            if (hasExternalHeadsetOrBt) {
+                lastAudioDeviceConnectedAtMs = SystemClock.elapsedRealtime()
+            }
+        }
+    }
 
     private fun isActivelyPlaying(player: Player?): Boolean =
         player != null &&
@@ -55,10 +108,126 @@ class PlaybackService : MediaSessionService() {
         mainHandler.postDelayed(idleStopRunnable, delayMs)
     }
 
+    private suspend fun resolveLastTrackForResumption() = runCatching {
+        val dao = EnbeesDatabase.getInstance(applicationContext).trackDao()
+        var track = dao.getMostRecentlyPlayedTrack() ?: dao.getFallbackTrackForResume()
+        if (track != null && track.isOnlineStream) {
+            track = streamRepository.healFailedOnlineTrack(track).getOrNull() ?: track
+        }
+        track
+    }.getOrNull()
+
+    private fun restoreLastTrackAndPlay(player: Player) {
+        if (isResumingLastTrack) return
+        isResumingLastTrack = true
+        serviceScope.launch {
+            try {
+                val track = resolveLastTrackForResumption()
+                if (track != null) {
+                    val item = AudioPlayerManager.buildMediaItemForTrack(track)
+                    withContext(Dispatchers.Main) {
+                        if (player.mediaItemCount == 0 || player.playbackState == Player.STATE_IDLE) {
+                            player.setMediaItems(listOf(item), 0, 0L)
+                            player.volume = 1.0f
+                            player.prepare()
+                            player.play()
+                        }
+                    }
+                }
+            } finally {
+                isResumingLastTrack = false
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private val mediaSessionCallback = object : MediaSession.Callback {
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent
+        ): Boolean {
+            val keyEvent = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                ?: return super.onMediaButtonEvent(session, controllerInfo, intent)
+
+            val now = SystemClock.elapsedRealtime()
+            val keyCode = keyEvent.keyCode
+
+            if (shouldIgnorePhantomMediaKey(
+                    keyCode = keyCode,
+                    repeatCount = keyEvent.repeatCount,
+                    nowElapsedMs = now,
+                    lastDeviceConnectedAtMs = lastAudioDeviceConnectedAtMs,
+                    lastHeadsetHookAtMs = lastHeadsetHookAtMs
+                )
+            ) {
+                return true
+            }
+
+            if (keyEvent.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_HEADSETHOOK) {
+                    lastHeadsetHookAtMs = now
+                }
+                val p = session.player
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                    if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) {
+                        restoreLastTrackAndPlay(p)
+                        return true
+                    }
+                    if (p.volume < 0.99f) p.volume = 1.0f
+                }
+            }
+
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+
+        override fun onPlayerCommandRequest(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            playerCommand: Int
+        ): Int {
+            val isExternalController = controllerInfo.packageName != packageName
+            val withinConnectWindow = lastAudioDeviceConnectedAtMs > 0L &&
+                (SystemClock.elapsedRealtime() - lastAudioDeviceConnectedAtMs) in 0L..MEDIA_KEY_CONNECTION_DEBOUNCE_MS
+
+            if (isExternalController && withinConnectWindow && (
+                    playerCommand == Player.COMMAND_SEEK_TO_NEXT ||
+                        playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ||
+                        playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
+                        playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    )
+            ) {
+                return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+            }
+            return SessionResult.RESULT_SUCCESS
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch {
+                val track = resolveLastTrackForResumption()
+                if (track != null) {
+                    val item = AudioPlayerManager.buildMediaItemForTrack(track)
+                    future.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L))
+                } else {
+                    future.set(MediaSession.MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET))
+                }
+            }
+            return future
+        }
+    }
+
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val player = AudioPlayerManager.createConfiguredExoPlayer(this)
+
+        audioManager = (getSystemService(AUDIO_SERVICE) as? AudioManager)?.also { am ->
+            runCatching { am.registerAudioDeviceCallback(audioDeviceCallback, mainHandler) }
+        }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -69,11 +238,15 @@ class PlaybackService : MediaSessionService() {
                 AudioEngineBridge.updateAudioSessionId(player.audioSessionId)
                 if (playbackState == Player.STATE_READY) {
                     recoveryCountForCurrentMedia = 0
+                    if (player.volume < 0.99f) player.volume = 1.0f
                 }
                 scheduleIdleStopIfNeeded(player)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && player.volume < 0.99f) {
+                    player.volume = 1.0f
+                }
                 scheduleIdleStopIfNeeded(player)
             }
 
@@ -107,6 +280,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
+            .setCallback(mediaSessionCallback)
             .build()
         scheduleIdleStopIfNeeded(player)
     }
@@ -125,6 +299,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(idleStopRunnable)
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        serviceScope.cancel()
         mediaSession?.run {
             player.stop()
             player.release()
@@ -132,5 +308,32 @@ class PlaybackService : MediaSessionService() {
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    companion object {
+        const val MEDIA_KEY_CONNECTION_DEBOUNCE_MS = 2000L
+        const val HEADSET_HOOK_DEBOUNCE_MS = 350L
+
+        fun shouldIgnorePhantomMediaKey(
+            keyCode: Int,
+            repeatCount: Int,
+            nowElapsedMs: Long,
+            lastDeviceConnectedAtMs: Long,
+            lastHeadsetHookAtMs: Long
+        ): Boolean {
+            val withinConnectionWindow = lastDeviceConnectedAtMs > 0L &&
+                (nowElapsedMs - lastDeviceConnectedAtMs) in 0L..MEDIA_KEY_CONNECTION_DEBOUNCE_MS
+
+            return when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT,
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> withinConnectionWindow || repeatCount > 0
+                KeyEvent.KEYCODE_HEADSETHOOK -> {
+                    withinConnectionWindow ||
+                        repeatCount > 0 ||
+                        (lastHeadsetHookAtMs > 0L && (nowElapsedMs - lastHeadsetHookAtMs) in 0L..HEADSET_HOOK_DEBOUNCE_MS)
+                }
+                else -> false
+            }
+        }
     }
 }

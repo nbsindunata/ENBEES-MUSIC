@@ -26,11 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
@@ -99,7 +101,10 @@ fun SettingsScreen(
     onSignOutGoogle: () -> Unit = {},
     isOptimizingPowerAi: Boolean = false,
     onTogglePowerDataSaver: (Boolean) -> Unit = {},
-    onOptimizeBatteryAndDataWithAi: () -> Unit = {}
+    onOptimizeBatteryAndDataWithAi: () -> Unit = {},
+    carAudioBoostEnabled: Boolean = false,
+    onToggleCarAudioBoost: (Boolean) -> Unit = {},
+    onImportBackupFile: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -230,6 +235,62 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Lyrics,
                     switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
                 )
+            }
+        }
+
+        item {
+            EnbeesSurfaceCard(modifier = Modifier.testTag("settings_audio_section_card")) {
+                Text(
+                    text = strings.audioSettingsSectionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accents.goldSoft
+                )
+
+                SettingsToggleRow(
+                    title = strings.carAudioBoostTitle,
+                    subtitle = strings.carAudioBoostDesc,
+                    checked = carAudioBoostEnabled,
+                    onCheckedChange = onToggleCarAudioBoost,
+                    icon = Icons.Outlined.DirectionsCar,
+                    switchModifier = Modifier.testTag("settings_car_audio_boost_switch")
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Restore,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.backupSectionTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = strings.backupSectionDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackupFile,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("settings_restore_backup_button")
+                    ) {
+                        Text(
+                            text = strings.backupRestoreAction,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.goldSoft
+                        )
+                    }
+                }
             }
         }
 

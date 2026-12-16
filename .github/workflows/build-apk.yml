@@ -58,10 +58,10 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Build Debug APK & Lint
-        env:
-          ANDROID_VERSION_CODE: ${{ 100 + github.run_number }}
-          ANDROID_VERSION_NAME: "1.1.${{ github.run_number }}"
-        run: gradle assembleDebug lintDebug --no-daemon --no-configuration-cache
+        run: |
+          export ANDROID_VERSION_CODE=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+          export ANDROID_VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-1}"
+          gradle assembleDebug lintDebug --no-daemon --no-configuration-cache
 
       - name: Upload Enbees Music APK
         uses: actions/upload-artifact@v6
