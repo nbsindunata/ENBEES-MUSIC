@@ -99,6 +99,34 @@ interface TrackArtworkLoader {
 
 val LocalTrackArtworkLoader = staticCompositionLocalOf<TrackArtworkLoader?> { null }
 
+private val EnbeesEmblemBackdrop = Color(0xFF050506)
+
+@Composable
+fun EnbeesBrandLogo(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 12.dp,
+    borderAlpha: Float = 0.55f
+) {
+    val accents = LocalEnbeesAccents.current
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(EnbeesEmblemBackdrop)
+            .border(0.75.dp, accents.goldAccent.copy(alpha = borderAlpha), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.enbees_logo),
+            contentDescription = "Enbees Music",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(2.dp)
+        )
+    }
+}
+
 @Composable
 fun RemoteArtworkBox(
     imageUrl: String,
@@ -108,13 +136,24 @@ fun RemoteArtworkBox(
     artSizePx: Int = 240
 ) {
     val context = LocalContext.current
-    val fallbackPainter = painterResource(id = R.drawable.img_default_album_art)
+    var showLogoFallback by remember(imageUrl) { mutableStateOf(imageUrl.isBlank()) }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(if (showLogoFallback) EnbeesEmblemBackdrop else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
+        if (showLogoFallback) {
+            Image(
+                painter = painterResource(id = R.drawable.enbees_logo),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+            )
+        }
         if (imageUrl.isNotBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -124,15 +163,9 @@ fun RemoteArtworkBox(
                     .build(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                placeholder = fallbackPainter,
-                error = fallbackPainter,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Image(
-                painter = fallbackPainter,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                onLoading = { showLogoFallback = true },
+                onError = { showLogoFallback = true },
+                onSuccess = { showLogoFallback = false },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -243,15 +276,25 @@ fun AlbumArtImage(
     }
 
     val imageModel: Any? = remoteArtUrl ?: artBytes
-    val fallbackPainter = painterResource(id = R.drawable.img_default_album_art)
+    var showLogoFallback by remember(imageModel) { mutableStateOf(imageModel == null) }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
             .border(1.dp, accents.cardBorder, RoundedCornerShape(cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(if (showLogoFallback) EnbeesEmblemBackdrop else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center
     ) {
+        if (showLogoFallback) {
+            Image(
+                painter = painterResource(id = R.drawable.enbees_logo),
+                contentDescription = track?.title ?: "Enbees Music",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+            )
+        }
         if (imageModel != null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -261,15 +304,9 @@ fun AlbumArtImage(
                     .build(),
                 contentDescription = track?.album ?: "Album Art",
                 contentScale = ContentScale.Crop,
-                placeholder = fallbackPainter,
-                error = fallbackPainter,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Image(
-                painter = fallbackPainter,
-                contentDescription = track?.title ?: "Album Art",
-                contentScale = ContentScale.Crop,
+                onLoading = { showLogoFallback = true },
+                onError = { showLogoFallback = true },
+                onSuccess = { showLogoFallback = false },
                 modifier = Modifier.fillMaxSize()
             )
         }

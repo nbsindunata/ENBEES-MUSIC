@@ -82,6 +82,42 @@ enum class AppThemeOption(
         previewBg = Color(0xFF081410),
         previewPrimary = Color(0xFF4FC494),
         previewSecondary = Color(0xFFBFEFD9)
+    ),
+    OBSIDIAN_GOLD(
+        isDark = true,
+        previewBg = Color(0xFF050506),
+        previewPrimary = Color(0xFFE5BF52),
+        previewSecondary = Color(0xFFF7E5A8)
+    ),
+    AMETHYST_NOIR(
+        isDark = true,
+        previewBg = Color(0xFF0D0915),
+        previewPrimary = Color(0xFFB985FA),
+        previewSecondary = Color(0xFFE8D5FF)
+    ),
+    OCEANIC_TEAL(
+        isDark = true,
+        previewBg = Color(0xFF061317),
+        previewPrimary = Color(0xFF44C7CE),
+        previewSecondary = Color(0xFFB9F2F5)
+    ),
+    SUNSET_TERRACOTTA(
+        isDark = false,
+        previewBg = Color(0xFFFCF5F0),
+        previewPrimary = Color(0xFFC25638),
+        previewSecondary = Color(0xFF6B2816)
+    ),
+    ARCTIC_PLATINUM(
+        isDark = false,
+        previewBg = Color(0xFFF4F7FB),
+        previewPrimary = Color(0xFF2F6396),
+        previewSecondary = Color(0xFF1A3A5C)
+    ),
+    HONEY_AMBER(
+        isDark = false,
+        previewBg = Color(0xFFFDF8EE),
+        previewPrimary = Color(0xFFB86B14),
+        previewSecondary = Color(0xFF5E3406)
     );
 
     fun toggledCounterpart(): AppThemeOption = when (this) {
@@ -91,6 +127,13 @@ enum class AppThemeOption(
         ROSEWOOD_QUARTZ -> VELVET_BURGUNDY
         CHRONOGRAPH_OLIVE -> PEARL_SAGE
         PEARL_SAGE -> CHRONOGRAPH_OLIVE
+        OBSIDIAN_GOLD -> HONEY_AMBER
+        HONEY_AMBER -> OBSIDIAN_GOLD
+        OBSIDIAN_FORGE -> SUNSET_TERRACOTTA
+        SUNSET_TERRACOTTA -> OBSIDIAN_FORGE
+        OCEANIC_TEAL -> ARCTIC_PLATINUM
+        MIDNIGHT_SAPPHIRE -> ARCTIC_PLATINUM
+        ARCTIC_PLATINUM -> OCEANIC_TEAL
         else -> if (isDark) IVORY_CHAMPAGNE else ESPRESSO_GOLD
     }
 
@@ -515,6 +558,249 @@ private val ImperialJadeSpec = ThemeSpec(
     )
 )
 
+private val ObsidianGoldSpec = ThemeSpec(
+    colorScheme = darkColorScheme(
+        primary = Color(0xFFE5BF52),
+        onPrimary = Color(0xFF171204),
+        primaryContainer = Color(0xFF3E310F),
+        onPrimaryContainer = Color(0xFFFFEBA8),
+        secondary = Color(0xFFCBB06D),
+        onSecondary = Color(0xFF1D1708),
+        secondaryContainer = Color(0xFF26231C),
+        onSecondaryContainer = Color(0xFFEDE1BF),
+        tertiary = Color(0xFFF3D478),
+        onTertiary = Color(0xFF1D1503),
+        tertiaryContainer = Color(0xFF332910),
+        onTertiaryContainer = Color(0xFFFFEEB8),
+        background = Color(0xFF050506),
+        onBackground = Color(0xFFF4F1EA),
+        surface = Color(0xFF0D0D10),
+        onSurface = Color(0xFFF4F1EA),
+        surfaceVariant = Color(0xFF16161B),
+        onSurfaceVariant = Color(0xFFB8B3A7),
+        surfaceContainerLowest = Color(0xFF050506),
+        surfaceContainerLow = Color(0xFF101014),
+        surfaceContainer = Color(0xFF18181D),
+        surfaceContainerHigh = Color(0xFF222229),
+        surfaceContainerHighest = Color(0xFF2C2C35),
+        outline = Color(0xFF44413A),
+        outlineVariant = Color(0xFF272622),
+        error = Color(0xFFEF7E72),
+        errorContainer = Color(0xFF521E19)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFE5BF52),
+        goldSoft = Color(0xFFF7E5A8),
+        hiResGoldBg = Color(0xFF261F0C),
+        hiResGoldText = Color(0xFFF7E5A8),
+        cardBorder = Color(0xFF2B281E),
+        espressoDepth = Color(0xFF050506),
+        tributeBody = Color(0xFFE6E2D8)
+    )
+)
+
+private val AmethystNoirSpec = ThemeSpec(
+    colorScheme = darkColorScheme(
+        primary = Color(0xFFB985FA),
+        onPrimary = Color(0xFF1E0938),
+        primaryContainer = Color(0xFF3F2366),
+        onPrimaryContainer = Color(0xFFECDFFF),
+        secondary = Color(0xFFD8B572),
+        onSecondary = Color(0xFF211806),
+        secondaryContainer = Color(0xFF2D223B),
+        onSecondaryContainer = Color(0xFFF5E3BA),
+        tertiary = Color(0xFFCFA6FF),
+        onTertiary = Color(0xFF220A3D),
+        tertiaryContainer = Color(0xFF331D4E),
+        onTertiaryContainer = Color(0xFFF0E4FF),
+        background = Color(0xFF0D0915),
+        onBackground = Color(0xFFF1ECF8),
+        surface = Color(0xFF161022),
+        onSurface = Color(0xFFF1ECF8),
+        surfaceVariant = Color(0xFF201730),
+        onSurfaceVariant = Color(0xFFBBAED0),
+        surfaceContainerLowest = Color(0xFF0D0915),
+        surfaceContainerLow = Color(0xFF181126),
+        surfaceContainer = Color(0xFF211833),
+        surfaceContainerHigh = Color(0xFF2C2142),
+        surfaceContainerHighest = Color(0xFF372A52),
+        outline = Color(0xFF4C3C6E),
+        outlineVariant = Color(0xFF302447),
+        error = Color(0xFFFF8692),
+        errorContainer = Color(0xFF541C25)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFB985FA),
+        goldSoft = Color(0xFFE8D5FF),
+        hiResGoldBg = Color(0xFF2E1D47),
+        hiResGoldText = Color(0xFFE8D5FF),
+        cardBorder = Color(0xFF352652),
+        espressoDepth = Color(0xFF0D0915),
+        tributeBody = Color(0xFFE4DDF0)
+    )
+)
+
+private val OceanicTealSpec = ThemeSpec(
+    colorScheme = darkColorScheme(
+        primary = Color(0xFF44C7CE),
+        onPrimary = Color(0xFF041F22),
+        primaryContainer = Color(0xFF12464B),
+        onPrimaryContainer = Color(0xFFC2F7FA),
+        secondary = Color(0xFFD5B774),
+        onSecondary = Color(0xFF211906),
+        secondaryContainer = Color(0xFF192E33),
+        onSecondaryContainer = Color(0xFFF3E2BA),
+        tertiary = Color(0xFF7BE0E6),
+        onTertiary = Color(0xFF042224),
+        tertiaryContainer = Color(0xFF14383C),
+        onTertiaryContainer = Color(0xFFCFF9FB),
+        background = Color(0xFF061317),
+        onBackground = Color(0xFFE8F4F6),
+        surface = Color(0xFF0E2026),
+        onSurface = Color(0xFFE8F4F6),
+        surfaceVariant = Color(0xFF152C33),
+        onSurfaceVariant = Color(0xFFA2BFC5),
+        surfaceContainerLowest = Color(0xFF061317),
+        surfaceContainerLow = Color(0xFF0F2229),
+        surfaceContainer = Color(0xFF162E36),
+        surfaceContainerHigh = Color(0xFF1E3B45),
+        surfaceContainerHighest = Color(0xFF274954),
+        outline = Color(0xFF345E6B),
+        outlineVariant = Color(0xFF1E3D47),
+        error = Color(0xFFF0827A),
+        errorContainer = Color(0xFF521E1B)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFF44C7CE),
+        goldSoft = Color(0xFFB9F2F5),
+        hiResGoldBg = Color(0xFF13363B),
+        hiResGoldText = Color(0xFFB9F2F5),
+        cardBorder = Color(0xFF1E4047),
+        espressoDepth = Color(0xFF061317),
+        tributeBody = Color(0xFFD7E6E9)
+    )
+)
+
+private val SunsetTerracottaSpec = ThemeSpec(
+    colorScheme = lightColorScheme(
+        primary = Color(0xFFC25638),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFFBDED5),
+        onPrimaryContainer = Color(0xFF5C1E0E),
+        secondary = Color(0xFF8C5D3B),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF4E2D4),
+        onSecondaryContainer = Color(0xFF3D2310),
+        tertiary = Color(0xFFB8793E),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFF8E6D3),
+        onTertiaryContainer = Color(0xFF47280B),
+        background = Color(0xFFFCF5F0),
+        onBackground = Color(0xFF2B1913),
+        surface = Color(0xFFF6EBE3),
+        onSurface = Color(0xFF2B1913),
+        surfaceVariant = Color(0xFFEEE0D6),
+        onSurfaceVariant = Color(0xFF6B534A),
+        surfaceContainerLowest = Color(0xFFFCF5F0),
+        surfaceContainerLow = Color(0xFFF5E9E0),
+        surfaceContainer = Color(0xFFEDDDD2),
+        surfaceContainerHigh = Color(0xFFE4D0C2),
+        surfaceContainerHighest = Color(0xFFD9C1B0),
+        outline = Color(0xFFCDB19E),
+        outlineVariant = Color(0xFFE5D2C5),
+        error = Color(0xFFC43D3D)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFC25638),
+        goldSoft = Color(0xFF6B2816),
+        hiResGoldBg = Color(0xFFFADFD6),
+        hiResGoldText = Color(0xFF5C1E0E),
+        cardBorder = Color(0xFFE2C9B9),
+        espressoDepth = Color(0xFFF6EBE3),
+        tributeBody = Color(0xFF38221A)
+    )
+)
+
+private val ArcticPlatinumSpec = ThemeSpec(
+    colorScheme = lightColorScheme(
+        primary = Color(0xFF2F6396),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFD6E6F7),
+        onPrimaryContainer = Color(0xFF102B47),
+        secondary = Color(0xFF5A718A),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE0E8F2),
+        onSecondaryContainer = Color(0xFF1E2D3D),
+        tertiary = Color(0xFF3D7A9E),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFD8ECF7),
+        onTertiaryContainer = Color(0xFF123347),
+        background = Color(0xFFF4F7FB),
+        onBackground = Color(0xFF161F2B),
+        surface = Color(0xFFEBF0F7),
+        onSurface = Color(0xFF161F2B),
+        surfaceVariant = Color(0xFFE1E8F2),
+        onSurfaceVariant = Color(0xFF4F5D6E),
+        surfaceContainerLowest = Color(0xFFF4F7FB),
+        surfaceContainerLow = Color(0xFFECF1F8),
+        surfaceContainer = Color(0xFFE2E9F2),
+        surfaceContainerHigh = Color(0xFFD7E1EE),
+        surfaceContainerHighest = Color(0xFFCAD6E6),
+        outline = Color(0xFFB3C2D6),
+        outlineVariant = Color(0xFFD4DFEC),
+        error = Color(0xFFC43D4B)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFF2F6396),
+        goldSoft = Color(0xFF1A3A5C),
+        hiResGoldBg = Color(0xFFD6E6F7),
+        hiResGoldText = Color(0xFF102B47),
+        cardBorder = Color(0xFFC8D5E6),
+        espressoDepth = Color(0xFFEBF0F7),
+        tributeBody = Color(0xFF24303F)
+    )
+)
+
+private val HoneyAmberSpec = ThemeSpec(
+    colorScheme = lightColorScheme(
+        primary = Color(0xFFB86B14),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFFAE4BF),
+        onPrimaryContainer = Color(0xFF4D2904),
+        secondary = Color(0xFF7E582C),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF2E4CE),
+        onSecondaryContainer = Color(0xFF38240E),
+        tertiary = Color(0xFFA6782B),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFF6E7C6),
+        onTertiaryContainer = Color(0xFF422C08),
+        background = Color(0xFFFDF8EE),
+        onBackground = Color(0xFF291E10),
+        surface = Color(0xFFF6EEDF),
+        onSurface = Color(0xFF291E10),
+        surfaceVariant = Color(0xFFEDE2CE),
+        onSurfaceVariant = Color(0xFF695843),
+        surfaceContainerLowest = Color(0xFFFDF8EE),
+        surfaceContainerLow = Color(0xFFF6EEDD),
+        surfaceContainer = Color(0xFFEDE2CD),
+        surfaceContainerHigh = Color(0xFFE4D5BB),
+        surfaceContainerHighest = Color(0xFFD9C7A7),
+        outline = Color(0xFFC9B48F),
+        outlineVariant = Color(0xFFE3D5BC),
+        error = Color(0xFFB84038)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFB86B14),
+        goldSoft = Color(0xFF5E3406),
+        hiResGoldBg = Color(0xFFFAE4BF),
+        hiResGoldText = Color(0xFF4D2904),
+        cardBorder = Color(0xFFE0CFAF),
+        espressoDepth = Color(0xFFF6EEDF),
+        tributeBody = Color(0xFF362816)
+    )
+)
+
 private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
     AppThemeOption.ESPRESSO_GOLD -> EspressoGoldSpec
     AppThemeOption.ROSEWOOD_QUARTZ -> RosewoodQuartzSpec
@@ -526,6 +812,12 @@ private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
     AppThemeOption.CHRONOGRAPH_OLIVE -> ChronographOliveSpec
     AppThemeOption.PEARL_SAGE -> PearlSageSpec
     AppThemeOption.IMPERIAL_JADE -> ImperialJadeSpec
+    AppThemeOption.OBSIDIAN_GOLD -> ObsidianGoldSpec
+    AppThemeOption.AMETHYST_NOIR -> AmethystNoirSpec
+    AppThemeOption.OCEANIC_TEAL -> OceanicTealSpec
+    AppThemeOption.SUNSET_TERRACOTTA -> SunsetTerracottaSpec
+    AppThemeOption.ARCTIC_PLATINUM -> ArcticPlatinumSpec
+    AppThemeOption.HONEY_AMBER -> HoneyAmberSpec
 }
 
 @Immutable

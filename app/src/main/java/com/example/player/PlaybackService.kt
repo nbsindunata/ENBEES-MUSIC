@@ -1,10 +1,14 @@
 package com.example.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,14 +17,20 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
 import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
+import com.example.R
 import com.example.data.local.EnbeesDatabase
 import com.example.repository.OnlineStreamRepository
 import com.google.common.util.concurrent.ListenableFuture
@@ -273,6 +283,13 @@ class PlaybackService : MediaSessionService() {
         })
         AudioEngineBridge.updateAudioSessionId(player.audioSessionId)
 
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_notification_enbees)
+            }
+        setMediaNotificationProvider(notificationProvider)
+
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -286,6 +303,7 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(mediaSessionCallback)
+            .setBitmapLoader(FallbackLogoBitmapLoader(this))
             .build()
         scheduleIdleStopIfNeeded(player)
     }
@@ -339,6 +357,45 @@ class PlaybackService : MediaSessionService() {
                 }
                 else -> false
             }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private class FallbackLogoBitmapLoader(context: Context) : BitmapLoader {
+        private val appContext = context.applicationContext
+        private val delegate: BitmapLoader = CacheBitmapLoader(DataSourceBitmapLoader(appContext))
+        private val fallbackBitmap: Bitmap? by lazy {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                BitmapFactory.decodeResource(appContext.resources, R.drawable.enbees_logo, opts)
+            }.getOrNull()
+        }
+
+        override fun supportsMimeType(mimeType: String): Boolean = delegate.supportsMimeType(mimeType)
+
+        override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = delegate.decodeBitmap(data)
+
+        override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = delegate.loadBitmap(uri)
+
+        override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
+            val upstream = super.loadBitmapFromMetadata(metadata)
+            if (upstream == null) {
+                val fallback = fallbackBitmap ?: return null
+                return SettableFuture.create<Bitmap>().apply { set(fallback) }
+            }
+            val result = SettableFuture.create<Bitmap>()
+            upstream.addListener(
+                {
+                    val loaded = runCatching { upstream.get() }.getOrNull() ?: fallbackBitmap
+                    if (loaded != null) {
+                        result.set(loaded)
+                    } else {
+                        result.setException(IllegalStateException("No artwork available"))
+                    }
+                },
+                { runnable -> runnable.run() }
+            )
+            return result
         }
     }
 }

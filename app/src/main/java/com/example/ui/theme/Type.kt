@@ -55,6 +55,12 @@ fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.CHRONOGRAPH_OLIVE -> SpaceGroteskFont
     AppThemeOption.PEARL_SAGE -> LoraFont
     AppThemeOption.IMPERIAL_JADE -> PlayfairDisplayFont
+    AppThemeOption.OBSIDIAN_GOLD -> CinzelFont
+    AppThemeOption.AMETHYST_NOIR -> PlayfairDisplayFont
+    AppThemeOption.OCEANIC_TEAL -> SyneFont
+    AppThemeOption.SUNSET_TERRACOTTA -> FrauncesFont
+    AppThemeOption.ARCTIC_PLATINUM -> SpaceGroteskFont
+    AppThemeOption.HONEY_AMBER -> LoraFont
 }
 
 fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
@@ -68,6 +74,12 @@ fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.CHRONOGRAPH_OLIVE -> MontserratFont
     AppThemeOption.PEARL_SAGE -> QuicksandFont
     AppThemeOption.IMPERIAL_JADE -> OutfitFont
+    AppThemeOption.OBSIDIAN_GOLD -> BodySansFont
+    AppThemeOption.AMETHYST_NOIR -> OutfitFont
+    AppThemeOption.OCEANIC_TEAL -> MontserratFont
+    AppThemeOption.SUNSET_TERRACOTTA -> BodySansFont
+    AppThemeOption.ARCTIC_PLATINUM -> OutfitFont
+    AppThemeOption.HONEY_AMBER -> QuicksandFont
 }
 
 fun buildThemeTypography(

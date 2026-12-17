@@ -62,10 +62,15 @@ jobs:
           export ANDROID_VERSION_CODE=$((100 + ${GITHUB_RUN_NUMBER:-1}))
           export ANDROID_VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-1}"
           gradle assembleDebug lintDebug --no-daemon --no-configuration-cache
+          APK_DIR="app/build/outputs/apk/debug"
+          BUILT_APK=$(find "$APK_DIR" -maxdepth 1 -name '*.apk' ! -name 'Enbees Music.apk' | head -n 1)
+          if [ -n "$BUILT_APK" ]; then
+            mv -f "$BUILT_APK" "$APK_DIR/Enbees Music.apk"
+          fi
 
       - name: Upload Enbees Music APK
         uses: actions/upload-artifact@v6
         with:
-          name: Enbees-Music-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: "Enbees Music"
+          path: "app/build/outputs/apk/debug/Enbees Music.apk"
           if-no-files-found: error

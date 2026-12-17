@@ -327,5 +327,35 @@ fun themeDisplayInfo(
             subtitle = if (isEn) "Deep emerald night & luminous jade highlight" else "Zamrud malam mendalam dengan bias emas giok",
             isDarkLabel = darkTag
         )
+        com.example.ui.theme.AppThemeOption.OBSIDIAN_GOLD -> ThemeDisplayInfo(
+            title = "Studio Turntable Gold",
+            subtitle = if (isEn) "Pure #050506 obsidian studio & brushed champagne gold" else "Obsidian studio #050506 murni berpadu emas sampanye",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.AMETHYST_NOIR -> ThemeDisplayInfo(
+            title = "Amethyst Noir",
+            subtitle = if (isEn) "Velvet midnight violet with royal amethyst sheen" else "Ungu malam pekat berpadu kilau kecubung elegan",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.OCEANIC_TEAL -> ThemeDisplayInfo(
+            title = "Oceanic Teal",
+            subtitle = if (isEn) "Abyssal deep sea with luminous cyan resonance" else "Laut dalam gelap berpadu resonansi pirus cerah",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.SUNSET_TERRACOTTA -> ThemeDisplayInfo(
+            title = "Sunset Terracotta",
+            subtitle = if (isEn) "Warm sunlit travertine & artisanal burnt clay" else "Travertine hangat berpadu aksen terakota senja",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.ARCTIC_PLATINUM -> ThemeDisplayInfo(
+            title = "Arctic Platinum",
+            subtitle = if (isEn) "Crisp Nordic porcelain & precision cobalt steel" else "Porselen bersih sejuk dengan baja kobalt presisi",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.HONEY_AMBER -> ThemeDisplayInfo(
+            title = "Honey Amber",
+            subtitle = if (isEn) "Sunlit vellum & burnished golden amber warmth" else "Kertas hangat cerah dengan kilau madu ambar",
+            isDarkLabel = lightTag
+        )
     }
 }

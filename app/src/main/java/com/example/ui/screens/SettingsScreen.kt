@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UserAudioPreferences
+import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.SettingsToggleRow
 import com.example.ui.i18n.AppLanguage
@@ -145,14 +146,26 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = accents.goldSoft
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        EnbeesBrandLogo(
+                            modifier = Modifier.size(40.dp),
+                            cornerRadius = 11.dp
+                        )
+                        Text(
+                            text = strings.settingsTitle,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = accents.goldSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     AboutVersionBadge(versionName = appVersionName)
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = strings.settingsSubtitle,
                     style = MaterialTheme.typography.bodySmall,

@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TrackEntity
+import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.OnlineSourceBrand
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
@@ -187,17 +188,31 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.appName,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = accents.goldSoft
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EnbeesBrandLogo(
+                    modifier = Modifier.size(42.dp),
+                    cornerRadius = 12.dp
                 )
-                Text(
-                    text = String.format(strings.librarySubtitleFormat, tracks.size, hiResCount),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.appName,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = accents.goldSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = String.format(strings.librarySubtitleFormat, tracks.size, hiResCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Row(
