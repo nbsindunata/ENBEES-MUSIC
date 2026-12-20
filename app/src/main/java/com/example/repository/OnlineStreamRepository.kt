@@ -703,9 +703,12 @@ class OnlineStreamRepository(
         }
     }
 
-    suspend fun searchUnified(query: String): Result<OnlineSearchResultBundle> = withContext(Dispatchers.IO) {
+    suspend fun searchUnified(
+        query: String,
+        includeJioSaavn: Boolean = true
+    ): Result<OnlineSearchResultBundle> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
-        val cacheKey = cleanQuery.lowercase()
+        val cacheKey = if (includeJioSaavn) cleanQuery.lowercase() else "${cleanQuery.lowercase()}|no_saavn"
         val cached = searchCache[cacheKey]
         val now = System.currentTimeMillis()
         if (cached != null && now - cached.timestampMs < 3 * 60_000L) {
@@ -716,7 +719,7 @@ class OnlineStreamRepository(
             val isBlankDiscovery = cleanQuery.isBlank()
             val bundles = listOfNotNull(
                 async { withTimeoutOrNull(3800L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() } },
-                if (!isBlankDiscovery) {
+                if (!isBlankDiscovery && includeJioSaavn) {
                     async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() } }
                 } else null,
                 async { withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() } },
@@ -961,6 +964,22 @@ class OnlineStreamRepository(
             }
         }
 
+        val cleanArtist = parsedAnchor.trueArtist
+        val cleanTitle = parsedAnchor.trueTitle.ifBlank { cleanRawTrackTitle(anchorTrack.title) }
+        val anchorKey = "${anchorTrack.stableId}|${playlistSeedTracks.take(3).joinToString(",") { it.stableId }}"
+        val hasCachedAiPlan = useCachedAiPool &&
+            smartShuffleAiService.peekCachedSessionPlan(
+                anchorKey = anchorKey,
+                excludedTitlesAndArtists = excludedCoreTitles,
+                rejectedIdentityKeys = excludedIdentityKeys,
+                rejectedArtists = normRejectedArtists
+            ) != null
+        val metadataHint = if (!hasCachedAiPlan) {
+            withTimeoutOrNull(1800L) {
+                lookupCatalogMetadataHint(anchorTrack, cleanArtist, cleanTitle)
+            }.orEmpty()
+        } else ""
+
         var aiErrorMsg: String? = null
         var aiLanguageHint: String? = null
         var aiGenreHint: String? = null
@@ -975,7 +994,8 @@ class OnlineStreamRepository(
                 boostedArtists = boostedArtists,
                 rejectedArtists = rejectedArtists,
                 rejectedGenres = rejectedGenres,
-                rejectedIdentityKeys = excludedIdentityKeys
+                rejectedIdentityKeys = excludedIdentityKeys,
+                metadataHint = metadataHint
             )
         }.getOrElse { Result.failure(it) }
 
@@ -985,12 +1005,17 @@ class OnlineStreamRepository(
         }
 
         val aiPlan = aiPlanResult.getOrNull()
+        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
+        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
         if (aiPlan != null) {
             aiLanguageHint = aiPlan.detectedLanguage.takeIf { it.isNotBlank() }
             aiGenreHint = aiPlan.detectedGenre.takeIf { it.isNotBlank() }
             val expectedLanguage = TrackLanguage.fromLabel(aiLanguageHint)
                 .takeIf { it != TrackLanguage.UNKNOWN }
                 ?: detectTrackLanguageHint(anchorTrack)
+            val includeSaavnForPlan = allowIndianEffective ||
+                expectedLanguage == TrackLanguage.HINDI ||
+                expectedLanguage == TrackLanguage.ENGLISH
 
             val sortedByFeedback = aiPlan.recommendations
                 .filterNot { rec ->
@@ -1008,14 +1033,19 @@ class OnlineStreamRepository(
                 sortedByFeedback.take(4).shuffled() + sortedByFeedback.drop(4)
             } else sortedByFeedback.shuffled()
 
-            for (rec in orderedRecs.take(6)) {
-                if (!allowIndianBollywood && isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")) {
+            for (rec in orderedRecs.take(8)) {
+                if (!allowIndianEffective && isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")) {
                     continue
                 }
                 smartShuffleAiService.markRecommendationUsed(rec.title, rec.artist)
                 val query = listOf(rec.artist, rec.title).filter { it.isNotBlank() }.joinToString(" ").trim()
                 if (query.isBlank()) continue
-                val bundle = withTimeoutOrNull(4500L) { searchUnified(query).getOrNull() } ?: continue
+                val bundle = withTimeoutOrNull(4500L) {
+                    searchUnified(
+                        query = query,
+                        includeJioSaavn = includeSaavnForPlan
+                    ).getOrNull()
+                } ?: continue
 
                 val filtered = filterSameGenreAndLanguageCandidates(
                     candidates = bundle.tracks,
@@ -1024,7 +1054,7 @@ class OnlineStreamRepository(
                     recentlyPlayedCoreTitles = excludedCoreTitles,
                     expectedLanguage = expectedLanguage,
                     recentlyPlayedTracks = excludedTracks,
-                    allowIndianBollywood = allowIndianBollywood,
+                    allowIndianBollywood = allowIndianEffective,
                     excludedIdentityKeys = excludedIdentityKeys,
                     rejectedArtists = normRejectedArtists,
                     rejectedGenres = normRejectedGenres
@@ -1067,41 +1097,50 @@ class OnlineStreamRepository(
             }
         }
 
-        val cleanArtist = parsedAnchor.trueArtist
-        val cleanTitle = parsedAnchor.trueTitle.ifBlank { cleanRawTrackTitle(anchorTrack.title) }
         val detectedLang = TrackLanguage.fromLabel(aiLanguageHint)
             .takeIf { it != TrackLanguage.UNKNOWN }
             ?: detectTrackLanguageHint(anchorTrack)
         val genreHint = aiGenreHint?.takeIf { it.isNotBlank() }
             ?: genreEraProfile.genreLabel.takeIf { it.isNotBlank() }
             ?: detectGenreForTrack(anchorTrack, cleanArtist, cleanTitle)
+        val includeSaavnFallback = allowIndianEffective ||
+            detectedLang == TrackLanguage.HINDI ||
+            detectedLang == TrackLanguage.ENGLISH
 
         val langQueryPrefix = detectedLang.queryKeyword
         val genreQueries = buildList {
+            // Prefer AI-curated genre/era/language queries for ALL genres worldwide
+            aiPlan?.searchQueries?.forEach { if (it.isNotBlank()) add(it) }
             boostedArtists.firstOrNull()?.takeIf { it.isNotBlank() }?.let { likedArtist ->
                 if (MetadataParser.normalize(likedArtist) !in normRejectedArtists) {
                     add("$likedArtist popular songs")
                 }
             }
+            if (aiPlan == null || aiPlan.searchQueries.isEmpty()) {
+                genreEraProfile.searchKeywords.forEach { kw -> add(kw) }
+                if (!genreHint.isNullOrBlank() && langQueryPrefix.isNotBlank()) {
+                    val eraPart = genreEraProfile.eraLabel.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                    add("$langQueryPrefix $genreHint$eraPart songs")
+                    add("$genreHint$eraPart $langQueryPrefix music")
+                }
+                if (!genreHint.isNullOrBlank()) add("$genreHint songs")
+            }
             if (cleanArtist.isNotBlank() && MetadataParser.normalize(cleanArtist) !in normRejectedArtists) {
-                add("$cleanArtist lagu populer")
                 add("$cleanArtist popular songs")
             }
-            genreEraProfile.searchKeywords.forEach { kw -> add(kw) }
-            if (!genreHint.isNullOrBlank() && langQueryPrefix.isNotBlank()) {
-                val eraPart = genreEraProfile.eraLabel.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-                add("$langQueryPrefix $genreHint$eraPart songs")
-                add("$genreHint$eraPart $langQueryPrefix music")
-            }
-            if (!genreHint.isNullOrBlank()) add("$genreHint songs")
-            if (cleanTitle.isNotBlank()) add(cleanTitle)
+            if (isEmpty() && cleanTitle.isNotBlank()) add(cleanTitle)
         }.distinct()
 
         val collectedPool = mutableListOf<TrackEntity>()
         val seenIds = mutableSetOf<String>()
         val seenIdentityKeys = excludedIdentityKeys.toMutableSet()
-        for (query in genreQueries.take(3)) {
-            val bundle = withTimeoutOrNull(4200L) { searchUnified(query).getOrNull() } ?: continue
+        for (query in genreQueries.take(4)) {
+            val bundle = withTimeoutOrNull(4200L) {
+                searchUnified(
+                    query = query,
+                    includeJioSaavn = includeSaavnFallback
+                ).getOrNull()
+            } ?: continue
             val filtered = filterSameGenreAndLanguageCandidates(
                 candidates = bundle.tracks,
                 finishedTrack = finishedTrack,
@@ -1109,7 +1148,7 @@ class OnlineStreamRepository(
                 recentlyPlayedCoreTitles = excludedCoreTitles,
                 expectedLanguage = detectedLang,
                 recentlyPlayedTracks = excludedTracks,
-                allowIndianBollywood = allowIndianBollywood,
+                allowIndianBollywood = allowIndianEffective,
                 excludedIdentityKeys = excludedIdentityKeys,
                 rejectedArtists = normRejectedArtists,
                 rejectedGenres = normRejectedGenres
@@ -1164,6 +1203,61 @@ class OnlineStreamRepository(
         SmartShuffleOutcome(selection = null, aiErrorMessage = aiErrorMsg)
     }
 
+    private fun isIndianAiClassification(detectedLanguage: String, detectedGenre: String): Boolean {
+        val lang = detectedLanguage.lowercase()
+        val genre = detectedGenre.lowercase()
+        return lang.contains("hindi") ||
+            lang.contains("punjabi") ||
+            lang.contains("tamil") ||
+            lang.contains("telugu") ||
+            lang.contains("bhojpuri") ||
+            genre.contains("bollywood") ||
+            genre.contains("bhojpuri")
+    }
+
+    private fun lookupCatalogMetadataHint(
+        track: TrackEntity,
+        cleanArtist: String,
+        cleanTitle: String
+    ): String {
+        val term = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (term.isBlank()) return ""
+        val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=3"
+        val body = httpGet(url, fast = true) ?: return ""
+        return runCatching {
+            val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching ""
+            val expTitle = tokenizeForMatch(cleanTitle)
+            val expArtist = tokenizeForMatch(cleanArtist)
+            var bestParts: List<String> = emptyList()
+            var bestScore = -1.0
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val tName = obj.optString("trackName").trim()
+                val aName = obj.optString("artistName").trim()
+                val titleScore = if (expTitle.isNotEmpty()) tokenOverlapScore(expTitle, tokenizeForMatch(tName)) else 0.0
+                val artistScore = if (expArtist.isNotEmpty()) tokenOverlapScore(expArtist, tokenizeForMatch(aName)) else 0.0
+                val score = titleScore * 2.0 + artistScore * 1.5
+                if (score > bestScore && score >= 0.4) {
+                    bestScore = score
+                    val parts = buildList {
+                        obj.optString("primaryGenreName").trim()
+                            .takeIf { it.isNotBlank() && !it.equals("Music", ignoreCase = true) }
+                            ?.let { add("Genre: $it") }
+                        obj.optString("collectionName").trim()
+                            .takeIf { it.isNotBlank() && !isGenericAlbumLabel(it) }
+                            ?.let { add("Album: $it") }
+                        obj.optString("releaseDate").trim()
+                            .take(4)
+                            .takeIf { it.length == 4 && it.all(Char::isDigit) }
+                            ?.let { add("Year: $it") }
+                    }
+                    if (parts.isNotEmpty()) bestParts = parts
+                }
+            }
+            bestParts.joinToString(" | ")
+        }.getOrDefault("")
+    }
+
     private fun detectGenreForTrack(track: TrackEntity, cleanArtist: String, cleanTitle: String): String? {
         val term = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
         if (term.isNotBlank()) {
@@ -1188,6 +1282,7 @@ class OnlineStreamRepository(
     suspend fun preResolveUpcomingTracks(
         selectedTrack: TrackEntity,
         queue: List<TrackEntity>,
+        maxCount: Int = 12,
         onTrackResolved: suspend (TrackEntity) -> Unit
     ) = withContext(Dispatchers.IO) {
         val selectedPos = queue.indexOfFirst {
@@ -1195,18 +1290,323 @@ class OnlineStreamRepository(
         }.coerceAtLeast(0)
         val upcomingPending = queue.drop(selectedPos + 1)
             .filter { it.isOnlineStream && getValidCachedStreamUrl(it.stableId) == null }
-            .take(3)
+            .take(maxCount.coerceIn(1, 20))
 
-        coroutineScope {
-            upcomingPending.map { candidate ->
-                async {
-                    val resolved = withTimeoutOrNull(4500L) { resolveSingleTrack(candidate) }
-                    if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
-                        onTrackResolved(resolved)
+        upcomingPending.chunked(3).forEach { batch ->
+            coroutineScope {
+                batch.map { candidate ->
+                    async {
+                        val resolved = withTimeoutOrNull(5000L) { resolveSingleTrack(candidate) }
+                        if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                            onTrackResolved(resolved)
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    /**
+     * Proactively builds a long, cohesive, pre-resolved same-genre & same-language radio queue
+     * across ALL genres and languages worldwide using Gemini AI classification grounded in real
+     * catalog metadata (iTunes genre/album/year). AI picks 14 curated songs + 4 genre-matched
+     * search queries; hardcoded heuristics only serve as an offline/error fallback.
+     */
+    suspend fun buildSameGenreRadioQueue(
+        anchorTrack: TrackEntity,
+        recentlyPlayedTracks: List<TrackEntity> = emptyList(),
+        extraExcludedStableIds: Set<String> = emptySet(),
+        extraExcludedIdentityKeys: Set<String> = emptySet(),
+        playlistSeedTracks: List<TrackEntity> = emptyList(),
+        boostedArtists: List<String> = emptyList(),
+        boostedGenres: List<String> = emptyList(),
+        rejectedArtists: List<String> = emptyList(),
+        rejectedGenres: List<String> = emptyList(),
+        targetCount: Int = 12,
+        onTrackReady: suspend (SmartShuffleSelectionResult) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        val goal = targetCount.coerceIn(1, 20)
+        val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack)
+        val parsedAnchor = MetadataParser.parse(anchorTrack)
+        val genreEraProfile = detectGenreAndEraProfile(anchorTrack)
+        val expectedBaseLang = detectTrackLanguageHint(anchorTrack)
+
+        val recentHistory = recentlyPlayedTracks.take(25)
+        val excludedTracks = (recentHistory + anchorTrack).distinctBy { it.stableId }
+        val excludedStableIds = buildSet {
+            addAll(extraExcludedStableIds)
+            excludedTracks.forEach { add(it.stableId) }
+        }
+        val excludedIdentityKeys = buildSet {
+            addAll(extraExcludedIdentityKeys)
+            excludedTracks.forEach { trueIdentityKeyOrNull(it)?.let(::add) }
+        }
+        val normBoostedArtists = boostedArtists.map { MetadataParser.normalize(it) }.filter { it.isNotBlank() }.toSet()
+        val normRejectedArtists = rejectedArtists.map { MetadataParser.normalize(it) }.filter { it.isNotBlank() }.toSet()
+        val normRejectedGenres = rejectedGenres.map { it.lowercase().trim() }.filter { it.isNotBlank() }.toSet()
+        val excludedCoreTitles = buildSet {
+            excludedTracks.forEach { t ->
+                addAll(extractCoreTrackTitles(t))
+                normalizeTitleForDuplicate(MetadataParser.parse(t).trueTitle).takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+        val recentTitleArtistList = recentHistory.take(20).mapNotNull { t ->
+            val p = MetadataParser.parse(t)
+            val titlePart = p.trueTitle.ifBlank { t.title.trim() }
+            when {
+                titlePart.isBlank() -> null
+                p.trueArtist.isNotBlank() -> "$titlePart - ${p.trueArtist}"
+                else -> titlePart
+            }
+        }
+
+        val cleanArtist = parsedAnchor.trueArtist
+        val cleanTitle = parsedAnchor.trueTitle.ifBlank { cleanRawTrackTitle(anchorTrack.title) }
+        val seenIds = excludedStableIds.toMutableSet()
+        val seenIdentityKeys = excludedIdentityKeys.toMutableSet()
+        val seenCoreTitles = excludedCoreTitles.toMutableSet()
+        val artistUsageCount = mutableMapOf<String, Int>()
+        val anchorArtistNorm = MetadataParser.normalize(cleanArtist)
+        var resolvedTotal = 0
+
+        val candidateQueue = mutableListOf<Pair<TrackEntity, Pair<String, String>>>()
+
+        // 1. Ground Gemini AI with real catalog metadata (iTunes genre/album/year) first,
+        //    with a realistic timeout so primary + fallback models can finish classifying ANY genre.
+        val metadataHint = withTimeoutOrNull(1600L) {
+            lookupCatalogMetadataHint(anchorTrack, cleanArtist, cleanTitle)
+        }.orEmpty()
+
+        val aiPlan = withTimeoutOrNull(18_000L) {
+            runCatching {
+                smartShuffleAiService.getSmartShufflePlan(
+                    seedTrack = anchorTrack,
+                    recentlyPlayedTitles = recentTitleArtistList,
+                    excludedCoreTitles = excludedCoreTitles,
+                    useCachedPoolIfAvailable = true,
+                    playlistSeedTracks = playlistSeedTracks,
+                    boostedArtists = boostedArtists,
+                    rejectedArtists = rejectedArtists,
+                    rejectedGenres = rejectedGenres,
+                    rejectedIdentityKeys = excludedIdentityKeys,
+                    metadataHint = metadataHint
+                ).getOrNull()
+            }.getOrNull()
+        }
+
+        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
+        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
+        val resolvedLang = TrackLanguage.fromLabel(aiPlan?.detectedLanguage)
+            .takeIf { it != TrackLanguage.UNKNOWN }
+            ?: expectedBaseLang
+        val resolvedGenre = aiPlan?.detectedGenre?.takeIf { it.isNotBlank() }
+            ?: genreEraProfile.genreLabel
+        val includeJioSaavn = allowIndianEffective ||
+            resolvedLang == TrackLanguage.HINDI ||
+            resolvedLang == TrackLanguage.ENGLISH
+
+        fun tryEnqueueCandidate(cand: TrackEntity, langLabel: String, genreLabel: String, maxPerArtist: Int): Boolean {
+            if (cand.stableId in seenIds) return false
+            val idKey = trueIdentityKeyOrNull(cand)
+            if (idKey != null && idKey in seenIdentityKeys) return false
+            val coreTitles = extractCoreTrackTitles(cand)
+            if (coreTitles.isEmpty() || coreTitles.any { it in seenCoreTitles }) return false
+            val candArtistNorm = MetadataParser.normalize(MetadataParser.parse(cand).trueArtist)
+            if (candArtistNorm.isNotBlank() && candArtistNorm in normRejectedArtists) return false
+            val usedByArtist = if (candArtistNorm.isNotBlank()) artistUsageCount.getOrDefault(candArtistNorm, 0) else 0
+            if (usedByArtist >= maxPerArtist) return false
+
+            seenIds.add(cand.stableId)
+            if (idKey != null) seenIdentityKeys.add(idKey)
+            seenCoreTitles.addAll(coreTitles)
+            if (candArtistNorm.isNotBlank()) artistUsageCount[candArtistNorm] = usedByArtist + 1
+            candidateQueue.add(cand to (langLabel to genreLabel))
+            return true
+        }
+
+        // 2. Resolve AI's curated recommendations FIRST (all 14 songs in chunks of 4),
+        //    and immediately pre-resolve & stream each ready batch to the queue!
+        if (aiPlan != null && aiPlan.recommendations.isNotEmpty()) {
+            val aiRecs = aiPlan.recommendations.filterNot { rec ->
+                val recArtist = MetadataParser.normalize(rec.artist)
+                val recGenre = rec.genre.lowercase().trim()
+                val recIdKey = MetadataParser.buildIdentityKey(rec.artist, rec.title)
+                recIdKey in seenIdentityKeys ||
+                    (recArtist.isNotBlank() && recArtist in normRejectedArtists) ||
+                    (recGenre.isNotBlank() && normRejectedGenres.any { recGenre.contains(it) }) ||
+                    (!allowIndianEffective && isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}"))
+            }
+            for (recBatch in aiRecs.chunked(4)) {
+                if (resolvedTotal >= goal) break
+                val matchedCandidates = coroutineScope {
+                    recBatch.map { rec ->
+                        async {
+                            val q = listOf(rec.artist, rec.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+                            if (q.isBlank()) return@async null
+                            val hits = withTimeoutOrNull(4000L) { fetchYouTube(q).tracks }.orEmpty()
+                            val filtered = filterSameGenreAndLanguageCandidates(
+                                candidates = hits,
+                                finishedTrack = anchorTrack,
+                                recentlyPlayedStableIds = excludedStableIds,
+                                recentlyPlayedCoreTitles = excludedCoreTitles,
+                                expectedLanguage = resolvedLang,
+                                recentlyPlayedTracks = excludedTracks,
+                                allowIndianBollywood = allowIndianEffective,
+                                excludedIdentityKeys = excludedIdentityKeys,
+                                rejectedArtists = normRejectedArtists,
+                                rejectedGenres = normRejectedGenres
+                            ).filter { isAcceptableAiSearchMatch(rec.title, rec.artist, it, anchorTrack) }
+                            val best = filtered.firstOrNull() ?: return@async null
+                            smartShuffleAiService.markRecommendationUsed(rec.title, rec.artist)
+                            Triple(
+                                best,
+                                rec.language.ifBlank { resolvedLang.displayName },
+                                rec.genre.ifBlank { resolvedGenre }
+                            )
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                val newlyQueued = mutableListOf<Pair<TrackEntity, Pair<String, String>>>()
+                matchedCandidates.forEach { (cand, langLabel, genreLabel) ->
+                    if (tryEnqueueCandidate(cand, langLabel, genreLabel, maxPerArtist = 2)) {
+                        newlyQueued.add(cand to (langLabel to genreLabel))
                     }
                 }
-            }.awaitAll()
+                if (newlyQueued.isNotEmpty()) {
+                    coroutineScope {
+                        val readyBatch = newlyQueued.map { (cand, meta) ->
+                            async {
+                                val resolved = withTimeoutOrNull(5200L) { resolveSingleTrack(cand) }
+                                if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                                    SmartShuffleSelectionResult(
+                                        track = resolved,
+                                        detectedGenre = meta.second,
+                                        detectedLanguage = meta.first,
+                                        usedAi = true
+                                    )
+                                } else null
+                            }
+                        }.awaitAll().filterNotNull()
+                        for (sel in readyBatch) {
+                            if (resolvedTotal >= goal) break
+                            resolvedTotal++
+                            onTrackReady(sel)
+                        }
+                    }
+                }
+            }
         }
+
+        // 3. Supplement remaining slots using AI's own genre/era/language searchQueries first!
+        //    Hardcoded heuristic queries run ONLY when AI failed or returned no searchQueries.
+        if (resolvedTotal < goal) {
+            val remainingNeed = (goal - resolvedTotal).coerceAtLeast(1)
+            val supplementQueries = buildList {
+                if (aiPlan != null && aiPlan.searchQueries.isNotEmpty()) {
+                    aiPlan.searchQueries.forEach { q -> if (q.isNotBlank()) add(q) }
+                } else {
+                    val genreHint = genreEraProfile.genreLabel.takeIf { it.isNotBlank() }
+                    val langKeyword = resolvedLang.queryKeyword
+                    genreEraProfile.searchKeywords.forEach { add(it) }
+                    if (genreHint != null && langKeyword.isNotBlank()) {
+                        val eraPart = genreEraProfile.eraLabel.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                        add("$langKeyword $genreHint$eraPart songs")
+                    }
+                    if (cleanArtist.isNotBlank() && anchorArtistNorm !in normRejectedArtists) {
+                        add("$cleanArtist popular songs")
+                    }
+                    if (genreHint != null) add("$genreHint popular songs")
+                }
+                if (isEmpty() && cleanTitle.isNotBlank()) add(cleanTitle)
+            }.distinct().take(4)
+
+            val searchResults = coroutineScope {
+                val discoveryTasks = supplementQueries.map { q ->
+                    async {
+                        withTimeoutOrNull(4200L) { fetchYouTube(q).tracks }.orEmpty()
+                    }
+                }
+                val extraUnified = async {
+                    val firstQ = supplementQueries.firstOrNull() ?: return@async emptyList()
+                    withTimeoutOrNull(4000L) {
+                        searchUnified(query = firstQ, includeJioSaavn = includeJioSaavn).getOrNull()?.tracks.orEmpty()
+                    }.orEmpty()
+                }
+                discoveryTasks.awaitAll().flatten() + extraUnified.await()
+            }
+
+            val filteredPool = filterSameGenreAndLanguageCandidates(
+                candidates = searchResults,
+                finishedTrack = anchorTrack,
+                recentlyPlayedStableIds = excludedStableIds,
+                recentlyPlayedCoreTitles = excludedCoreTitles,
+                expectedLanguage = resolvedLang,
+                recentlyPlayedTracks = excludedTracks,
+                allowIndianBollywood = allowIndianEffective,
+                excludedIdentityKeys = excludedIdentityKeys,
+                rejectedArtists = normRejectedArtists,
+                rejectedGenres = normRejectedGenres
+            )
+            val genreTokens = tokenizeForMatch("$resolvedGenre ${aiPlan?.detectedEra ?: genreEraProfile.eraLabel} ${aiPlan?.detectedMood.orEmpty()}")
+            val normBoostedGenres = boostedGenres.map { it.lowercase().trim() }.filter { it.isNotBlank() }
+            val rankedPool = filteredPool.sortedByDescending { cand ->
+                val candParsed = MetadataParser.parse(cand)
+                val candArtistNorm = MetadataParser.normalize(candParsed.trueArtist)
+                val candLang = detectTrackLanguageHint(cand)
+                val langBonus = if (resolvedLang != TrackLanguage.UNKNOWN && candLang == resolvedLang) 2.5 else 0.0
+                val indoRockBonus = if (resolvedLang == TrackLanguage.INDONESIAN &&
+                    resolvedGenre.contains("Slow Rock", ignoreCase = true) &&
+                    matchesKnownArtistSet(candArtistNorm, cand.title.lowercase(), INDO_SLOW_ROCK_ARTISTS)
+                ) 2.2 else 0.0
+                val feedbackBoost = if (candArtistNorm in normBoostedArtists) 1.5 else 0.0
+                val candLower = "${cand.title} ${cand.artist} ${cand.album}".lowercase()
+                val likedGenreBoost = if (normBoostedGenres.any { candLower.contains(it) }) 0.8 else 0.0
+                val genreTokenBonus = if (genreTokens.isNotEmpty()) {
+                    tokenOverlapScore(genreTokens, tokenizeForMatch("${candParsed.trueTitle} ${candParsed.trueArtist} ${cand.album}"))
+                } else 0.0
+                val ytBonus = if (OnlinePlatform.fromTrack(cand) == OnlinePlatform.YOUTUBE) 0.5 else 0.0
+                val varietyPenalty = if (anchorArtistNorm.isNotBlank() && candArtistNorm == anchorArtistNorm) -0.4 else 0.0
+                langBonus + indoRockBonus + feedbackBoost + likedGenreBoost + genreTokenBonus + ytBonus + varietyPenalty
+            }
+            val supplementStart = candidateQueue.size
+            for (cand in rankedPool) {
+                if (candidateQueue.size - supplementStart >= remainingNeed + 5) break
+                tryEnqueueCandidate(cand, resolvedLang.displayName, resolvedGenre, maxPerArtist = 2)
+            }
+            if (candidateQueue.size - supplementStart < remainingNeed) {
+                for (cand in rankedPool) {
+                    if (candidateQueue.size - supplementStart >= remainingNeed + 3) break
+                    tryEnqueueCandidate(cand, resolvedLang.displayName, resolvedGenre, maxPerArtist = 3)
+                }
+            }
+
+            val supplementQueue = candidateQueue.drop(supplementStart)
+            for (batch in supplementQueue.chunked(3)) {
+                if (resolvedTotal >= goal) break
+                coroutineScope {
+                    val results = batch.map { (cand, meta) ->
+                        async {
+                            val resolved = withTimeoutOrNull(5200L) { resolveSingleTrack(cand) }
+                            if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                                SmartShuffleSelectionResult(
+                                    track = resolved,
+                                    detectedGenre = meta.second,
+                                    detectedLanguage = meta.first,
+                                    usedAi = aiPlan != null
+                                )
+                            } else null
+                        }
+                    }.awaitAll().filterNotNull()
+
+                    for (sel in results) {
+                        if (resolvedTotal >= goal) break
+                        resolvedTotal++
+                        onTrackReady(sel)
+                    }
+                }
+            }
+        }
+        resolvedTotal
     }
 
     suspend fun loadPlaylistTracks(playlist: OnlinePlaylistSuggestion): Result<List<TrackEntity>> =
@@ -3924,7 +4324,16 @@ class OnlineStreamRepository(
             "seribu", "berlari", "melihat", "mengerti", "bertahan", "terbaik", "dangdut",
             "koplo", "musikindo", "dewa", "noah", "tulus", "raisa", "mahalini", "judika",
             "peterpan", "sheila", "rossa", "kangen", "pupus", "seandainya", "separuh",
-            "bila", "pelangi", "laskar", "indonesia", "indonesian", "setia", "menghapus"
+            "bila", "pelangi", "laskar", "indonesia", "indonesian", "setia", "menghapus",
+            "sekali", "lagi", "ada", "hilang", "gantinya", "tiada", "tidak", "bisa",
+            "sudah", "belum", "pernah", "akan", "tentang", "antara", "dalam", "karena",
+            "sampai", "hingga", "dengan", "tanpa", "jika", "kalau", "saat", "waktu",
+            "hari", "jalan", "terakhir", "pertama", "hanya", "masih", "ingin", "cukup",
+            "biar", "biarlah", "harus", "mungkin", "nanti", "dulu", "semua", "kita",
+            "kami", "mereka", "dirimu", "diriku", "hatiku", "cintaku", "jiwaku", "pilu",
+            "sepi", "sunyi", "mimpi", "cahaya", "bumi", "surga", "mati", "hidup",
+            "nafas", "nafasku", "air", "mata", "tersenyum", "menangis", "berjanji",
+            "bersamamu", "kembali", "ipang", "lazuardi", "lirik", "tembang", "lawas"
         )
 
         private val ENGLISH_MARKERS = setOf(
@@ -3966,6 +4375,7 @@ class OnlineStreamRepository(
             if (hasDevanagari) return TrackLanguage.HINDI
 
             val lower = combined.lowercase()
+            if (isIndianOrBollywoodText(lower)) return TrackLanguage.HINDI
             if (listOf("instrumental", "piano solo", "lofi beat", "karaoke").any { lower.contains(it) }) {
                 return TrackLanguage.INSTRUMENTAL
             }
@@ -3976,6 +4386,15 @@ class OnlineStreamRepository(
             val indoScore = cleanTokens.count { it in INDONESIAN_MARKERS }
             val engScore = cleanTokens.count { it in ENGLISH_MARKERS }
             val spaScore = cleanTokens.count { it in SPANISH_MARKERS }
+
+            val normArtist = normalizeArtistForDuplicate(track.artist)
+            val matchesIndoArtist = matchesKnownArtistSet(normArtist, lower, INDO_SLOW_ROCK_ARTISTS) ||
+                matchesKnownArtistSet(normArtist, lower, INDO_MODERN_POP_ARTISTS) ||
+                matchesKnownArtistSet(normArtist, lower, INDO_DANGDUT_MARKERS)
+            if (matchesIndoArtist && engScore < 2) {
+                return TrackLanguage.INDONESIAN
+            }
+
             return when {
                 indoScore > engScore && indoScore > spaScore && indoScore >= 1 -> TrackLanguage.INDONESIAN
                 engScore > indoScore && engScore > spaScore && engScore >= 1 -> TrackLanguage.ENGLISH
@@ -3987,10 +4406,19 @@ class OnlineStreamRepository(
         private val INDIAN_BOLLYWOOD_MARKERS = setOf(
             "hindi", "bollywood", "punjabi", "tamil", "telugu", "bhojpuri", "marathi",
             "gujarati", "kannada", "malayalam", "bengali", "haryanvi", "desi",
+            "nagpuri", "khortha", "maithili", "rajasthani", "gujrati", "odia", "assamese",
             "tseries", "zeemusic", "sonymusicindia", "saregama", "yrf", "tips",
             "arijit", "atif", "shreya", "neha kakkar", "badshah", "diljit",
             "lata mangeshkar", "kishore kumar", "sonu nigam", "udit narayan",
             "kumar sanu", "jubin nautiyal", "alka yagnik", "pritam", "a r rahman",
+            "khesari", "pawan singh", "ravi singh", "indu sonali", "nirahua",
+            "singh", "yadav", "sonali", "devi", "sharma", "verma", "gupta",
+            "mishra", "pandey", "tiwari", "tripathi", "choudhary", "thakur", "patel",
+            "jawani", "dhamaka", "bhabhi", "piya", "saiya", "saiyaan", "bewafa",
+            "pyar", "pyaar", "ishq", "mohabbat", "sanam", "rabba", "tere", "meri",
+            "mera", "dil", "gori", "balam", "bhakti", "bhajan", "ghazal", "qawwali",
+            "aarti", "chalisa", "gana", "geet", "jhankar", "chhora", "chhori",
+            "pagli", "deewana", "deewani", "mastani", "jhumka", "lehenga", "chunri",
             "tum hi ho", "kesariya", "chaleya", "apna bana le", "humdard",
             "tera ban jaunga", "pal pal dil ke paas", "kalank", "gerua", "janam"
         )
@@ -4045,7 +4473,29 @@ class OnlineStreamRepository(
                 .trim()
         }
 
+        private fun matchesKnownArtistSet(
+            normArtist: String,
+            combinedLower: String,
+            markers: Set<String>
+        ): Boolean {
+            if (markers.isEmpty()) return false
+            val artistTokens = if (normArtist.isNotBlank()) " $normArtist " else ""
+            val cleanCombined = " ${combinedLower.replace(Regex("""[^\p{L}\p{N}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()} "
+            return markers.any { rawMarker ->
+                val marker = rawMarker.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                if (marker.length < 2) false
+                else if (marker.contains(' ')) artistTokens.contains(" $marker ") || cleanCombined.contains(" $marker ")
+                else artistTokens.contains(" $marker ") || cleanCombined.contains(" $marker ")
+            }
+        }
+
         private val INDO_SLOW_ROCK_ARTISTS = setOf(
+            "ipang", "ipang lazuardi", "bip", "pas band", "kotak", "drive",
+            "d'masiv", "dmasiv", "nidji", "letto", "seventeen", "st12", "wali",
+            "repvblik", "armada", "govinda", "flanella", "utopia", "once mekel",
+            "caffein", "base jam", "j-rocks", "power slaves", "god bless", "grass rock",
+            "mahadewa", "the rock", "t.r.i.a.d", "bondan prakoso", "superman is dead",
+            "endank soekamti", "marcello tahitoe", "ello", "cakra khan", "glenn fredly",
             "nike ardilla", "inka christie", "poppy mercury", "sultan", "stinky",
             "dewa", "dewa 19", "kla project", "peterpan", "noah", "chrisye",
             "jamrud", "iwan fals", "padi", "sheila on 7", "ari lasso", "slank",
@@ -4075,14 +4525,14 @@ class OnlineStreamRepository(
             val normArtist = normalizeArtistForDuplicate(track.artist)
             val lang = detectTrackLanguageHint(track)
 
-            if (INDO_DANGDUT_MARKERS.any { combined.contains(it) || normArtist.contains(it) }) {
+            if (matchesKnownArtistSet(normArtist, combined, INDO_DANGDUT_MARKERS)) {
                 return GenreEraProfile(
                     genreLabel = "Dangdut Koplo",
                     eraLabel = "Indonesia",
                     searchKeywords = listOf("lagu dangdut populer indonesia", "dangdut klasik terbaik")
                 )
             }
-            if (INDO_SLOW_ROCK_ARTISTS.any { combined.contains(it) || normArtist.contains(it) } ||
+            if (matchesKnownArtistSet(normArtist, combined, INDO_SLOW_ROCK_ARTISTS) ||
                 combined.contains("slow rock") || combined.contains("lawas") ||
                 combined.contains("90an") || combined.contains("nostalgia")
             ) {
@@ -4095,7 +4545,7 @@ class OnlineStreamRepository(
                     )
                 )
             }
-            if (INDO_MODERN_POP_ARTISTS.any { combined.contains(it) || normArtist.contains(it) } ||
+            if (matchesKnownArtistSet(normArtist, combined, INDO_MODERN_POP_ARTISTS) ||
                 lang == TrackLanguage.INDONESIAN
             ) {
                 return GenreEraProfile(
@@ -4228,6 +4678,11 @@ class OnlineStreamRepository(
                 recentWindow.forEach { trueIdentityKeyOrNull(it)?.let(::add) }
             }
 
+            val INDO_LABEL_HINTS = listOf(
+                "aquarius", "musica", "nagaswara", "trinity", "emotion", "sony music indonesia",
+                "warner music indonesia", "universal music indonesia", "hp music", "pelangi",
+                "slow rock", "tembang", "kenangan", "lagu", "musik", "indo", "indonesia", "90an", "2000an"
+            )
             val filtered = candidates.filter { cand ->
                 val candParsed = MetadataParser.parse(cand)
                 val candIdKey = trueIdentityKeyOrNull(cand)
@@ -4235,8 +4690,28 @@ class OnlineStreamRepository(
                 val candTextLower = "${cand.title} ${cand.artist} ${cand.album}".lowercase()
                 val candCoreTitles = extractCoreTrackTitles(cand)
                 val candLang = detectTrackLanguageHint(cand)
-                val languageCompatible = expectedLanguage == TrackLanguage.UNKNOWN ||
-                    candLang == TrackLanguage.UNKNOWN || candLang == expectedLanguage
+                val candPlatform = OnlinePlatform.fromTrack(cand)
+                val blockSaavnForNonIndian = !allowIndianBollywood &&
+                    candPlatform == OnlinePlatform.JIOSAAVN &&
+                    (expectedLanguage != TrackLanguage.UNKNOWN &&
+                        expectedLanguage != TrackLanguage.HINDI &&
+                        expectedLanguage != TrackLanguage.ENGLISH ||
+                        detectTrackLanguageHint(finishedTrack) == TrackLanguage.INDONESIAN)
+                val languageCompatible = when {
+                    expectedLanguage == TrackLanguage.UNKNOWN -> true
+                    candLang == expectedLanguage -> true
+                    candLang == TrackLanguage.UNKNOWN && expectedLanguage == TrackLanguage.INDONESIAN -> {
+                        // Do NOT blindly allow UNKNOWN-language songs from foreign catalogs (e.g. JioSaavn Bhojpuri)
+                        !blockSaavnForNonIndian && (
+                            candPlatform == OnlinePlatform.YOUTUBE ||
+                                INDO_LABEL_HINTS.any { candTextLower.contains(it) } ||
+                                matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_SLOW_ROCK_ARTISTS) ||
+                                matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_MODERN_POP_ARTISTS)
+                            )
+                    }
+                    candLang == TrackLanguage.UNKNOWN -> true
+                    else -> false
+                }
                 val bollywoodAllowed = allowIndianBollywood || !isIndianOrBollywoodTrack(cand)
                 val duplicateOfRecent = recentWindow.any { isSameCoreSong(it, cand) }
                 val rejectedMatch = (candIdKey != null && candIdKey in refIdentityKeys) ||
@@ -4244,6 +4719,7 @@ class OnlineStreamRepository(
                     (rejectedGenres.isNotEmpty() && rejectedGenres.any { candTextLower.contains(it) })
 
                 bollywoodAllowed &&
+                    !blockSaavnForNonIndian &&
                     !rejectedMatch &&
                     cand.stableId !in refStableIds &&
                     !duplicateOfRecent &&

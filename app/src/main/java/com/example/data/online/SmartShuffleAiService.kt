@@ -19,27 +19,36 @@ data class AiTrackRecommendation(
 data class SmartShuffleAiPlan(
     val detectedGenre: String,
     val detectedLanguage: String,
-    val recommendations: List<AiTrackRecommendation>
+    val recommendations: List<AiTrackRecommendation>,
+    val detectedEra: String = "",
+    val detectedMood: String = "",
+    val searchQueries: List<String> = emptyList()
 )
 
 class SmartShuffleAiService {
 
     private val recommendationItemSchema = Schema.obj(
         properties = mapOf(
-            "title" to Schema.string("Official song title without brackets or YouTube video tags"),
+            "title" to Schema.string("Exact official studio song title without brackets or YouTube video tags"),
             "artist" to Schema.string("Primary performing artist or band name"),
-            "genre" to Schema.string("Music genre matching the seed song"),
-            "language" to Schema.string("Primary vocal language matching the seed song (e.g. Indonesian, English, Japanese, Korean, Malay, Spanish, Instrumental)")
+            "genre" to Schema.string("Specific music subgenre matching the seed song"),
+            "language" to Schema.string("Primary vocal language matching the seed song (e.g. Indonesian, English, Malay, Japanese, Korean, Spanish, Arabic, Hindi, Instrumental)")
         )
     )
 
     private val smartShuffleResponseSchema = Schema.obj(
         properties = mapOf(
-            "detectedGenre" to Schema.string("Primary music genre of the seed song"),
-            "detectedLanguage" to Schema.string("Primary vocal language of the seed song (e.g. Indonesian, English, Japanese, Korean, Malay, Arabic, Spanish, Instrumental)"),
+            "detectedGenre" to Schema.string("Specific primary music genre and subgenre of the seed song after identifying the artist and song (e.g. 'Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Dangdut Koplo', 'Classic Heavy Metal', 'Modern Indie Folk', '90s Boom Bap Hip-Hop', 'K-Pop Synth Pop', 'Smooth Jazz Ballad', 'Acoustic Pop Ballad', 'EDM Progressive House')"),
+            "detectedLanguage" to Schema.string("Exact primary vocal language of the seed song (e.g. Indonesian, English, Malay, Javanese, Sundanese, Japanese, Korean, Chinese, Spanish, Arabic, French, Hindi, or Instrumental)"),
+            "detectedEra" to Schema.string("Musical era or decade of the seed song (e.g. '1980s', '1990s', '2000s', '2010s', 'Modern 2020s')"),
+            "detectedMood" to Schema.string("Concise mood and energy profile (e.g. 'Melancholic & Nostalgic', 'Upbeat & Groovy', 'Chill Late-Night', 'Energetic & Driving', 'Romantic Acoustic')"),
+            "searchQueries" to Schema.array(
+                items = Schema.string("Concise music search query matching this exact genre, subgenre, era, and vocal language"),
+                description = "4 distinct music search queries that return popular real songs matching the exact detectedGenre, detectedEra, detectedMood, and detectedLanguage"
+            ),
             "recommendations" to Schema.array(
                 items = recommendationItemSchema,
-                description = "8 distinct real playable songs sharing BOTH the exact same vocal language and matching genre as the seed song"
+                description = "14 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, era, and mood as the seed song"
             )
         )
     )
@@ -52,6 +61,9 @@ class SmartShuffleAiService {
     private val queuedRecommendations = ArrayDeque<AiTrackRecommendation>()
     private var activeDetectedGenre: String? = null
     private var activeDetectedLanguage: String? = null
+    private var activeDetectedEra: String? = null
+    private var activeDetectedMood: String? = null
+    private var activeSearchQueries: List<String> = emptyList()
     private var activeAnchorKey: String? = null
     private val roundCounter = AtomicInteger(0)
 
@@ -60,7 +72,21 @@ class SmartShuffleAiService {
             queuedRecommendations.clear()
             activeDetectedGenre = null
             activeDetectedLanguage = null
+            activeDetectedEra = null
+            activeDetectedMood = null
+            activeSearchQueries = emptyList()
             activeAnchorKey = null
+        }
+    }
+
+    fun currentSessionGenreBadge(): String? {
+        synchronized(lock) {
+            val parts = listOfNotNull(
+                activeDetectedLanguage?.takeIf { it.isNotBlank() },
+                activeDetectedGenre?.takeIf { it.isNotBlank() },
+                activeDetectedEra?.takeIf { it.isNotBlank() }
+            )
+            return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
         }
     }
 
@@ -94,11 +120,14 @@ class SmartShuffleAiService {
                     normTitle in excludedTitlesAndArtists ||
                     (normArtist.isNotBlank() && normArtist in rejectedArtists)
             }
-            if (remaining.size < 2) return null
+            if (remaining.size < 2 && activeSearchQueries.isEmpty()) return null
             return SmartShuffleAiPlan(
                 detectedGenre = genre,
                 detectedLanguage = language,
-                recommendations = remaining
+                recommendations = remaining,
+                detectedEra = activeDetectedEra.orEmpty(),
+                detectedMood = activeDetectedMood.orEmpty(),
+                searchQueries = activeSearchQueries
             )
         }
     }
@@ -112,7 +141,8 @@ class SmartShuffleAiService {
         boostedArtists: List<String> = emptyList(),
         rejectedArtists: List<String> = emptyList(),
         rejectedGenres: List<String> = emptyList(),
-        rejectedIdentityKeys: Set<String> = emptySet()
+        rejectedIdentityKeys: Set<String> = emptySet(),
+        metadataHint: String = ""
     ): Result<SmartShuffleAiPlan> {
         val parsedSeed = MetadataParser.parse(seedTrack)
         val cleanTitle = parsedSeed.trueTitle.ifBlank { seedTrack.title.trim() }
@@ -147,13 +177,12 @@ class SmartShuffleAiService {
             .joinToString("\n")
 
         val allowIndianBollywood = OnlineStreamRepository.isIndianOrBollywoodTrack(seedTrack)
-        val genreEraProfile = OnlineStreamRepository.detectGenreAndEraProfile(seedTrack)
 
         val prompt = buildString {
-            appendLine("You are Spotify's Smart Shuffle & Song Radio music curator for Enbees Music.")
-            appendLine("Your job is to pick 8 seamless, cohesive follow-up tracks so the user gets a true Spotify Smart Shuffle experience — never abrupt genre jumps, never random mismatches.")
+            appendLine("You are an expert universal musicologist and radio curator for Enbees Music (similar to Spotify Song Radio & Smart Shuffle across ALL genres worldwide).")
+            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 14 seamless follow-up songs + 4 genre-matched search queries.")
             appendLine()
-            appendLine("Primary Anchor Song (Do NOT drift away from this vibe):")
+            appendLine("Primary Seed Song (Analyze carefully — NEVER assume a default genre!):")
             appendLine("- Title: $cleanTitle")
             if (cleanArtist.isNotBlank()) {
                 appendLine("- Artist: $cleanArtist")
@@ -161,12 +190,12 @@ class SmartShuffleAiService {
             if (seedTrack.album.isNotBlank() && !OnlineStreamRepository.isGenericAlbumLabel(seedTrack.album)) {
                 appendLine("- Album/Context: ${seedTrack.album}")
             }
-            if (genreEraProfile.genreLabel.isNotBlank() || genreEraProfile.eraLabel.isNotBlank()) {
-                appendLine("- Detected Style/Era Cue: ${listOf(genreEraProfile.genreLabel, genreEraProfile.eraLabel).filter { it.isNotBlank() }.joinToString(" / ")}")
+            if (metadataHint.isNotBlank()) {
+                appendLine("- Catalog Metadata Hint (Genre/Album/Year): $metadataHint")
             }
             if (playlistContextLines.isNotBlank()) {
                 appendLine()
-                appendLine("Playlist Context Tracks (keep the radio cohesive with this playlist's overall sound):")
+                appendLine("Playlist Context Tracks (keep the radio cohesive with the user's current playlist):")
                 appendLine(playlistContextLines)
             }
             if (boostedArtists.isNotEmpty()) {
@@ -179,19 +208,22 @@ class SmartShuffleAiService {
                 appendLine("- Listener Disliked/Skipped Sub-genres to AVOID: ${rejectedGenres.distinct().take(6).joinToString(", ")}")
             }
             if (activeAnchorKey == anchorKey && activeDetectedLanguage != null && activeDetectedGenre != null && useCachedPoolIfAvailable) {
-                appendLine("- Locked Session Language: $activeDetectedLanguage")
-                appendLine("- Locked Session Genre & Mood: $activeDetectedGenre")
+                appendLine("- Session Locked Language: $activeDetectedLanguage")
+                appendLine("- Session Locked Genre: $activeDetectedGenre")
+                if (!activeDetectedEra.isNullOrBlank()) appendLine("- Session Locked Era: $activeDetectedEra")
             }
             appendLine("- Continuous Radio Round: $round")
             appendLine()
-            appendLine("Strict Spotify Smart Shuffle Rules:")
-            appendLine("1. Accurately identify detectedLanguage (primary vocal language of the anchor song, e.g., Indonesian, English, Japanese, Korean, Malay, Spanish, Arabic, Hindi, or Instrumental) and detectedGenre (specific subgenre + mood/tempo + musical era, e.g., '90s Indonesian Slow Rock', 'Indonesian Acoustic Pop Ballad', 'Modern R&B Soul').")
-            appendLine("2. EVERY SINGLE ONE of the 8 songs MUST share the EXACT SAME vocal language as detectedLanguage (NEVER switch Indonesian -> English or English -> Indonesian), AND closely match the anchor song's genre, musical era/decade, mood, energy level, and vocal style.")
-            appendLine("3. Order the 8 recommendations from closest immediate Spotify Song Radio matches (#1-#4: iconic artists & tracks fans of the anchor song play right next to it) to fresh-but-cohesive neighbors (#5-#8), across varied artists (max 2 songs by the anchor artist).")
-            appendLine("4. Use exact, clean official studio song titles & artist names so live music search finds the real studio audio cleanly. Avoid mashups, slowed/reverb edits, nightcore, DJ remixes, or karaoke unless the anchor song itself is one.")
-            appendLine("5. NEVER include the anchor song, live/acoustic duplicates of excluded tracks, or anything from the Excluded list below.")
+            appendLine("Strict Universal Curation Rules:")
+            appendLine("1. Support EVERY genre in the world accurately (e.g., Rock, Slow Rock, Alternative, Metal, Punk, Pop, Indie, Jazz, City Pop, K-Pop, J-Pop, Lo-Fi, Hip-Hop, Rap, R&B, Soul, Funk, Dangdut, Koplo, Reggae, Folk, Acoustic, Classical, EDM, Blues, Country, Latin, Arabic, Gospel, Ambient, Soundtracks). Never default to a single genre.")
+            appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk', '90s R&B Soul Ballad', 'Modern Dangdut Koplo').")
+            appendLine("3. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 14 recommendations MUST share that EXACT vocal language and match the seed song's genre, era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, or non-Indian -> Bollywood/Bhojpuri).")
+            appendLine("4. Order recommendations from closest immediate Song Radio matches (#1-#7: iconic peer artists fans always listen to right alongside this artist) to cohesive fresh discoveries (#8-#14). Include varied peer artists (max 2 songs by the seed artist).")
+            appendLine("5. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region so live YouTube search returns more exact-genre real songs (e.g., 'lagu jazz indonesia populer santai', '90s grunge rock classics', '80s japanese city pop hits', 'lagu slow rock malaysia indonesia 90an').")
+            appendLine("6. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, or karaoke unless the seed song itself is one).")
+            appendLine("7. NEVER include the seed song, duplicate versions, or anything from the Excluded list below.")
             if (!allowIndianBollywood) {
-                appendLine("6. STRICTLY PROHIBITED: NEVER recommend Hindi, Bollywood, Punjabi, Tamil, or Indian songs/soundtracks (e.g., T-Series, Arijit Singh, Atif Aslam, Bollywood OST) because the anchor song is NOT Indian/Hindi.")
+                appendLine("8. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks (e.g., T-Series, Arijit Singh, Pawan Singh, etc.) because the seed song is NOT Indian/Hindi.")
             }
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()
@@ -208,13 +240,21 @@ class SmartShuffleAiService {
             val parsed = parseSmartShuffleAiJson(rawJson)
                 ?: return Result.failure(IllegalStateException("Unable to parse Gemini AI Smart Shuffle recommendations."))
 
+            val seedIsIndianByAi = parsed.detectedLanguage.contains("hindi", ignoreCase = true) ||
+                parsed.detectedLanguage.contains("punjabi", ignoreCase = true) ||
+                parsed.detectedLanguage.contains("tamil", ignoreCase = true) ||
+                parsed.detectedLanguage.contains("telugu", ignoreCase = true) ||
+                parsed.detectedLanguage.contains("bhojpuri", ignoreCase = true) ||
+                parsed.detectedGenre.contains("bollywood", ignoreCase = true)
+            val allowIndianEffective = allowIndianBollywood || seedIsIndianByAi
+
             val cleanNormTitle = OnlineStreamRepository.normalizeTitleForDuplicate(cleanTitle)
             val filteredRecs = parsed.recommendations.filter { rec ->
                 val normTitle = OnlineStreamRepository.normalizeTitleForDuplicate(rec.title)
                 val coreTitle = MetadataParser.cleanRawTitle(rec.title).lowercase().trim()
                 val recIdKey = MetadataParser.buildIdentityKey(rec.artist, rec.title)
                 val recArtistNorm = MetadataParser.normalize(rec.artist)
-                val blockedBollywood = !allowIndianBollywood &&
+                val blockedBollywood = !allowIndianEffective &&
                     OnlineStreamRepository.isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}")
                 normTitle.isNotBlank() &&
                     normTitle != cleanNormTitle &&
@@ -225,11 +265,25 @@ class SmartShuffleAiService {
                     !blockedBollywood
             }
 
-            val finalPlan = parsed.copy(recommendations = filteredRecs)
+            val cleanQueries = parsed.searchQueries
+                .map { it.trim() }
+                .filter { q ->
+                    q.length >= 4 && (allowIndianEffective || !OnlineStreamRepository.isIndianOrBollywoodText(q))
+                }
+                .distinct()
+                .take(4)
+
+            val finalPlan = parsed.copy(
+                recommendations = filteredRecs,
+                searchQueries = cleanQueries
+            )
             synchronized(lock) {
                 activeAnchorKey = anchorKey
                 if (finalPlan.detectedGenre.isNotBlank()) activeDetectedGenre = finalPlan.detectedGenre
                 if (finalPlan.detectedLanguage.isNotBlank()) activeDetectedLanguage = finalPlan.detectedLanguage
+                if (finalPlan.detectedEra.isNotBlank()) activeDetectedEra = finalPlan.detectedEra
+                if (finalPlan.detectedMood.isNotBlank()) activeDetectedMood = finalPlan.detectedMood
+                if (finalPlan.searchQueries.isNotEmpty()) activeSearchQueries = finalPlan.searchQueries
                 queuedRecommendations.clear()
                 queuedRecommendations.addAll(filteredRecs)
             }
@@ -255,6 +309,10 @@ class SmartShuffleAiService {
                 val root = GeminiAiRunner.jsonAdapter.fromJson(trimmed) as? Map<*, *> ?: return@runCatching null
                 val detectedGenre = (root["detectedGenre"] as? String).orEmpty().trim()
                 val detectedLanguage = (root["detectedLanguage"] as? String).orEmpty().trim()
+                val detectedEra = (root["detectedEra"] as? String).orEmpty().trim()
+                val detectedMood = (root["detectedMood"] as? String).orEmpty().trim()
+                val rawQueries = root["searchQueries"] as? List<*> ?: emptyList<Any?>()
+                val searchQueries = rawQueries.mapNotNull { (it as? String)?.trim()?.takeIf(String::isNotBlank) }.distinct()
                 val rawList = root["recommendations"] as? List<*> ?: emptyList<Any?>()
                 val recommendations = rawList.mapNotNull { item ->
                     val map = item as? Map<*, *> ?: return@mapNotNull null
@@ -278,7 +336,10 @@ class SmartShuffleAiService {
                 SmartShuffleAiPlan(
                     detectedGenre = detectedGenre,
                     detectedLanguage = detectedLanguage,
-                    recommendations = recommendations
+                    recommendations = recommendations,
+                    detectedEra = detectedEra,
+                    detectedMood = detectedMood,
+                    searchQueries = searchQueries
                 )
             }.getOrNull()
         }

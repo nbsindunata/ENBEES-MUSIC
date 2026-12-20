@@ -236,6 +236,7 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
             val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
             val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
             val pendingMediaDeletePermission by viewModel.pendingMediaDeletePermission.collectAsStateWithLifecycle()
+            val activeRadioGenreLabel by viewModel.activeRadioGenreLabel.collectAsStateWithLifecycle()
 
             var showNowPlaying by remember { mutableStateOf(false) }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
@@ -719,7 +720,8 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                         float32PcmEnabled = preferences.float32PcmEnabled,
                         onSelectAudioOutputDriver = viewModel::setAudioOutputDriver,
                         onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
-                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled
+                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
+                        activeRadioGenreLabel = activeRadioGenreLabel
                     )
                 }
             }

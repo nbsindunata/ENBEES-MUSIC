@@ -130,7 +130,8 @@ fun PlayerScreen(
     float32PcmEnabled: Boolean = true,
     onSelectAudioOutputDriver: (String) -> Unit = {},
     onSelectOutputSampleRateMode: (String) -> Unit = {},
-    onToggleFloat32Pcm: (Boolean) -> Unit = {}
+    onToggleFloat32Pcm: (Boolean) -> Unit = {},
+    activeRadioGenreLabel: String = ""
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -548,6 +549,7 @@ fun PlayerScreen(
             },
             onAcceptRecommendation = onAcceptSmartRecommendation,
             onRejectRecommendation = onRejectSmartRecommendation,
+            activeRadioGenreLabel = activeRadioGenreLabel,
             onDismiss = { showQueueSheet = false }
         )
     }

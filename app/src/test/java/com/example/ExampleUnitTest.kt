@@ -1927,6 +1927,135 @@ class ExampleUnitTest {
         )
         assertTrue("Expected stream score lower than Hi-Res USB DAC, got $streamScore", streamScore < hiResScore)
     }
+
+    @Test
+    fun ipangQueueFilter_blocksPopulerJawaniAndKeepsIndonesianSlowRock() {
+        val ipangSeed = TrackEntity(
+            uriString = "enbees://youtube/ipang1",
+            title = "SEKALI LAGI",
+            artist = "IPANG LAZUARDI",
+            album = "Hits Ipang Lazuardi",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 240_000L
+        )
+        val populerJawaniSaavn = TrackEntity(
+            uriString = "https://aac.saavncdn.com/populer_jawani.mp4",
+            title = "Populer Jawani",
+            artist = "Golden Ravi Singh, Indu Sonali",
+            album = "New Dhamaka 2022",
+            folderName = "ONLINE:JIOSAAVN",
+            durationMs = 215_000L
+        )
+        val dewa19 = TrackEntity(
+            uriString = "enbees://youtube/dewa_kangen",
+            title = "Dewa 19 - Kangen (Official Video)",
+            artist = "Aquarius Musikindo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 310_000L
+        )
+        val padi = TrackEntity(
+            uriString = "enbees://youtube/padi_kasih",
+            title = "Padi - Kasih Tak Sampai",
+            artist = "Sony Music Indonesia",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 270_000L
+        )
+        val coldplayDrive = TrackEntity(
+            uriString = "enbees://youtube/eng_yellow",
+            title = "Yellow in the Drive Night",
+            artist = "Coldplay",
+            album = "Parachutes",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 266_000L
+        )
+
+        assertEquals(
+            OnlineStreamRepository.TrackLanguage.INDONESIAN,
+            OnlineStreamRepository.detectTrackLanguageHint(ipangSeed)
+        )
+        val profile = OnlineStreamRepository.detectGenreAndEraProfile(ipangSeed)
+        assertEquals("Indonesian Slow Rock", profile.genreLabel)
+        assertTrue(OnlineStreamRepository.isIndianOrBollywoodTrack(populerJawaniSaavn))
+        assertEquals(
+            OnlineStreamRepository.TrackLanguage.ENGLISH,
+            OnlineStreamRepository.detectTrackLanguageHint(coldplayDrive)
+        )
+
+        val filtered = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(populerJawaniSaavn, coldplayDrive, dewa19, padi),
+            finishedTrack = ipangSeed,
+            recentlyPlayedStableIds = emptySet(),
+            expectedLanguage = OnlineStreamRepository.TrackLanguage.INDONESIAN
+        )
+        assertEquals(listOf(dewa19, padi), filtered)
+    }
+
+    @Test
+    fun smartShuffleAiService_parsesMultiGenreEraMoodQueriesAndBlocksNonIndianSaavn() {
+        val cityPopJson = """
+            {
+              "detectedGenre": "80s Japanese City Pop",
+              "detectedLanguage": "Japanese",
+              "detectedEra": "1980s",
+              "detectedMood": "Nostalgic & Groovy",
+              "searchQueries": [
+                "80s japanese city pop classics",
+                "tatsuro yamashita mariya takeuchi city pop",
+                "tokyo night city pop playlist",
+                "80s j-pop funk groove"
+              ],
+              "recommendations": [
+                {"title": "Plastic Love", "artist": "Mariya Takeuchi", "genre": "City Pop", "language": "Japanese"},
+                {"title": "Stay With Me", "artist": "Miki Matsubara", "genre": "City Pop", "language": "Japanese"},
+                {"title": "Ride On Time", "artist": "Tatsuro Yamashita", "genre": "City Pop", "language": "Japanese"}
+              ]
+            }
+        """.trimIndent()
+
+        val plan = com.example.data.online.SmartShuffleAiService.parseSmartShuffleAiJson(cityPopJson)
+        assertTrue("Expected parsed plan", plan != null)
+        assertEquals("80s Japanese City Pop", plan!!.detectedGenre)
+        assertEquals("Japanese", plan.detectedLanguage)
+        assertEquals("1980s", plan.detectedEra)
+        assertEquals("Nostalgic & Groovy", plan.detectedMood)
+        assertEquals(4, plan.searchQueries.size)
+        assertEquals(3, plan.recommendations.size)
+        assertEquals("Plastic Love", plan.recommendations[0].title)
+
+        val seedJp = TrackEntity(
+            uriString = "enbees://youtube/jp1",
+            title = "Sparkle",
+            artist = "Tatsuro Yamashita",
+            album = "For You",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 250_000L
+        )
+        val unrelatedSaavn = TrackEntity(
+            uriString = "https://aac.saavncdn.com/random_song.mp4",
+            title = "Night Groove",
+            artist = "Unknown DJ",
+            album = "JioSaavn",
+            folderName = "ONLINE:JIOSAAVN",
+            durationMs = 200_000L
+        )
+        val matchingYt = TrackEntity(
+            uriString = "enbees://youtube/jp2",
+            title = "Miki Matsubara - Mayonaka no Door (Stay With Me)",
+            artist = "Pony Canyon",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 312_000L
+        )
+        val filteredJp = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+            candidates = listOf(unrelatedSaavn, matchingYt),
+            finishedTrack = seedJp,
+            recentlyPlayedStableIds = emptySet(),
+            expectedLanguage = OnlineStreamRepository.TrackLanguage.JAPANESE
+        )
+        assertEquals(listOf(matchingYt), filteredJp)
+    }
 }
 
 

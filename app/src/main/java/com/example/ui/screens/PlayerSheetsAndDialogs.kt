@@ -514,6 +514,7 @@ fun ActiveQueueBottomSheet(
     onSelectIndex: (Int) -> Unit,
     onAcceptRecommendation: (TrackEntity) -> Unit,
     onRejectRecommendation: (TrackEntity) -> Unit,
+    activeRadioGenreLabel: String = "",
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
@@ -557,6 +558,35 @@ fun ActiveQueueBottomSheet(
                 }
                 TextButton(onClick = onDismiss) {
                     Text(strings.close, color = accents.goldAccent)
+                }
+            }
+
+            if (activeRadioGenreLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accents.hiResGoldBg.copy(alpha = 0.72f),
+                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("ai_radio_genre_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "AI Radio • $activeRadioGenreLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.goldSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
