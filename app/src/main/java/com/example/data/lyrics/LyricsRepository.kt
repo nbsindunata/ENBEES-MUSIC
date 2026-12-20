@@ -74,6 +74,28 @@ class LyricsRepository(
         }
         val trackDurSec = track.durationMs / 1000.0
 
+        // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candTitle.isBlank()) continue
+            val durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
+            val youly = fetchYouLyPlusLyrics(
+                title = candTitle,
+                artist = candArtist,
+                album = validAlbum,
+                durationSec = durationSec
+            )
+            if (youly != null && (youly.syncedElrc.isNotBlank() || youly.plainLyrics.isNotBlank())) {
+                val entity = LyricsEntity(
+                    trackUri = track.uriString,
+                    plainLyrics = youly.plainLyrics,
+                    syncedLyrics = youly.syncedElrc,
+                    source = youly.sourceLabel
+                )
+                lyricsDao.saveLyrics(entity)
+                return@withContext entity
+            }
+        }
+
         // 1. Exact /api/get attempts for known (artist, title) pairs
         for ((candArtist, candTitle) in candidatePairs) {
             if (candArtist.isBlank() || candTitle.isBlank()) continue
@@ -91,7 +113,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
                     syncedLyrics = exact.syncedLyrics.orEmpty(),
-                    source = "LRCLIB Auto"
+                    source = "LRCLIB"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext entity
@@ -157,7 +179,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = bestCandidate.plainLyrics.orEmpty(),
                     syncedLyrics = bestCandidate.syncedLyrics.orEmpty(),
-                    source = "LRCLIB Auto"
+                    source = "LRCLIB"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext entity
@@ -173,7 +195,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = plain.trim(),
                     syncedLyrics = "",
-                    source = "Lyrics.ovh Auto"
+                    source = "Lyrics.ovh"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext entity
@@ -204,6 +226,29 @@ class LyricsRepository(
             track.album.trim().takeIf { it.isNotBlank() }
         }
 
+        // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
+        for ((candArtist, candTitle) in candidatePairs) {
+            if (candTitle.isBlank()) continue
+            val durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
+            val youly = fetchYouLyPlusLyrics(
+                title = candTitle,
+                artist = candArtist,
+                album = validAlbum,
+                durationSec = durationSec
+            )
+            if (youly != null && youly.hasWordTiming && youly.syncedElrc.isNotBlank()) {
+                val entity = LyricsEntity(
+                    trackUri = track.uriString,
+                    plainLyrics = youly.plainLyrics,
+                    syncedLyrics = youly.syncedElrc,
+                    source = youly.sourceLabel,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                lyricsDao.saveLyrics(entity)
+                return@withContext LyricsFetchResult.Success(entity)
+            }
+        }
+
         // 1. Try exact match via /api/get when artist is known
         for ((candArtist, candTitle) in candidatePairs) {
             if (candArtist.isBlank() || candTitle.isBlank()) continue
@@ -221,7 +266,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
                     syncedLyrics = exact.syncedLyrics.orEmpty(),
-                    source = "LRCLIB Online"
+                    source = "LRCLIB"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext LyricsFetchResult.Success(entity)
@@ -253,7 +298,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = plain.trim(),
                     syncedLyrics = "",
-                    source = "Lyrics.ovh Online"
+                    source = "Lyrics.ovh"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext LyricsFetchResult.Success(entity)
@@ -261,6 +306,47 @@ class LyricsRepository(
         }
 
         LyricsFetchResult.Error("Lirik tidak ditemukan di database online. Coba cari manual atau tempel teks lirik.")
+    }
+
+    private fun fetchYouLyPlusLyrics(
+        title: String,
+        artist: String,
+        album: String?,
+        durationSec: Int?
+    ): LyricsPlusParseResult? {
+        val mirrors = listOf(
+            "https://lyricsplus.prjktla.my.id",
+            "https://lyricsplus.binimum.org",
+            "https://lyricsplus.atomix.one",
+            "https://lyricsplus.prjktla.workers.dev"
+        )
+        val encTitle = URLEncoder.encode(title.trim(), "UTF-8")
+        val encArtist = URLEncoder.encode(artist.trim(), "UTF-8")
+        val albumPart = album?.takeIf { it.isNotBlank() }?.let {
+            "&album=${URLEncoder.encode(it.trim(), "UTF-8")}"
+        }.orEmpty()
+        val durPart = durationSec?.takeIf { it > 0 }?.let { "&duration=$it" }.orEmpty()
+        val sourceOrder = "apple,lyricsplus,musixmatch,spotify"
+
+        for (base in mirrors) {
+            val url = "$base/v2/lyrics/get?title=$encTitle&artist=$encArtist$albumPart$durPart&source=$sourceOrder"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
+                .get()
+                .build()
+            val parsed = runCatching {
+                fallbackClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    LrcParser.parseLyricsPlusJson(body)
+                }
+            }.getOrNull()
+            if (parsed != null && (parsed.syncedElrc.isNotBlank() || parsed.plainLyrics.isNotBlank())) {
+                return parsed
+            }
+        }
+        return null
     }
 
     private fun fetchLyricsOvh(artist: String, title: String): String? {

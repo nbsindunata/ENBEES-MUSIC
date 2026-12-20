@@ -708,7 +708,7 @@ fun MiniPlayerBar(
                         .testTag("mini_play_pause_button")
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        imageVector = if (isPlaying) EnbeesIcons.Pause else EnbeesIcons.Play,
                         contentDescription = if (isPlaying) strings.pause else strings.play,
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
@@ -723,7 +723,7 @@ fun MiniPlayerBar(
                         .testTag("mini_next_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.SkipNext,
+                        imageVector = EnbeesIcons.SkipNext,
                         contentDescription = strings.next,
                         tint = MaterialTheme.colorScheme.onSurface
                     )

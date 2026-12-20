@@ -28,6 +28,7 @@ import com.example.data.lyrics.LyricsAiSyncService
 import com.example.data.lyrics.LyricsFetchResult
 import com.example.data.lyrics.LyricsRepository
 import com.example.data.lyrics.LyricsSyncHint
+import com.example.data.lyrics.LyricsTranslatorService
 import com.example.data.online.GoogleAccountState
 import com.example.data.online.GoogleAuthManager
 import com.example.data.online.OnlineTrackDownloader
@@ -35,6 +36,8 @@ import com.example.data.online.PowerDataOptimizerAiService
 import com.example.data.online.PowerDataUsageSnapshot
 import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.MusicLibraryScanner
+import com.example.player.AudioOutputHelper
+import com.example.player.AudioOutputState
 import com.example.player.AudioPlayerManager
 import com.example.player.EqualizerManager
 import com.example.player.EqualizerUiState
@@ -240,6 +243,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val trackDownloader = OnlineTrackDownloader(application, onlineStreamRepository)
     private val powerDataOptimizerAiService = PowerDataOptimizerAiService()
     private val lyricsAiSyncService = LyricsAiSyncService()
+    private val lyricsTranslatorService = LyricsTranslatorService()
+    private val audioOutputHelper = AudioOutputHelper(application)
     private val googleAuthManager = GoogleAuthManager(application)
 
     private var autoPlaySimilarJob: Job? = null
@@ -372,6 +377,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isAiSyncingLyrics = MutableStateFlow(false)
     val isAiSyncingLyrics: StateFlow<Boolean> = _isAiSyncingLyrics.asStateFlow()
+
+    private val _translatedLyricsLines = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val translatedLyricsLines: StateFlow<Map<Int, String>> = _translatedLyricsLines.asStateFlow()
+
+    private val _isTranslatingLyrics = MutableStateFlow(false)
+    val isTranslatingLyrics: StateFlow<Boolean> = _isTranslatingLyrics.asStateFlow()
+
+    private val _showTranslatedLyrics = MutableStateFlow(false)
+    val showTranslatedLyrics: StateFlow<Boolean> = _showTranslatedLyrics.asStateFlow()
+
+    private var lastTranslatedKey: String? = null
+    private var translateLyricsJob: Job? = null
+
+    val audioOutputState: StateFlow<AudioOutputState> = audioOutputHelper.state
 
     private val _isOptimizingPowerAi = MutableStateFlow(false)
     val isOptimizingPowerAi: StateFlow<Boolean> = _isOptimizingPowerAi.asStateFlow()
@@ -600,6 +619,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             publicBackupManager.syncDeletedSongsFromPublicBackup(db)
         }
         audioPlayerManager.connect()
+        audioOutputHelper.refresh(if (isIndonesianLocale()) "Perangkat ini" else "This phone")
+        viewModelScope.launch {
+            playbackState
+                .map { it.currentTrack?.uriString }
+                .distinctUntilChanged()
+                .collect {
+                    translateLyricsJob?.cancel()
+                    _isTranslatingLyrics.value = false
+                    _showTranslatedLyrics.value = false
+                    _translatedLyricsLines.value = emptyMap()
+                    lastTranslatedKey = null
+                }
+        }
         observeListeningReminder()
         observeAutoFetchLyrics()
         observeSmartShuffleLookahead()
@@ -2458,6 +2490,91 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startAudioOutputMonitoring() {
+        audioOutputHelper.startMonitoring(if (isIndonesianLocale()) "Perangkat ini" else "This phone")
+    }
+
+    fun stopAudioOutputMonitoring() {
+        audioOutputHelper.stopMonitoring()
+    }
+
+    fun setMediaVolumeFraction(fraction: Float) {
+        audioOutputHelper.setMediaVolumeFraction(fraction)
+    }
+
+    fun setPlayerLayoutStyle(layoutKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setPlayerLayoutStyle(layoutKey)
+        }
+    }
+
+    fun setAudioOutputDriver(driverKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setAudioOutputDriver(driverKey)
+        }
+    }
+
+    fun setOutputSampleRateMode(modeKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setOutputSampleRateMode(modeKey)
+        }
+    }
+
+    fun setFloat32PcmEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setFloat32PcmEnabled(enabled)
+        }
+    }
+
+    fun toggleLyricsTranslation(track: TrackEntity, lines: List<String>) {
+        if (lines.isEmpty()) return
+        if (_showTranslatedLyrics.value) {
+            _showTranslatedLyrics.value = false
+            return
+        }
+        val cacheKey = "${track.uriString}|${lines.size}|${lines.firstOrNull()?.hashCode() ?: 0}"
+        if (lastTranslatedKey == cacheKey && _translatedLyricsLines.value.isNotEmpty()) {
+            _showTranslatedLyrics.value = true
+            return
+        }
+        if (_isTranslatingLyrics.value) return
+        translateLyricsJob?.cancel()
+        translateLyricsJob = viewModelScope.launch {
+            _isTranslatingLyrics.value = true
+            try {
+                val targetLang = LyricsTranslatorService.resolveTargetLanguage(
+                    appLanguageCode = preferences.value.appLanguageCode,
+                    sampleLines = lines
+                )
+                val res = withContext(Dispatchers.IO) {
+                    lyricsTranslatorService.translateLines(
+                        cacheKey = cacheKey,
+                        lines = lines,
+                        targetLanguageCode = targetLang,
+                        songTitle = MetadataParser.displayTitle(track),
+                        songArtist = MetadataParser.displayArtist(track)
+                    )
+                }
+                res.onSuccess { map ->
+                    lastTranslatedKey = cacheKey
+                    _translatedLyricsLines.value = map
+                    _showTranslatedLyrics.value = true
+                }.onFailure { err ->
+                    val fallbackMsg = if (isIndonesianLocale()) {
+                        "Gagal menerjemahkan lirik. Periksa koneksi internet."
+                    } else {
+                        "Failed to translate lyrics. Check your connection."
+                    }
+                    _lyricsStatus.value = LyricsUiStatus.Message(err.localizedMessage ?: fallbackMsg)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isTranslatingLyrics.value = false
+            }
+        }
+    }
+
     fun setReminderMinutes(minutes: Int) {
         viewModelScope.launch {
             preferencesRepository.setReminderMinutes(minutes)
@@ -2704,6 +2821,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        translateLyricsJob?.cancel()
+        audioOutputHelper.stopMonitoring()
         googleAuthManager.release()
         audioPlayerManager.disconnect()
         equalizerManager.release()

@@ -42,6 +42,10 @@ data class UserAudioPreferences(
     val aiOptimizationSummary: String = "",
     val carAudioBoostEnabled: Boolean = false,
     val hasRestoredBackupOnInstall: Boolean = false,
+    val playerLayoutStyle: String = "TURNTABLE",
+    val audioOutputDriver: String = "AAUDIO",
+    val outputSampleRateMode: String = "AUTO",
+    val float32PcmEnabled: Boolean = true,
     val isLoaded: Boolean = false
 )
 
@@ -72,6 +76,10 @@ class PreferencesRepository(private val context: Context) {
         val AI_OPTIMIZATION_SUMMARY = stringPreferencesKey("ai_optimization_summary")
         val CAR_AUDIO_BOOST_ENABLED = booleanPreferencesKey("car_audio_boost_enabled")
         val HAS_RESTORED_BACKUP_ON_INSTALL = booleanPreferencesKey("has_restored_backup_on_install")
+        val PLAYER_LAYOUT_STYLE = stringPreferencesKey("player_layout_style")
+        val AUDIO_OUTPUT_DRIVER = stringPreferencesKey("audio_output_driver")
+        val OUTPUT_SAMPLE_RATE_MODE = stringPreferencesKey("output_sample_rate_mode")
+        val FLOAT32_PCM_ENABLED = booleanPreferencesKey("float32_pcm_enabled")
     }
 
     val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
@@ -109,6 +117,10 @@ class PreferencesRepository(private val context: Context) {
             aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
             carAudioBoostEnabled = prefs[Keys.CAR_AUDIO_BOOST_ENABLED] ?: false,
             hasRestoredBackupOnInstall = prefs[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] ?: false,
+            playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT_STYLE] ?: "TURNTABLE",
+            audioOutputDriver = prefs[Keys.AUDIO_OUTPUT_DRIVER] ?: "AAUDIO",
+            outputSampleRateMode = prefs[Keys.OUTPUT_SAMPLE_RATE_MODE] ?: "AUTO",
+            float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,
             isLoaded = true
         )
     }
@@ -152,6 +164,30 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setHasRestoredBackupOnInstall(restored: Boolean) {
         context.enbeesDataStore.edit {
             it[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] = restored
+        }
+    }
+
+    suspend fun setPlayerLayoutStyle(layoutKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.PLAYER_LAYOUT_STYLE] = layoutKey
+        }
+    }
+
+    suspend fun setAudioOutputDriver(driverKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.AUDIO_OUTPUT_DRIVER] = driverKey
+        }
+    }
+
+    suspend fun setOutputSampleRateMode(modeKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.OUTPUT_SAMPLE_RATE_MODE] = modeKey
+        }
+    }
+
+    suspend fun setFloat32PcmEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit {
+            it[Keys.FLOAT32_PCM_ENABLED] = enabled
         }
     }
 

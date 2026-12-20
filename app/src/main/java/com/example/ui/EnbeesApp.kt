@@ -88,6 +88,7 @@ import com.example.ui.components.AudioDetailsDialog
 import com.example.ui.components.ConfirmRemoveTrackDialog
 import com.example.ui.components.EditTrackTagsDialog
 import com.example.ui.components.ListeningReminderDialog
+import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.LocalTrackArtworkLoader
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.TrackArtworkLoader
@@ -225,6 +226,10 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
             val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
             val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
             val isAiSyncingLyrics by viewModel.isAiSyncingLyrics.collectAsStateWithLifecycle()
+            val translatedLyricsLines by viewModel.translatedLyricsLines.collectAsStateWithLifecycle()
+            val isTranslatingLyrics by viewModel.isTranslatingLyrics.collectAsStateWithLifecycle()
+            val showTranslatedLyrics by viewModel.showTranslatedLyrics.collectAsStateWithLifecycle()
+            val audioOutputState by viewModel.audioOutputState.collectAsStateWithLifecycle()
             val isOptimizingPowerAi by viewModel.isOptimizingPowerAi.collectAsStateWithLifecycle()
             val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
             val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
@@ -331,11 +336,11 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
 
             val navItems = remember(strings) {
                 listOf(
-                    EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-                    EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, Icons.Filled.QueueMusic, Icons.Outlined.QueueMusic),
-                    EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, Icons.Filled.Equalizer, Icons.Outlined.Equalizer),
-                    EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, Icons.Filled.Insights, Icons.Outlined.Insights),
-                    EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
+                    EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, EnbeesIcons.LibraryFilled, EnbeesIcons.Library),
+                    EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, EnbeesIcons.Playlists, EnbeesIcons.Playlists),
+                    EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, EnbeesIcons.Equalizer, EnbeesIcons.Equalizer),
+                    EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, EnbeesIcons.Insights, EnbeesIcons.Insights),
+                    EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, EnbeesIcons.Settings, EnbeesIcons.Settings)
                 )
             }
 
@@ -632,7 +637,10 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                                         onToggleCarAudioBoost = viewModel::setCarAudioBoostEnabled,
                                         onImportBackupFile = {
                                             backupImportLauncher.launch(arrayOf("application/json", "*/*"))
-                                        }
+                                        },
+                                        onSelectAudioOutputDriver = viewModel::setAudioOutputDriver,
+                                        onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
+                                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled
                                     )
                                 }
                             }
@@ -695,7 +703,23 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                         onSuggestLyricsQuery = viewModel::suggestLyricsSearchQuery,
                         onSelectQueueIndex = viewModel::seekToQueueIndex,
                         onAcceptSmartRecommendation = viewModel::acceptSmartRecommendation,
-                        onRejectSmartRecommendation = viewModel::rejectSmartRecommendation
+                        onRejectSmartRecommendation = viewModel::rejectSmartRecommendation,
+                        translatedLyricsLines = translatedLyricsLines,
+                        showTranslatedLyrics = showTranslatedLyrics,
+                        isTranslatingLyrics = isTranslatingLyrics,
+                        onToggleLyricsTranslation = viewModel::toggleLyricsTranslation,
+                        audioOutputState = audioOutputState,
+                        onStartAudioOutputMonitoring = viewModel::startAudioOutputMonitoring,
+                        onStopAudioOutputMonitoring = viewModel::stopAudioOutputMonitoring,
+                        onSetMediaVolumeFraction = viewModel::setMediaVolumeFraction,
+                        playerLayoutStyle = preferences.playerLayoutStyle,
+                        onSelectPlayerLayoutStyle = viewModel::setPlayerLayoutStyle,
+                        audioOutputDriver = preferences.audioOutputDriver,
+                        outputSampleRateMode = preferences.outputSampleRateMode,
+                        float32PcmEnabled = preferences.float32PcmEnabled,
+                        onSelectAudioOutputDriver = viewModel::setAudioOutputDriver,
+                        onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
+                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled
                     )
                 }
             }

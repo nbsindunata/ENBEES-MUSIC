@@ -4,6 +4,7 @@ import com.example.data.local.EnbeesDatabase
 import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricsTranslatorService
 import com.example.data.online.FailureDiagnosis
 import com.example.data.online.YouTubeResolutionStrategy
 import com.example.data.online.YouTubeSelfHealingEngine
@@ -17,6 +18,7 @@ import com.example.viewmodel.SmartPlaylistType
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.indonesianStrings
 import com.example.ui.i18n.themeDisplayInfo
+import com.example.ui.screens.PlayerLayoutStyle
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.displayFontForTheme
 import com.example.ui.theme.bodyFontForTheme
@@ -1786,6 +1788,144 @@ class ExampleUnitTest {
         val (smallWindow, smallLocalIdx) = AudioPlayerManager.sliceQueueWindow(smallLibrary, targetIndex = 10)
         assertEquals(25, smallWindow.size)
         assertEquals(10, smallLocalIdx)
+    }
+
+    @Test
+    fun lrcParser_enhancedLrcRoundTripAndShiftPreservesWordTiming() {
+        val elrc = "[00:10.00]<00:10.00>Don't <00:10.50>cry <00:11.00>snowman<00:12.00>"
+        val parsed = LrcParser.parseSyncedLrc(elrc)
+        assertEquals(1, parsed.size)
+        val line = parsed[0]
+        assertEquals("Don't cry snowman", line.text)
+        assertEquals(10_000L, line.timeMs)
+        assertEquals(12_000L, line.endTimeMs)
+        assertEquals(3, line.words.size)
+
+        val shiftedRaw = LrcParser.shiftSyncedLrc(elrc, 500L)
+        val shifted = LrcParser.parseSyncedLrc(shiftedRaw)
+        assertEquals(10_500L, shifted[0].timeMs)
+        assertEquals(10_500L, shifted[0].words[0].startMs)
+        assertEquals(11_000L, shifted[0].words[1].startMs)
+        assertEquals(12_500L, shifted[0].endTimeMs)
+    }
+
+    @Test
+    fun lrcParser_computeLineSweepProgress_supportsWordAndLineModes() {
+        val elrc = "[00:10.00]<00:10.00>Hello <00:11.00>world<00:12.00>"
+        val wordLine = LrcParser.parseSyncedLrc(elrc).first()
+        assertEquals(0f, LrcParser.computeLineSweepProgress(wordLine, 14_000L, 9_500L), 0.001f)
+        val midFirstWord = LrcParser.computeLineSweepProgress(wordLine, 14_000L, 10_500L)
+        assertTrue(midFirstWord in 0.2f..0.4f)
+        assertEquals(1f, LrcParser.computeLineSweepProgress(wordLine, 14_000L, 12_200L), 0.001f)
+
+        val plainLrcLine = LrcParser.parseSyncedLrc("[00:20.00] Softly singing along").first()
+        assertEquals(0f, LrcParser.computeLineSweepProgress(plainLrcLine, 24_000L, 19_000L), 0.001f)
+        val midPlain = LrcParser.computeLineSweepProgress(plainLrcLine, 24_000L, 21_760L)
+        assertTrue(midPlain in 0.4f..0.6f)
+        assertEquals(1f, LrcParser.computeLineSweepProgress(plainLrcLine, 24_000L, 24_000L), 0.001f)
+    }
+
+    @Test
+    fun lyricsTranslatorService_parsesJsonAndResolvesTargetLanguage() {
+        val rawJson = """{"translations":[{"index":0,"text":"Jangan menangis"},{"index":1,"text":"Manusia salju"}]}"""
+        val parsed = LyricsTranslatorService.parseTranslationJson(rawJson)
+        assertEquals(2, parsed.size)
+        assertEquals("Jangan menangis", parsed[0])
+        assertEquals("Manusia salju", parsed[1])
+
+        assertEquals(
+            "en",
+            LyricsTranslatorService.resolveTargetLanguage("id", listOf("Aku rindu kamu yang tidak ada di hati ini"))
+        )
+        assertEquals(
+            "id",
+            LyricsTranslatorService.resolveTargetLanguage("id", listOf("Don't cry snowman not in front of me"))
+        )
+        assertEquals(
+            "id",
+            LyricsTranslatorService.resolveTargetLanguage("en", listOf("Don't cry snowman not in front of me"))
+        )
+    }
+
+    @Test
+    fun playerLayoutStyle_hasSevenOptionsAndResolvesKeysSafely() {
+        assertEquals(7, PlayerLayoutStyle.entries.size)
+        assertEquals(PlayerLayoutStyle.TURNTABLE, PlayerLayoutStyle.fromKey(null))
+        assertEquals(PlayerLayoutStyle.TURNTABLE, PlayerLayoutStyle.fromKey("UNKNOWN"))
+        assertEquals(PlayerLayoutStyle.CASSETTE, PlayerLayoutStyle.fromKey("cassette"))
+        assertEquals(PlayerLayoutStyle.VINTAGE_RADIO, PlayerLayoutStyle.fromKey("VINTAGE_RADIO"))
+        assertEquals(PlayerLayoutStyle.MINIDISC, PlayerLayoutStyle.fromKey("minidisc"))
+        assertEquals(PlayerLayoutStyle.MODERN_COVER, PlayerLayoutStyle.fromKey("modern_cover"))
+        assertEquals(PlayerLayoutStyle.CENTERED_VINYL, PlayerLayoutStyle.fromKey("CENTERED_VINYL"))
+        assertEquals(PlayerLayoutStyle.FULL_POSTER, PlayerLayoutStyle.fromKey("FULL_POSTER"))
+    }
+
+    @Test
+    fun audioOutputHelper_classifiesBluetoothAndHardwareCategoriesAccurately() {
+        assertEquals(
+            com.example.player.AudioOutputCategory.CAR,
+            com.example.player.AudioOutputHelper.classifyBluetoothDevice("Toyota Car Multimedia", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        )
+        assertEquals(
+            com.example.player.AudioOutputCategory.TWS,
+            com.example.player.AudioOutputHelper.classifyBluetoothDevice("Redmi Buds 5 Pro", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        )
+        assertEquals(
+            com.example.player.AudioOutputCategory.SPEAKER,
+            com.example.player.AudioOutputHelper.classifyBluetoothDevice("JBL Charge 5", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        )
+        assertEquals(
+            com.example.player.AudioOutputCategory.USB_DAC,
+            com.example.player.AudioOutputHelper.classifyBluetoothDevice("FiiO KA13", android.media.AudioDeviceInfo.TYPE_USB_DEVICE)
+        )
+        assertEquals(
+            com.example.player.AudioOutputCategory.HEADPHONES,
+            com.example.player.AudioOutputHelper.classifyBluetoothDevice("Sony WH-1000XM5", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        )
+    }
+
+    @Test
+    fun computeFidelityScore_rewardsHiResLosslessUsbDacAndBitPerfect() {
+        val hiResTrack = TrackEntity(
+            uriString = "content://media/external/audio/hi",
+            title = "Masterpiece",
+            artist = "Artist",
+            album = "Album",
+            formatLabel = "FLAC",
+            isLossless = true,
+            bitDepth = 24,
+            sampleRateHz = 96_000,
+            bitrateKbps = 2500
+        )
+        val usbState = com.example.player.AudioOutputState(
+            category = com.example.player.AudioOutputCategory.USB_DAC,
+            isUsb = true,
+            deviceLabel = "USB DAC - DC04U"
+        )
+        val eqBitPerfect = com.example.viewmodel.EqUiState(bitPerfectMode = true)
+        val (hiResScore, hiResLabel) = com.example.ui.screens.computeFidelityScore(hiResTrack, eqBitPerfect, usbState)
+        assertEquals(100, hiResScore)
+        assertEquals("Original Quality", hiResLabel)
+
+        val streamTrack = TrackEntity(
+            uriString = "enbees://youtube/stream",
+            title = "Pop Song",
+            artist = "Singer",
+            album = "YouTube",
+            formatLabel = "OPUS",
+            isLossless = false,
+            bitrateKbps = 128
+        )
+        val phoneState = com.example.player.AudioOutputState(
+            category = com.example.player.AudioOutputCategory.PHONE,
+            deviceLabel = "Perangkat ini"
+        )
+        val (streamScore, _) = com.example.ui.screens.computeFidelityScore(
+            streamTrack,
+            com.example.viewmodel.EqUiState(bitPerfectMode = false),
+            phoneState
+        )
+        assertTrue("Expected stream score lower than Hi-Res USB DAC, got $streamScore", streamScore < hiResScore)
     }
 }
 

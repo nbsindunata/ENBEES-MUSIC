@@ -5,9 +5,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UserAudioPreferences
 import com.example.ui.components.EnbeesBrandLogo
+import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.SettingsToggleRow
 import com.example.ui.i18n.AppLanguage
@@ -105,7 +110,10 @@ fun SettingsScreen(
     onOptimizeBatteryAndDataWithAi: () -> Unit = {},
     carAudioBoostEnabled: Boolean = false,
     onToggleCarAudioBoost: (Boolean) -> Unit = {},
-    onImportBackupFile: () -> Unit = {}
+    onImportBackupFile: () -> Unit = {},
+    onSelectAudioOutputDriver: (String) -> Unit = {},
+    onSelectOutputSampleRateMode: (String) -> Unit = {},
+    onToggleFloat32Pcm: (Boolean) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -264,9 +272,89 @@ fun SettingsScreen(
                     subtitle = strings.carAudioBoostDesc,
                     checked = carAudioBoostEnabled,
                     onCheckedChange = onToggleCarAudioBoost,
-                    icon = Icons.Outlined.DirectionsCar,
+                    icon = EnbeesIcons.OutputCar,
                     switchModifier = Modifier.testTag("settings_car_audio_boost_switch")
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsToggleRow(
+                    title = "Float32 PCM Internal DSP",
+                    subtitle = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Presisi tinggi 32-bit float pada pemrosesan internal"
+                    } else {
+                        "High-headroom 32-bit float internal processing"
+                    },
+                    checked = preferences.float32PcmEnabled,
+                    onCheckedChange = onToggleFloat32Pcm,
+                    icon = EnbeesIcons.Pipeline
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (currentLang == AppLanguage.INDONESIAN) "Driver Output & USB DAC" else "Output Driver & USB DAC",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accents.goldSoft
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioDriverOption.entries.forEach { driver ->
+                            val selected = driver.key.equals(preferences.audioOutputDriver, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.75.dp, if (selected) accents.goldAccent else accents.cardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onSelectAudioOutputDriver(driver.key) }
+                            ) {
+                                Text(
+                                    text = driver.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (currentLang == AppLanguage.INDONESIAN) "Nilai Sampel Output" else "Output Sample Rate",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accents.goldSoft
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OUTPUT_SAMPLE_RATE_OPTIONS.forEach { (key, label) ->
+                            val selected = key.equals(preferences.outputSampleRateMode, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.75.dp, if (selected) accents.goldAccent else accents.cardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onSelectOutputSampleRateMode(key) }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
