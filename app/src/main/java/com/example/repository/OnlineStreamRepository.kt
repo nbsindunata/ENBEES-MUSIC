@@ -974,11 +974,14 @@ class OnlineStreamRepository(
                 rejectedIdentityKeys = excludedIdentityKeys,
                 rejectedArtists = normRejectedArtists
             ) != null
-        val metadataHint = if (!hasCachedAiPlan) {
+        val catalogMeta = if (!hasCachedAiPlan) {
             withTimeoutOrNull(1800L) {
-                lookupCatalogMetadataHint(anchorTrack, cleanArtist, cleanTitle)
-            }.orEmpty()
-        } else ""
+                lookupCatalogSeedMetadata(anchorTrack, cleanArtist, cleanTitle)
+            } ?: CatalogSeedMetadata()
+        } else CatalogSeedMetadata()
+        val metadataHint = catalogMeta.hint
+        val seedReleaseYear = catalogMeta.releaseYear
+            ?: extractReleaseYear(anchorTrack.album, anchorTrack.title)
 
         var aiErrorMsg: String? = null
         var aiLanguageHint: String? = null
@@ -995,7 +998,8 @@ class OnlineStreamRepository(
                 rejectedArtists = rejectedArtists,
                 rejectedGenres = rejectedGenres,
                 rejectedIdentityKeys = excludedIdentityKeys,
-                metadataHint = metadataHint
+                metadataHint = metadataHint,
+                seedReleaseYear = seedReleaseYear
             )
         }.getOrElse { Result.failure(it) }
 
@@ -1005,6 +1009,7 @@ class OnlineStreamRepository(
         }
 
         val aiPlan = aiPlanResult.getOrNull()
+        val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
         val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
         val allowIndianEffective = allowIndianBollywood || aiMarksIndian
         if (aiPlan != null) {
@@ -1027,7 +1032,8 @@ class OnlineStreamRepository(
                         (recGenre.isNotBlank() && normRejectedGenres.any { recGenre.contains(it) })
                 }
                 .sortedByDescending { rec ->
-                    if (MetadataParser.normalize(rec.artist) in normBoostedArtists) 1 else 0
+                    val boosted = if (MetadataParser.normalize(rec.artist) in normBoostedArtists) 2.0 else 0.0
+                    boosted + releaseYearProximityScore(resolvedSeedYear, rec.releaseYear)
                 }
             val orderedRecs = if (sortedByFeedback.size > 4) {
                 sortedByFeedback.take(4).shuffled() + sortedByFeedback.drop(4)
@@ -1175,11 +1181,12 @@ class OnlineStreamRepository(
             val candTextLower = "${cand.title} ${cand.artist} ${cand.album}".lowercase()
             val likedGenreBoost = if (normBoostedGenres.any { candTextLower.contains(it) }) 0.8 else 0.0
             val langBonus = if (detectedLang != TrackLanguage.UNKNOWN && detectTrackLanguageHint(cand) == detectedLang) 1.0 else 0.0
+            val yearBonus = releaseYearProximityScore(resolvedSeedYear, extractReleaseYear(cand.album, cand.title))
             val genreEraBonus = if (genreTokens.isNotEmpty()) {
                 tokenOverlapScore(genreTokens, tokenizeForMatch("${candParsed.trueTitle} ${candParsed.trueArtist} ${cand.album}")) * 1.2
             } else 0.0
             val ytBonus = if (OnlinePlatform.fromTrack(cand) == OnlinePlatform.YOUTUBE) 0.4 else 0.0
-            (artistBonus * 2.0) + feedbackBoost + likedGenreBoost + langBonus + genreEraBonus + ytBonus
+            (artistBonus * 2.0) + feedbackBoost + likedGenreBoost + langBonus + yearBonus + genreEraBonus + ytBonus
         }
 
         val randomizedCandidates = if (prioritizedPool.size > 4) {
@@ -1215,20 +1222,29 @@ class OnlineStreamRepository(
             genre.contains("bhojpuri")
     }
 
-    private fun lookupCatalogMetadataHint(
+    private data class CatalogSeedMetadata(
+        val hint: String = "",
+        val releaseYear: Int? = null,
+        val primaryGenre: String? = null,
+        val albumName: String? = null
+    )
+
+    private fun lookupCatalogSeedMetadata(
         track: TrackEntity,
         cleanArtist: String,
         cleanTitle: String
-    ): String {
+    ): CatalogSeedMetadata {
         val term = listOf(cleanArtist, cleanTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
-        if (term.isBlank()) return ""
+        if (term.isBlank()) return CatalogSeedMetadata(releaseYear = extractReleaseYear(track.album, track.title))
         val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=3"
-        val body = httpGet(url, fast = true) ?: return ""
+        val body = httpGet(url, fast = true)
+            ?: return CatalogSeedMetadata(releaseYear = extractReleaseYear(track.album, track.title))
         return runCatching {
-            val arr = JSONObject(body).optJSONArray("results") ?: return@runCatching ""
+            val arr = JSONObject(body).optJSONArray("results")
+                ?: return@runCatching CatalogSeedMetadata(releaseYear = extractReleaseYear(track.album, track.title))
             val expTitle = tokenizeForMatch(cleanTitle)
             val expArtist = tokenizeForMatch(cleanArtist)
-            var bestParts: List<String> = emptyList()
+            var bestMeta = CatalogSeedMetadata()
             var bestScore = -1.0
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -1239,23 +1255,33 @@ class OnlineStreamRepository(
                 val score = titleScore * 2.0 + artistScore * 1.5
                 if (score > bestScore && score >= 0.4) {
                     bestScore = score
+                    val genre = obj.optString("primaryGenreName").trim()
+                        .takeIf { it.isNotBlank() && !it.equals("Music", ignoreCase = true) }
+                    val album = obj.optString("collectionName").trim()
+                        .takeIf { it.isNotBlank() && !isGenericAlbumLabel(it) }
+                    val year = obj.optString("releaseDate").trim()
+                        .take(4)
+                        .toIntOrNull()
+                        ?.takeIf { it in 1950..2027 }
                     val parts = buildList {
-                        obj.optString("primaryGenreName").trim()
-                            .takeIf { it.isNotBlank() && !it.equals("Music", ignoreCase = true) }
-                            ?.let { add("Genre: $it") }
-                        obj.optString("collectionName").trim()
-                            .takeIf { it.isNotBlank() && !isGenericAlbumLabel(it) }
-                            ?.let { add("Album: $it") }
-                        obj.optString("releaseDate").trim()
-                            .take(4)
-                            .takeIf { it.length == 4 && it.all(Char::isDigit) }
-                            ?.let { add("Year: $it") }
+                        genre?.let { add("Genre: $it") }
+                        album?.let { add("Album: $it") }
+                        year?.let { add("Year: $it") }
                     }
-                    if (parts.isNotEmpty()) bestParts = parts
+                    if (parts.isNotEmpty()) {
+                        bestMeta = CatalogSeedMetadata(
+                            hint = parts.joinToString(" | "),
+                            releaseYear = year,
+                            primaryGenre = genre,
+                            albumName = album
+                        )
+                    }
                 }
             }
-            bestParts.joinToString(" | ")
-        }.getOrDefault("")
+            if (bestMeta.releaseYear == null) {
+                bestMeta.copy(releaseYear = extractReleaseYear(track.album, track.title))
+            } else bestMeta
+        }.getOrDefault(CatalogSeedMetadata(releaseYear = extractReleaseYear(track.album, track.title)))
     }
 
     private fun detectGenreForTrack(track: TrackEntity, cleanArtist: String, cleanTitle: String): String? {
@@ -1369,13 +1395,17 @@ class OnlineStreamRepository(
         val anchorArtistNorm = MetadataParser.normalize(cleanArtist)
         var resolvedTotal = 0
 
+        val seenTracks = excludedTracks.toMutableList()
+        val emittedTracks = excludedTracks.toMutableList()
         val candidateQueue = mutableListOf<Pair<TrackEntity, Pair<String, String>>>()
 
         // 1. Ground Gemini AI with real catalog metadata (iTunes genre/album/year) first,
         //    with a realistic timeout so primary + fallback models can finish classifying ANY genre.
-        val metadataHint = withTimeoutOrNull(1600L) {
-            lookupCatalogMetadataHint(anchorTrack, cleanArtist, cleanTitle)
-        }.orEmpty()
+        val catalogMeta = withTimeoutOrNull(1600L) {
+            lookupCatalogSeedMetadata(anchorTrack, cleanArtist, cleanTitle)
+        } ?: CatalogSeedMetadata()
+        val seedReleaseYear = catalogMeta.releaseYear
+            ?: extractReleaseYear(anchorTrack.album, anchorTrack.title)
 
         val aiPlan = withTimeoutOrNull(18_000L) {
             runCatching {
@@ -1389,11 +1419,13 @@ class OnlineStreamRepository(
                     rejectedArtists = rejectedArtists,
                     rejectedGenres = rejectedGenres,
                     rejectedIdentityKeys = excludedIdentityKeys,
-                    metadataHint = metadataHint
+                    metadataHint = catalogMeta.hint,
+                    seedReleaseYear = seedReleaseYear
                 ).getOrNull()
             }.getOrNull()
         }
 
+        val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
         val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
         val allowIndianEffective = allowIndianBollywood || aiMarksIndian
         val resolvedLang = TrackLanguage.fromLabel(aiPlan?.detectedLanguage)
@@ -1411,6 +1443,7 @@ class OnlineStreamRepository(
             if (idKey != null && idKey in seenIdentityKeys) return false
             val coreTitles = extractCoreTrackTitles(cand)
             if (coreTitles.isEmpty() || coreTitles.any { it in seenCoreTitles }) return false
+            if (seenTracks.any { isSameCoreSong(it, cand) }) return false
             val candArtistNorm = MetadataParser.normalize(MetadataParser.parse(cand).trueArtist)
             if (candArtistNorm.isNotBlank() && candArtistNorm in normRejectedArtists) return false
             val usedByArtist = if (candArtistNorm.isNotBlank()) artistUsageCount.getOrDefault(candArtistNorm, 0) else 0
@@ -1419,13 +1452,14 @@ class OnlineStreamRepository(
             seenIds.add(cand.stableId)
             if (idKey != null) seenIdentityKeys.add(idKey)
             seenCoreTitles.addAll(coreTitles)
+            seenTracks.add(cand)
             if (candArtistNorm.isNotBlank()) artistUsageCount[candArtistNorm] = usedByArtist + 1
             candidateQueue.add(cand to (langLabel to genreLabel))
             return true
         }
 
         // 2. Resolve AI's curated recommendations FIRST (all 14 songs in chunks of 4),
-        //    and immediately pre-resolve & stream each ready batch to the queue!
+        //    prioritizing boosted artists and closest release years, and immediately stream ready tracks!
         if (aiPlan != null && aiPlan.recommendations.isNotEmpty()) {
             val aiRecs = aiPlan.recommendations.filterNot { rec ->
                 val recArtist = MetadataParser.normalize(rec.artist)
@@ -1435,6 +1469,9 @@ class OnlineStreamRepository(
                     (recArtist.isNotBlank() && recArtist in normRejectedArtists) ||
                     (recGenre.isNotBlank() && normRejectedGenres.any { recGenre.contains(it) }) ||
                     (!allowIndianEffective && isIndianOrBollywoodText("${rec.title} ${rec.artist} ${rec.genre} ${rec.language}"))
+            }.sortedByDescending { rec ->
+                val boosted = if (MetadataParser.normalize(rec.artist) in normBoostedArtists) 2.0 else 0.0
+                boosted + releaseYearProximityScore(resolvedSeedYear, rec.releaseYear)
             }
             for (recBatch in aiRecs.chunked(4)) {
                 if (resolvedTotal >= goal) break
@@ -1489,6 +1526,8 @@ class OnlineStreamRepository(
                         }.awaitAll().filterNotNull()
                         for (sel in readyBatch) {
                             if (resolvedTotal >= goal) break
+                            if (emittedTracks.any { isSameCoreSong(it, sel.track) }) continue
+                            emittedTracks.add(sel.track)
                             resolvedTotal++
                             onTrackReady(sel)
                         }
@@ -1507,15 +1546,16 @@ class OnlineStreamRepository(
                 } else {
                     val genreHint = genreEraProfile.genreLabel.takeIf { it.isNotBlank() }
                     val langKeyword = resolvedLang.queryKeyword
+                    val yearToken = resolvedSeedYear?.toString().orEmpty()
                     genreEraProfile.searchKeywords.forEach { add(it) }
                     if (genreHint != null && langKeyword.isNotBlank()) {
-                        val eraPart = genreEraProfile.eraLabel.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                        val eraPart = yearToken.ifBlank { genreEraProfile.eraLabel }.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
                         add("$langKeyword $genreHint$eraPart songs")
                     }
                     if (cleanArtist.isNotBlank() && anchorArtistNorm !in normRejectedArtists) {
                         add("$cleanArtist popular songs")
                     }
-                    if (genreHint != null) add("$genreHint popular songs")
+                    if (genreHint != null) add("$genreHint${yearToken.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()} popular songs")
                 }
                 if (isEmpty() && cleanTitle.isNotBlank()) add(cleanTitle)
             }.distinct().take(4)
@@ -1547,13 +1587,14 @@ class OnlineStreamRepository(
                 rejectedArtists = normRejectedArtists,
                 rejectedGenres = normRejectedGenres
             )
-            val genreTokens = tokenizeForMatch("$resolvedGenre ${aiPlan?.detectedEra ?: genreEraProfile.eraLabel} ${aiPlan?.detectedMood.orEmpty()}")
+            val genreTokens = tokenizeForMatch("$resolvedGenre ${resolvedSeedYear ?: ""} ${aiPlan?.detectedEra ?: genreEraProfile.eraLabel} ${aiPlan?.detectedMood.orEmpty()}")
             val normBoostedGenres = boostedGenres.map { it.lowercase().trim() }.filter { it.isNotBlank() }
             val rankedPool = filteredPool.sortedByDescending { cand ->
                 val candParsed = MetadataParser.parse(cand)
                 val candArtistNorm = MetadataParser.normalize(candParsed.trueArtist)
                 val candLang = detectTrackLanguageHint(cand)
                 val langBonus = if (resolvedLang != TrackLanguage.UNKNOWN && candLang == resolvedLang) 2.5 else 0.0
+                val yearBonus = releaseYearProximityScore(resolvedSeedYear, extractReleaseYear(cand.album, cand.title))
                 val indoRockBonus = if (resolvedLang == TrackLanguage.INDONESIAN &&
                     resolvedGenre.contains("Slow Rock", ignoreCase = true) &&
                     matchesKnownArtistSet(candArtistNorm, cand.title.lowercase(), INDO_SLOW_ROCK_ARTISTS)
@@ -1566,7 +1607,7 @@ class OnlineStreamRepository(
                 } else 0.0
                 val ytBonus = if (OnlinePlatform.fromTrack(cand) == OnlinePlatform.YOUTUBE) 0.5 else 0.0
                 val varietyPenalty = if (anchorArtistNorm.isNotBlank() && candArtistNorm == anchorArtistNorm) -0.4 else 0.0
-                langBonus + indoRockBonus + feedbackBoost + likedGenreBoost + genreTokenBonus + ytBonus + varietyPenalty
+                langBonus + yearBonus + indoRockBonus + feedbackBoost + likedGenreBoost + genreTokenBonus + ytBonus + varietyPenalty
             }
             val supplementStart = candidateQueue.size
             for (cand in rankedPool) {
@@ -1600,6 +1641,8 @@ class OnlineStreamRepository(
 
                     for (sel in results) {
                         if (resolvedTotal >= goal) break
+                        if (emittedTracks.any { isSameCoreSong(it, sel.track) }) continue
+                        emittedTracks.add(sel.track)
                         resolvedTotal++
                         onTrackReady(sel)
                     }
@@ -4455,10 +4498,36 @@ class OnlineStreamRepository(
             return isIndianOrBollywoodText("${track.title} ${track.artist} ${track.album}")
         }
 
+        private val RELEASE_YEAR_REGEX = Regex("""\b(19[5-9]\d|20[0-2]\d)\b""")
+
+        fun extractReleaseYear(vararg texts: String): Int? {
+            for (raw in texts) {
+                if (raw.isBlank()) continue
+                val match = RELEASE_YEAR_REGEX.find(raw)
+                val year = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (year != null && year in 1950..2027) return year
+            }
+            return null
+        }
+
+        fun releaseYearProximityScore(seedYear: Int?, candidateYear: Int?): Double {
+            if (seedYear == null || candidateYear == null) return 0.0
+            val diff = abs(seedYear - candidateYear)
+            return when {
+                diff <= 3 -> 2.6
+                diff <= 6 -> 1.8
+                diff <= 10 -> 0.9
+                diff <= 15 -> 0.2
+                diff <= 20 -> -0.6
+                else -> -1.4
+            }
+        }
+
         fun normalizeTitleForDuplicate(raw: String): String {
             return cleanRawTrackTitle(raw)
                 .lowercase()
-                .replace(Regex("""\b(?:official|video|lyric|lyrics|audio|mv|hd|hq|4k|uhd|live|acoustic|remastered|remaster|full|song|clip|music|version|topic)\b"""), " ")
+                .replace(Regex("""\b(?:feat|ft|featuring)\.?\s+[^()\[\]\-–—|]+"""), " ")
+                .replace(Regex("""\b(?:official|video|klip|klipnya|lyric|lyrics|lirik|audio|mv|hd|hq|4k|uhd|live|acoustic|akustik|unplugged|remastered|remaster|remix|koplo|slowed|reverb|nightcore|radio|edit|extended|original|mix|karaoke|cover|instrumental|full|song|clip|music|version|ver|topic|single|session)\b"""), " ")
                 .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
@@ -4598,26 +4667,39 @@ class OnlineStreamRepository(
 
             val keyA = trueIdentityKeyOrNull(a)
             val keyB = trueIdentityKeyOrNull(b)
-            if (keyA != null && keyB != null && keyA == keyB) {
-                if (a.durationMs <= 15_000L || b.durationMs <= 15_000L || abs(a.durationMs - b.durationMs) <= 25_000L) {
-                    return true
-                }
-            }
+            // Exact same normalized artist + title means same song even when MV vs Studio Audio duration differs
+            if (keyA != null && keyB != null && keyA == keyB) return true
 
             val normA = normalizeTitleForDuplicate(parsedA.trueTitle)
             val normB = normalizeTitleForDuplicate(parsedB.trueTitle)
+            val artistA = normalizeArtistForDuplicate(parsedA.trueArtist)
+            val artistB = normalizeArtistForDuplicate(parsedB.trueArtist)
+            // Catch swapped artist/title uploads like "Dewa 19 - Kangen" vs "Kangen - Dewa 19"
+            if (normA.isNotBlank() && normB.isNotBlank() && artistA.isNotBlank() && artistB.isNotBlank() &&
+                normA == artistB && artistA == normB
+            ) {
+                return true
+            }
+
             val titlesA = extractCoreTrackTitles(a)
             val titlesB = extractCoreTrackTitles(b)
             val hasTitleMatch = (normA.isNotBlank() && normA == normB) || titlesA.any { it in titlesB }
             if (!hasTitleMatch) return false
 
-            if (a.durationMs > 15_000L && b.durationMs > 15_000L && abs(a.durationMs - b.durationMs) > 25_000L) return false
-            val artistA = normalizeArtistForDuplicate(parsedA.trueArtist)
-            val artistB = normalizeArtistForDuplicate(parsedB.trueArtist)
-            if (artistA.isBlank() || artistB.isBlank() || artistA == artistB ||
-                artistA.contains(artistB) || artistB.contains(artistA)
-            ) return true
+            val durKnown = a.durationMs > 15_000L && b.durationMs > 15_000L
+            val durDiff = if (durKnown) abs(a.durationMs - b.durationMs) else 0L
 
+            if (artistA.isNotBlank() && artistB.isNotBlank() &&
+                (artistA == artistB || artistA.contains(artistB) || artistB.contains(artistA))
+            ) {
+                return !durKnown || durDiff <= 65_000L
+            }
+
+            if (artistA.isBlank() || artistB.isBlank()) {
+                return !durKnown || durDiff <= 45_000L
+            }
+
+            if (durKnown && durDiff > 45_000L) return false
             val tokensA = tokenizeForMatch("${parsedA.trueArtist} ${parsedA.trueTitle}")
             val tokensB = tokenizeForMatch("${parsedB.trueArtist} ${parsedB.trueTitle}")
             return tokenOverlapScore(tokenizeForMatch(artistA), tokensB) >= 0.5 ||

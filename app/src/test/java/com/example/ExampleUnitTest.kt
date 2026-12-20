@@ -2056,6 +2056,101 @@ class ExampleUnitTest {
         )
         assertEquals(listOf(matchingYt), filteredJp)
     }
+
+    @Test
+    fun queueDedup_andReleaseYearParameter_workAccurately() {
+        val studioAudio = TrackEntity(
+            uriString = "enbees://youtube/kangen_audio",
+            title = "Dewa 19 - Kangen (Official Audio)",
+            artist = "Aquarius Musikindo",
+            album = "Terbaik 1992",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 260_000L
+        )
+        val musicVideoWithIntro = TrackEntity(
+            uriString = "enbees://youtube/kangen_mv",
+            title = "Kangen - Dewa 19 [Official Video HD]",
+            artist = "Dewa 19 - Topic",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 315_000L
+        )
+        val acousticVersion = TrackEntity(
+            uriString = "enbees://youtube/kangen_akustik",
+            title = "Dewa 19 - Kangen (Acoustic Version) [Lirik]",
+            artist = "Lagu Hits Indo",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 270_000L
+        )
+        val differentSongSameArtist = TrackEntity(
+            uriString = "enbees://youtube/dewa_pupus",
+            title = "Dewa 19 - Pupus (2002)",
+            artist = "Aquarius Musikindo",
+            album = "Cintailah Cinta 2002",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 300_000L
+        )
+        val cintaRossa = TrackEntity(
+            uriString = "enbees://youtube/cinta_rossa",
+            title = "Rossa - Cinta",
+            artist = "Trinity Optima",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 230_000L
+        )
+        val cintaChrisye = TrackEntity(
+            uriString = "enbees://youtube/cinta_chrisye",
+            title = "Chrisye - Cinta",
+            artist = "Musica Studios",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 235_000L
+        )
+
+        assertTrue(OnlineStreamRepository.isSameCoreSong(studioAudio, musicVideoWithIntro))
+        assertTrue(OnlineStreamRepository.isSameCoreSong(studioAudio, acousticVersion))
+        assertFalse(OnlineStreamRepository.isSameCoreSong(studioAudio, differentSongSameArtist))
+        assertFalse(OnlineStreamRepository.isSameCoreSong(cintaRossa, cintaChrisye))
+
+        val deduped = OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+            listOf(studioAudio, musicVideoWithIntro, acousticVersion, differentSongSameArtist, cintaRossa, cintaChrisye)
+        )
+        assertEquals(listOf(studioAudio, differentSongSameArtist, cintaRossa, cintaChrisye), deduped)
+
+        // Release year extraction & proximity scoring
+        assertEquals(1992, OnlineStreamRepository.extractReleaseYear(studioAudio.album, studioAudio.title))
+        assertEquals(2002, OnlineStreamRepository.extractReleaseYear(differentSongSameArtist.album, differentSongSameArtist.title))
+        assertTrue(
+            OnlineStreamRepository.releaseYearProximityScore(2008, 2006) >
+                OnlineStreamRepository.releaseYearProximityScore(2008, 1982)
+        )
+        assertTrue(OnlineStreamRepository.releaseYearProximityScore(2008, 1982) < 0.0)
+
+        // AI JSON parsing: parses detectedReleaseYear + recommendation releaseYear (number & string) + drops duplicate recs
+        val jsonWithYearAndDupes = """
+            {
+              "detectedGenre": "Indonesian Alternative Slow Rock",
+              "detectedLanguage": "Indonesian",
+              "detectedEra": "2000s",
+              "detectedReleaseYear": "2008",
+              "detectedMood": "Melancholic & Nostalgic",
+              "searchQueries": ["lagu slow rock indonesia 2005 2010"],
+              "recommendations": [
+                {"title": "Ada Yang Hilang", "artist": "Ipang", "genre": "Slow Rock", "language": "Indonesian", "releaseYear": 2008},
+                {"title": "Ada Yang Hilang (Acoustic Version)", "artist": "Ipang", "genre": "Slow Rock", "language": "Indonesian", "releaseYear": "2008"},
+                {"title": "Ipang", "artist": "Ada Yang Hilang", "genre": "Slow Rock", "language": "Indonesian", "releaseYear": "2008"},
+                {"title": "Menghapus Jejakmu", "artist": "Peterpan", "genre": "Pop Rock", "language": "Indonesian", "releaseYear": "2007"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = com.example.data.online.SmartShuffleAiService.parseSmartShuffleAiJson(jsonWithYearAndDupes)
+        assertTrue(parsed != null)
+        assertEquals(2008, parsed!!.detectedReleaseYear)
+        assertEquals(2, parsed.recommendations.size)
+        assertEquals(2008, parsed.recommendations[0].releaseYear)
+        assertEquals(2007, parsed.recommendations[1].releaseYear)
+    }
 }
 
 

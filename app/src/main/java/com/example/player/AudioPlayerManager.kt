@@ -539,13 +539,30 @@ class AudioPlayerManager(
         }
         if (tracks.isEmpty()) return
         try {
-            val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
-            queueTracks = tracks
-            val targetTrack = tracks[safeIndex]
+            val rawSafeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+            val targetTrack = tracks[rawSafeIndex]
+            val dedupedTracks = ArrayList<TrackEntity>(tracks.size)
+            for (t in tracks) {
+                if (t.stableId == targetTrack.stableId || t.uriString == targetTrack.uriString) {
+                    if (dedupedTracks.none { it.stableId == t.stableId || it.uriString == t.uriString }) {
+                        dedupedTracks.add(t)
+                    }
+                    continue
+                }
+                if (isSameCoreSong(targetTrack, t)) continue
+                if (dedupedTracks.none { it.stableId == t.stableId || it.uriString == t.uriString || isSameCoreSong(it, t) }) {
+                    dedupedTracks.add(t)
+                }
+            }
+            val finalTracks = dedupedTracks.ifEmpty { listOf(targetTrack) }
+            val safeIndex = finalTracks.indexOfFirst {
+                it.stableId == targetTrack.stableId || it.uriString == targetTrack.uriString
+            }.coerceAtLeast(0)
+            queueTracks = finalTracks
             notifiedQueueEndForStableId = null
             lastReadyPrefetchStableId = null
             _state.value = _state.value.copy(
-                queue = tracks,
+                queue = finalTracks,
                 currentTrack = targetTrack,
                 currentIndex = safeIndex,
                 durationMs = targetTrack.durationMs,

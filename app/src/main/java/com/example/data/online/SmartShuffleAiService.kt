@@ -13,7 +13,8 @@ data class AiTrackRecommendation(
     val title: String,
     val artist: String,
     val genre: String,
-    val language: String
+    val language: String,
+    val releaseYear: Int? = null
 )
 
 data class SmartShuffleAiPlan(
@@ -22,7 +23,8 @@ data class SmartShuffleAiPlan(
     val recommendations: List<AiTrackRecommendation>,
     val detectedEra: String = "",
     val detectedMood: String = "",
-    val searchQueries: List<String> = emptyList()
+    val searchQueries: List<String> = emptyList(),
+    val detectedReleaseYear: Int? = null
 )
 
 class SmartShuffleAiService {
@@ -32,7 +34,8 @@ class SmartShuffleAiService {
             "title" to Schema.string("Exact official studio song title without brackets or YouTube video tags"),
             "artist" to Schema.string("Primary performing artist or band name"),
             "genre" to Schema.string("Specific music subgenre matching the seed song"),
-            "language" to Schema.string("Primary vocal language matching the seed song (e.g. Indonesian, English, Malay, Japanese, Korean, Spanish, Arabic, Hindi, Instrumental)")
+            "language" to Schema.string("Primary vocal language matching the seed song (e.g. Indonesian, English, Malay, Japanese, Korean, Spanish, Arabic, Hindi, Instrumental)"),
+            "releaseYear" to Schema.string("Original 4-digit release year of this recommended song (e.g. '2007', '1984', '2021') close to the seed song's release year")
         )
     )
 
@@ -41,14 +44,15 @@ class SmartShuffleAiService {
             "detectedGenre" to Schema.string("Specific primary music genre and subgenre of the seed song after identifying the artist and song (e.g. 'Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Dangdut Koplo', 'Classic Heavy Metal', 'Modern Indie Folk', '90s Boom Bap Hip-Hop', 'K-Pop Synth Pop', 'Smooth Jazz Ballad', 'Acoustic Pop Ballad', 'EDM Progressive House')"),
             "detectedLanguage" to Schema.string("Exact primary vocal language of the seed song (e.g. Indonesian, English, Malay, Javanese, Sundanese, Japanese, Korean, Chinese, Spanish, Arabic, French, Hindi, or Instrumental)"),
             "detectedEra" to Schema.string("Musical era or decade of the seed song (e.g. '1980s', '1990s', '2000s', '2010s', 'Modern 2020s')"),
+            "detectedReleaseYear" to Schema.string("Exact 4-digit original release year of the seed song (e.g. '2008', '1984', '1995', '2023'), or empty string if unknown"),
             "detectedMood" to Schema.string("Concise mood and energy profile (e.g. 'Melancholic & Nostalgic', 'Upbeat & Groovy', 'Chill Late-Night', 'Energetic & Driving', 'Romantic Acoustic')"),
             "searchQueries" to Schema.array(
-                items = Schema.string("Concise music search query matching this exact genre, subgenre, era, and vocal language"),
-                description = "4 distinct music search queries that return popular real songs matching the exact detectedGenre, detectedEra, detectedMood, and detectedLanguage"
+                items = Schema.string("Concise music search query matching this exact genre, subgenre, release year/era, and vocal language"),
+                description = "4 distinct music search queries that return popular real songs matching the exact detectedGenre, detectedReleaseYear/detectedEra, detectedMood, and detectedLanguage"
             ),
             "recommendations" to Schema.array(
                 items = recommendationItemSchema,
-                description = "14 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, era, and mood as the seed song"
+                description = "14 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, release year/era, and mood as the seed song — zero duplicate titles or alternate versions"
             )
         )
     )
@@ -62,6 +66,7 @@ class SmartShuffleAiService {
     private var activeDetectedGenre: String? = null
     private var activeDetectedLanguage: String? = null
     private var activeDetectedEra: String? = null
+    private var activeDetectedReleaseYear: Int? = null
     private var activeDetectedMood: String? = null
     private var activeSearchQueries: List<String> = emptyList()
     private var activeAnchorKey: String? = null
@@ -73,6 +78,7 @@ class SmartShuffleAiService {
             activeDetectedGenre = null
             activeDetectedLanguage = null
             activeDetectedEra = null
+            activeDetectedReleaseYear = null
             activeDetectedMood = null
             activeSearchQueries = emptyList()
             activeAnchorKey = null
@@ -81,10 +87,12 @@ class SmartShuffleAiService {
 
     fun currentSessionGenreBadge(): String? {
         synchronized(lock) {
+            val yearOrEra = activeDetectedReleaseYear?.toString()
+                ?: activeDetectedEra?.takeIf { it.isNotBlank() }
             val parts = listOfNotNull(
                 activeDetectedLanguage?.takeIf { it.isNotBlank() },
                 activeDetectedGenre?.takeIf { it.isNotBlank() },
-                activeDetectedEra?.takeIf { it.isNotBlank() }
+                yearOrEra
             )
             return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
         }
@@ -127,7 +135,8 @@ class SmartShuffleAiService {
                 recommendations = remaining,
                 detectedEra = activeDetectedEra.orEmpty(),
                 detectedMood = activeDetectedMood.orEmpty(),
-                searchQueries = activeSearchQueries
+                searchQueries = activeSearchQueries,
+                detectedReleaseYear = activeDetectedReleaseYear
             )
         }
     }
@@ -142,7 +151,8 @@ class SmartShuffleAiService {
         rejectedArtists: List<String> = emptyList(),
         rejectedGenres: List<String> = emptyList(),
         rejectedIdentityKeys: Set<String> = emptySet(),
-        metadataHint: String = ""
+        metadataHint: String = "",
+        seedReleaseYear: Int? = null
     ): Result<SmartShuffleAiPlan> {
         val parsedSeed = MetadataParser.parse(seedTrack)
         val cleanTitle = parsedSeed.trueTitle.ifBlank { seedTrack.title.trim() }
@@ -193,6 +203,9 @@ class SmartShuffleAiService {
             if (metadataHint.isNotBlank()) {
                 appendLine("- Catalog Metadata Hint (Genre/Album/Year): $metadataHint")
             }
+            if (seedReleaseYear != null) {
+                appendLine("- Seed Original Release Year: $seedReleaseYear")
+            }
             if (playlistContextLines.isNotBlank()) {
                 appendLine()
                 appendLine("Playlist Context Tracks (keep the radio cohesive with the user's current playlist):")
@@ -210,6 +223,7 @@ class SmartShuffleAiService {
             if (activeAnchorKey == anchorKey && activeDetectedLanguage != null && activeDetectedGenre != null && useCachedPoolIfAvailable) {
                 appendLine("- Session Locked Language: $activeDetectedLanguage")
                 appendLine("- Session Locked Genre: $activeDetectedGenre")
+                if (activeDetectedReleaseYear != null) appendLine("- Session Locked Release Year: $activeDetectedReleaseYear")
                 if (!activeDetectedEra.isNullOrBlank()) appendLine("- Session Locked Era: $activeDetectedEra")
             }
             appendLine("- Continuous Radio Round: $round")
@@ -217,13 +231,14 @@ class SmartShuffleAiService {
             appendLine("Strict Universal Curation Rules:")
             appendLine("1. Support EVERY genre in the world accurately (e.g., Rock, Slow Rock, Alternative, Metal, Punk, Pop, Indie, Jazz, City Pop, K-Pop, J-Pop, Lo-Fi, Hip-Hop, Rap, R&B, Soul, Funk, Dangdut, Koplo, Reggae, Folk, Acoustic, Classical, EDM, Blues, Country, Latin, Arabic, Gospel, Ambient, Soundtracks). Never default to a single genre.")
             appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk', '90s R&B Soul Ballad', 'Modern Dangdut Koplo').")
-            appendLine("3. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 14 recommendations MUST share that EXACT vocal language and match the seed song's genre, era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, or non-Indian -> Bollywood/Bhojpuri).")
-            appendLine("4. Order recommendations from closest immediate Song Radio matches (#1-#7: iconic peer artists fans always listen to right alongside this artist) to cohesive fresh discoveries (#8-#14). Include varied peer artists (max 2 songs by the seed artist).")
-            appendLine("5. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region so live YouTube search returns more exact-genre real songs (e.g., 'lagu jazz indonesia populer santai', '90s grunge rock classics', '80s japanese city pop hits', 'lagu slow rock malaysia indonesia 90an').")
-            appendLine("6. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, or karaoke unless the seed song itself is one).")
-            appendLine("7. NEVER include the seed song, duplicate versions, or anything from the Excluded list below.")
+            appendLine("3. Set detectedReleaseYear to the seed song's exact 4-digit original release year (verify against Catalog Metadata Hint if provided). Prioritize recommendations released within roughly ±6 years of the seed song's release year (max ±10 years only if needed for variety), and include each song's original 4-digit releaseYear.")
+            appendLine("4. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 14 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, 2008 -> 1978, or non-Indian -> Bollywood/Bhojpuri).")
+            appendLine("5. Order recommendations from closest immediate Song Radio matches (#1-#7: iconic peer artists from the same release-year neighborhood) to cohesive fresh discoveries (#8-#14). Include varied peer artists (max 2 songs by the seed artist).")
+            appendLine("6. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region incorporating the matching era/year so live YouTube search returns more exact-genre real songs (e.g., 'lagu slow rock indonesia 2005 2010', '80s japanese city pop 1982 1986', '90s grunge rock classics 1991 1996').")
+            appendLine("7. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, live, acoustic duplicates, or karaoke unless the seed song itself is one).")
+            appendLine("8. STRICT ZERO DUPLICATES: NEVER include the seed song, the same song twice, alternate versions (live/acoustic/remaster/lyric/video) of the same song, or anything from the Excluded list below.")
             if (!allowIndianBollywood) {
-                appendLine("8. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks (e.g., T-Series, Arijit Singh, Pawan Singh, etc.) because the seed song is NOT Indian/Hindi.")
+                appendLine("9. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks (e.g., T-Series, Arijit Singh, Pawan Singh, etc.) because the seed song is NOT Indian/Hindi.")
             }
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()
@@ -275,13 +290,15 @@ class SmartShuffleAiService {
 
             val finalPlan = parsed.copy(
                 recommendations = filteredRecs,
-                searchQueries = cleanQueries
+                searchQueries = cleanQueries,
+                detectedReleaseYear = parsed.detectedReleaseYear ?: seedReleaseYear
             )
             synchronized(lock) {
                 activeAnchorKey = anchorKey
                 if (finalPlan.detectedGenre.isNotBlank()) activeDetectedGenre = finalPlan.detectedGenre
                 if (finalPlan.detectedLanguage.isNotBlank()) activeDetectedLanguage = finalPlan.detectedLanguage
                 if (finalPlan.detectedEra.isNotBlank()) activeDetectedEra = finalPlan.detectedEra
+                if (finalPlan.detectedReleaseYear != null) activeDetectedReleaseYear = finalPlan.detectedReleaseYear
                 if (finalPlan.detectedMood.isNotBlank()) activeDetectedMood = finalPlan.detectedMood
                 if (finalPlan.searchQueries.isNotEmpty()) activeSearchQueries = finalPlan.searchQueries
                 queuedRecommendations.clear()
@@ -302,6 +319,15 @@ class SmartShuffleAiService {
     companion object {
         private const val TAG = "SmartShuffleAiService"
 
+        private fun parseYearValue(raw: Any?): Int? {
+            val year = when (raw) {
+                is Number -> raw.toInt()
+                is String -> Regex("""\b(19[5-9]\d|20[0-2]\d)\b""").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                else -> null
+            }
+            return year?.takeIf { it in 1950..2027 }
+        }
+
         fun parseSmartShuffleAiJson(rawJson: String): SmartShuffleAiPlan? {
             val trimmed = rawJson.trim()
             if (trimmed.isBlank()) return null
@@ -311,24 +337,38 @@ class SmartShuffleAiService {
                 val detectedLanguage = (root["detectedLanguage"] as? String).orEmpty().trim()
                 val detectedEra = (root["detectedEra"] as? String).orEmpty().trim()
                 val detectedMood = (root["detectedMood"] as? String).orEmpty().trim()
+                val detectedReleaseYear = parseYearValue(root["detectedReleaseYear"])
+                    ?: parseYearValue(detectedEra)
                 val rawQueries = root["searchQueries"] as? List<*> ?: emptyList<Any?>()
                 val searchQueries = rawQueries.mapNotNull { (it as? String)?.trim()?.takeIf(String::isNotBlank) }.distinct()
                 val rawList = root["recommendations"] as? List<*> ?: emptyList<Any?>()
+                val seenRecKeys = HashSet<String>()
                 val recommendations = rawList.mapNotNull { item ->
                     val map = item as? Map<*, *> ?: return@mapNotNull null
                     val title = (map["title"] as? String).orEmpty().trim()
                     val artist = (map["artist"] as? String).orEmpty().trim()
                     if (title.isBlank()) return@mapNotNull null
+                    val normTitle = OnlineStreamRepository.normalizeTitleForDuplicate(title)
+                    val normArtist = OnlineStreamRepository.normalizeArtistForDuplicate(artist)
+                    val exactKey = "$normArtist|$normTitle"
+                    val canonicalKey = listOf(normArtist, normTitle).sorted().joinToString("|")
+                    if (normTitle.isNotBlank() && (exactKey in seenRecKeys || canonicalKey in seenRecKeys)) {
+                        return@mapNotNull null
+                    }
+                    if (normTitle.isNotBlank()) {
+                        seenRecKeys.add(exactKey)
+                        seenRecKeys.add(canonicalKey)
+                    }
                     val genre = (map["genre"] as? String).orEmpty().trim().ifBlank { detectedGenre }
                     val language = (map["language"] as? String).orEmpty().trim().ifBlank { detectedLanguage }
+                    val releaseYear = parseYearValue(map["releaseYear"])
                     AiTrackRecommendation(
                         title = title,
                         artist = artist,
                         genre = genre,
-                        language = language
+                        language = language,
+                        releaseYear = releaseYear
                     )
-                }.distinctBy {
-                    "${OnlineStreamRepository.cleanRawTrackTitle(it.title).lowercase()}|${OnlineStreamRepository.cleanRawArtist(it.artist).lowercase()}"
                 }
                 if (recommendations.isEmpty() && detectedGenre.isBlank() && detectedLanguage.isBlank()) {
                     return@runCatching null
@@ -339,7 +379,8 @@ class SmartShuffleAiService {
                     recommendations = recommendations,
                     detectedEra = detectedEra,
                     detectedMood = detectedMood,
-                    searchQueries = searchQueries
+                    searchQueries = searchQueries,
+                    detectedReleaseYear = detectedReleaseYear
                 )
             }.getOrNull()
         }
