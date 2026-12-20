@@ -10,6 +10,9 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -68,9 +71,44 @@ jobs:
             mv -f "$BUILT_APK" "$APK_DIR/Enbees Music.apk"
           fi
 
-      - name: Upload Enbees Music APK
+      - name: Publish APK to GitHub Releases (latest)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest"
+          APK_PATH="app/build/outputs/apk/debug/Enbees Music.apk"
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-1}"
+          NOTES="Enbees Music Debug APK (v${VERSION_NAME}, build #${GITHUB_RUN_NUMBER:-1})"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" --title "Enbees Music (Latest)" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "Enbees Music (Latest)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+
+      - name: Clean old workflow artifacts
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARTIFACT_IDS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[].id' 2>/dev/null || true)
+          for id in $ARTIFACT_IDS; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null 2>&1 || true
+          done
+
+      - name: Upload Enbees Music APK artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: "Enbees Music"
           path: "app/build/outputs/apk/debug/Enbees Music.apk"
+          retention-days: 1
+          overwrite: true
           if-no-files-found: error
