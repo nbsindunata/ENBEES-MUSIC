@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.enbeesClassicBackdrop
 
 @Composable
 fun AboutVersionBadge(versionName: String) {
@@ -137,15 +138,7 @@ fun DedicationFullScreenDialog(onDismiss: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
-                )
+                .enbeesClassicBackdrop()
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 drawCircle(

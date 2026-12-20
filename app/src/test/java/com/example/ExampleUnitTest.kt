@@ -20,6 +20,7 @@ import com.example.ui.i18n.indonesianStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.screens.PlayerLayoutStyle
 import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.backgroundGradientColorsFor
 import com.example.ui.theme.displayFontForTheme
 import com.example.ui.theme.bodyFontForTheme
 import com.example.ui.theme.typographyForTheme
@@ -2150,6 +2151,190 @@ class ExampleUnitTest {
         assertEquals(2, parsed.recommendations.size)
         assertEquals(2008, parsed.recommendations[0].releaseYear)
         assertEquals(2007, parsed.recommendations[1].releaseYear)
+    }
+
+    @Test
+    fun dieWithASmile_collapsesAllCoverAndReuploadDuplicatesToSingleTrack() {
+        val ebdagoat = TrackEntity(
+            uriString = "enbees://youtube/dwas_1",
+            title = "Die with a Smile",
+            artist = "EBDAGOAT",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 180_000L
+        )
+        val arif = TrackEntity(
+            uriString = "enbees://youtube/dwas_2",
+            title = "Die With A Smile",
+            artist = "Arif Project",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 240_000L
+        )
+        val eric = TrackEntity(
+            uriString = "enbees://youtube/dwas_3",
+            title = "Die With A Smile",
+            artist = "Eric Brownson",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 250_000L
+        )
+        val san = TrackEntity(
+            uriString = "enbees://soundcloud/dwas_4",
+            title = "DIE WITH A SMILE",
+            artist = "San Turruido",
+            album = "SoundCloud",
+            folderName = "ONLINE:SOUNDCLOUD",
+            durationMs = 251_000L
+        )
+        val official = TrackEntity(
+            uriString = "enbees://youtube/dwas_official",
+            title = "Die With A Smile",
+            artist = "Lady Gaga, Bruno Mars",
+            album = "Die With A Smile",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 252_000L
+        )
+        val insane = TrackEntity(
+            uriString = "enbees://youtube/dwas_6",
+            title = "Die With A Smile",
+            artist = "Insane Moony",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 210_000L
+        )
+        val otherSong = TrackEntity(
+            uriString = "enbees://youtube/apt",
+            title = "APT.",
+            artist = "ROSÉ, Bruno Mars",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 170_000L
+        )
+
+        val dedupedPreferred = OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+            tracks = listOf(ebdagoat, arif, eric, san, official, insane, otherSong),
+            preferredTrack = official
+        )
+        assertEquals(listOf(official, otherSong), dedupedPreferred)
+
+        val dedupedFirst = OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+            tracks = listOf(ebdagoat, arif, eric, san, official, insane),
+            preferredTrack = ebdagoat
+        )
+        assertEquals(listOf(ebdagoat), dedupedFirst)
+    }
+
+    @Test
+    fun themeGradients_allThemesHaveDistinctClassicThreeStopPalettes() {
+        val seenTriples = mutableSetOf<Triple<Long, Long, Long>>()
+        AppThemeOption.entries.forEach { theme ->
+            val (top, mid, bottom) = backgroundGradientColorsFor(theme)
+            assertFalse("Theme $theme gradient stops must have subtle depth", top == mid && mid == bottom)
+            val key = Triple(top.value.toLong(), mid.value.toLong(), bottom.value.toLong())
+            assertTrue("Theme $theme must have a distinct background gradient", seenTriples.add(key))
+        }
+        assertEquals(AppThemeOption.entries.size, seenTriples.size)
+    }
+
+    @Test
+    fun onlineTrending_sortTrendingPopularHiResFirst_ranksHiResAndLosslessAboveMp3AndCovers() {
+        val mp3Track = TrackEntity(
+            uriString = "enbees://youtube/trending_mp3",
+            title = "Trending Hit",
+            artist = "Artist A",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            mimeType = "audio/opus",
+            bitrateKbps = 160,
+            sampleRateHz = 48_000,
+            bitDepth = 16,
+            isLossless = false,
+            isHiRes = false
+        )
+        val aac320Track = TrackEntity(
+            uriString = "enbees://jiosaavn/trending_aac",
+            title = "Trending Pop",
+            artist = "Artist B",
+            album = "Top Hits",
+            folderName = "ONLINE:JIOSAAVN",
+            mimeType = "audio/mp4",
+            bitrateKbps = 320,
+            sampleRateHz = 44_100,
+            bitDepth = 16,
+            isLossless = false,
+            isHiRes = false
+        )
+        val cdFlacTrack = TrackEntity(
+            uriString = "https://archive.org/download/cdflac/song.flac",
+            title = "Classic Ballad",
+            artist = "Artist C",
+            album = "Studio Master",
+            folderName = "ONLINE:ARCHIVE",
+            mimeType = "audio/flac",
+            bitrateKbps = 960,
+            sampleRateHz = 44_100,
+            bitDepth = 16,
+            isLossless = true,
+            isHiRes = false
+        )
+        val hiResTrack = TrackEntity(
+            uriString = "https://archive.org/download/hires24/song_24_96.flac",
+            title = "Hi-Res Masterpiece",
+            artist = "Artist D",
+            album = "24-bit Master",
+            folderName = "ONLINE:ARCHIVE",
+            mimeType = "audio/flac",
+            bitrateKbps = 2900,
+            sampleRateHz = 96_000,
+            bitDepth = 24,
+            isLossless = true,
+            isHiRes = true
+        )
+        val slowedRemix = TrackEntity(
+            uriString = "enbees://youtube/trending_slowed",
+            title = "Trending Hit (Slowed + Reverb) 1 Hour",
+            artist = "Nightcore Channel",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            mimeType = "audio/mp4",
+            bitrateKbps = 320,
+            sampleRateHz = 48_000,
+            bitDepth = 16,
+            isLossless = false,
+            isHiRes = false
+        )
+
+        val sorted = OnlineStreamRepository.sortTrendingPopularHiResFirst(
+            listOf(mp3Track, slowedRemix, aac320Track, cdFlacTrack, hiResTrack)
+        )
+        assertEquals(
+            listOf(
+                hiResTrack.uriString,
+                cdFlacTrack.uriString,
+                aac320Track.uriString,
+                mp3Track.uriString,
+                slowedRemix.uriString
+            ),
+            sorted.map { it.uriString }
+        )
+    }
+
+    @Test
+    fun audioPlayerManager_sliceQueueWindow_capsControllerQueueSizeForHugeLocalLibraries() {
+        assertEquals(48, AudioPlayerManager.MAX_CONTROLLER_QUEUE_ITEMS)
+        val hugeLibrary = (0 until 1_500).map { i ->
+            TrackEntity(
+                uriString = "content://media/external/audio/media/$i",
+                title = "Local Song $i",
+                artist = "Artist ${i % 40}",
+                album = "Album ${i % 80}",
+                folderName = "HiRes"
+            )
+        }
+        val (window, localIdx) = AudioPlayerManager.sliceQueueWindow(hugeLibrary, targetIndex = 900)
+        assertEquals(48, window.size)
+        assertEquals(hugeLibrary[900].stableId, window[localIdx].stableId)
     }
 }
 

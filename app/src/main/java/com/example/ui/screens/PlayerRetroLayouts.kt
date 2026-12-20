@@ -37,7 +37,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +53,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -109,6 +115,10 @@ fun CassetteTapePlayerLayout(
         isPlaying = playbackState.isPlaying,
         isBuffering = playbackState.isBuffering
     )
+    val tapeTravelPhase = rememberTapeTravelPhase(
+        isPlaying = playbackState.isPlaying,
+        isBuffering = playbackState.isBuffering
+    )
     val vuPulse = rememberAnalogVuPulse(isPlaying = playbackState.isPlaying && !playbackState.isBuffering)
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -135,7 +145,7 @@ fun CassetteTapePlayerLayout(
                     .clickable(onClick = onTogglePlayPause)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Molded shell texture & corner screws
+                    // Molded shell texture, corner screws & live bottom head ribbon slot
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         // Subtle recessed rim
                         drawRoundRect(
@@ -155,11 +165,48 @@ fun CassetteTapePlayerLayout(
                         }
                         drawPath(trap, color = Color(0xFF121011))
                         drawPath(trap, color = Color.White.copy(alpha = 0.08f), style = Stroke(width = 1.5f))
+
+                        // Open bottom magnetic head window showing moving tape ribbon
+                        val headSlotLeft = size.width * 0.34f
+                        val headSlotRight = size.width * 0.66f
+                        val headSlotY = size.height * 0.945f
+                        drawRoundRect(
+                            color = Color(0xFF090808),
+                            topLeft = Offset(headSlotLeft, size.height * 0.91f),
+                            size = Size(headSlotRight - headSlotLeft, size.height * 0.07f),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                        // Moving bronze-oxide tape ribbon passing the playback head
+                        drawLine(
+                            color = Color(0xFF4A2E23),
+                            start = Offset(headSlotLeft + 6f, headSlotY),
+                            end = Offset(headSlotRight - 6f, headSlotY),
+                            strokeWidth = 6f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = palette.accentSoft.copy(alpha = 0.45f),
+                            start = Offset(headSlotLeft + 6f, headSlotY),
+                            end = Offset(headSlotRight - 6f, headSlotY),
+                            strokeWidth = 2.5f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                intervals = floatArrayOf(12f, 10f),
+                                phase = -tapeTravelPhase * 22f
+                            )
+                        )
+                        // Brushed steel playback head center block
+                        drawRoundRect(
+                            color = Color(0xFFB8B2AB),
+                            topLeft = Offset(size.width * 0.47f, size.height * 0.895f),
+                            size = Size(size.width * 0.06f, size.height * 0.045f),
+                            cornerRadius = CornerRadius(3f, 3f)
+                        )
+
                         // Four alignment holes
                         drawCircle(Color(0xFF0A090A), radius = 10f, center = Offset(size.width * 0.30f, size.height * 0.90f))
                         drawCircle(Color(0xFF0A090A), radius = 10f, center = Offset(size.width * 0.70f, size.height * 0.90f))
-                        drawCircle(Color(0xFF0A090A), radius = 6f, center = Offset(size.width * 0.42f, size.height * 0.88f))
-                        drawCircle(Color(0xFF0A090A), radius = 6f, center = Offset(size.width * 0.58f, size.height * 0.88f))
+                        drawCircle(Color(0xFF0A090A), radius = 6f, center = Offset(size.width * 0.42f, size.height * 0.875f))
+                        drawCircle(Color(0xFF0A090A), radius = 6f, center = Offset(size.width * 0.58f, size.height * 0.875f))
 
                         // Corner Phillips screws
                         val screws = listOf(
@@ -256,25 +303,87 @@ fun CassetteTapePlayerLayout(
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val progress = seekSliderValue.coerceIn(0f, 1f)
-                                val leftCenter = Offset(size.width * 0.27f, size.height * 0.50f)
-                                val rightCenter = Offset(size.width * 0.73f, size.height * 0.50f)
-                                val minSpoolR = size.height * 0.28f
-                                val maxSpoolR = size.height * 0.62f
+                                val leftCenter = Offset(size.width * 0.27f, size.height * 0.47f)
+                                val rightCenter = Offset(size.width * 0.73f, size.height * 0.47f)
+                                val minSpoolR = size.height * 0.27f
+                                val maxSpoolR = size.height * 0.60f
                                 val leftTapeR = minSpoolR + (maxSpoolR - minSpoolR) * (1f - progress * 0.85f)
                                 val rightTapeR = minSpoolR + (maxSpoolR - minSpoolR) * (0.15f + progress * 0.85f)
 
-                                // Magnetic tape ribbon path stretching horizontally across window
-                                drawLine(
-                                    color = Color(0xFF3E2723),
-                                    start = Offset(leftCenter.x, size.height * 0.86f),
-                                    end = Offset(rightCenter.x, size.height * 0.86f),
-                                    strokeWidth = 6f
+                                val leftGuide = Offset(size.width * 0.13f, size.height * 0.86f)
+                                val rightGuide = Offset(size.width * 0.87f, size.height * 0.86f)
+
+                                // Continuous magnetic tape ribbon path from left spool -> rollers -> right spool
+                                val tapeRibbonPath = Path().apply {
+                                    moveTo(leftCenter.x - leftTapeR * 0.78f, leftCenter.y + leftTapeR * 0.42f)
+                                    lineTo(leftGuide.x, leftGuide.y)
+                                    lineTo(rightGuide.x, rightGuide.y)
+                                    lineTo(rightCenter.x + rightTapeR * 0.78f, rightCenter.y + rightTapeR * 0.42f)
+                                }
+                                drawPath(
+                                    path = tapeRibbonPath,
+                                    color = Color(0xFF4B2E22),
+                                    style = Stroke(width = 6.5f, cap = StrokeCap.Round)
                                 )
-                                // Wound magnetic tape spools transferring left -> right
-                                drawCircle(Color(0xFF3A251E), radius = leftTapeR, center = leftCenter)
-                                drawCircle(Color(0xFF3A251E), radius = rightTapeR, center = rightCenter)
-                                drawCircle(Color(0xFF5D3A2E).copy(alpha = 0.5f), radius = leftTapeR * 0.82f, center = leftCenter, style = Stroke(2f))
-                                drawCircle(Color(0xFF5D3A2E).copy(alpha = 0.5f), radius = rightTapeR * 0.82f, center = rightCenter, style = Stroke(2f))
+                                // Animated oxide sheen moving smoothly left -> right while track plays
+                                drawPath(
+                                    path = tapeRibbonPath,
+                                    color = palette.accentSoft.copy(alpha = 0.55f),
+                                    style = Stroke(
+                                        width = 2.6f,
+                                        cap = StrokeCap.Round,
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            intervals = floatArrayOf(14f, 16f),
+                                            phase = -tapeTravelPhase * 30f
+                                        )
+                                    )
+                                )
+
+                                // Rotating guide rollers at bottom corners of the window
+                                val rollerR = size.height * 0.085f
+                                listOf(leftGuide, rightGuide).forEach { guideCenter ->
+                                    drawCircle(Color(0xFF9CA3AF), radius = rollerR, center = guideCenter)
+                                    drawCircle(Color(0xFF292524), radius = rollerR * 0.42f, center = guideCenter)
+                                    rotate(degrees = reelRotation * 4.5f, pivot = guideCenter) {
+                                        drawLine(
+                                            color = Color(0xFF44403C),
+                                            start = Offset(guideCenter.x - rollerR * 0.82f, guideCenter.y),
+                                            end = Offset(guideCenter.x + rollerR * 0.82f, guideCenter.y),
+                                            strokeWidth = 2f
+                                        )
+                                    }
+                                }
+
+                                // Wound magnetic tape spools transferring left -> right with rotating pack sheen
+                                val spinDeg = reelRotation * 2.2f
+                                listOf(leftCenter to leftTapeR, rightCenter to rightTapeR).forEach { (center, packR) ->
+                                    drawCircle(Color(0xFF3A251E), radius = packR, center = center)
+                                    drawCircle(
+                                        color = Color(0xFF5D3A2E).copy(alpha = 0.55f),
+                                        radius = packR * 0.82f,
+                                        center = center,
+                                        style = Stroke(2f)
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFF6B4235).copy(alpha = 0.35f),
+                                        radius = packR * 0.65f,
+                                        center = center,
+                                        style = Stroke(1.6f)
+                                    )
+                                    rotate(degrees = spinDeg, pivot = center) {
+                                        for (arcIndex in 0 until 2) {
+                                            drawArc(
+                                                color = Color(0xFFA16247).copy(alpha = 0.28f),
+                                                startAngle = arcIndex * 180f + 16f,
+                                                sweepAngle = 52f,
+                                                useCenter = false,
+                                                topLeft = Offset(center.x - packR * 0.78f, center.y - packR * 0.78f),
+                                                size = Size(packR * 1.56f, packR * 1.56f),
+                                                style = Stroke(width = 3f, cap = StrokeCap.Round)
+                                            )
+                                        }
+                                    }
+                                }
 
                                 // Center progress ticks between spools
                                 val tickCount = 5
@@ -282,16 +391,16 @@ fun CassetteTapePlayerLayout(
                                     val x = size.width * (0.41f + i * 0.036f)
                                     drawLine(
                                         color = if (i / tickCount.toFloat() <= progress) palette.accentSoft else Color.White.copy(alpha = 0.25f),
-                                        start = Offset(x, size.height * 0.36f),
-                                        end = Offset(x, size.height * 0.64f),
+                                        start = Offset(x, size.height * 0.33f),
+                                        end = Offset(x, size.height * 0.60f),
                                         strokeWidth = 2.5f,
                                         cap = StrokeCap.Round
                                     )
                                 }
 
                                 // Rotating toothed reel hubs
-                                drawTapeReelHub(leftCenter, size.height * 0.25f, reelRotation * 2.2f)
-                                drawTapeReelHub(rightCenter, size.height * 0.25f, reelRotation * 2.2f)
+                                drawTapeReelHub(leftCenter, size.height * 0.24f, spinDeg)
+                                drawTapeReelHub(rightCenter, size.height * 0.24f, spinDeg)
                             }
                         }
                     }
@@ -892,6 +1001,28 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTapeReelHub(
             drawLine(Color(0xFF2B2624), Offset(sx, sy), Offset(ex, ey), strokeWidth = radius * 0.19f)
         }
     }
+}
+
+@Composable
+private fun rememberTapeTravelPhase(
+    isPlaying: Boolean,
+    isBuffering: Boolean
+): Float {
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, isBuffering) {
+        if (!isPlaying || isBuffering) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val deltaSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    phase = (phase + deltaSec * 2.2f) % 1f
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+    return phase
 }
 
 @Composable

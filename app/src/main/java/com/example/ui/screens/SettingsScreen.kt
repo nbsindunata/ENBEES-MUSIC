@@ -82,6 +82,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.backgroundGradientColorsFor
 import com.example.viewmodel.GoogleAccountUiState
 import com.example.viewmodel.UpdateCheckStatus
 import java.text.SimpleDateFormat
@@ -134,16 +135,7 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surface
-                    )
-                )
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -1050,12 +1042,21 @@ fun SettingsScreen(
 
 @Composable
 private fun ThemeSwatchDots(theme: AppThemeOption) {
-    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+    val (gradTop, gradMid, gradBottom) = remember(theme) { backgroundGradientColorsFor(theme) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((-5).dp)
+    ) {
         Box(
             modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(theme.previewBg)
+                .width(26.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(gradTop, gradMid, gradBottom)
+                    )
+                )
         )
         Box(
             modifier = Modifier

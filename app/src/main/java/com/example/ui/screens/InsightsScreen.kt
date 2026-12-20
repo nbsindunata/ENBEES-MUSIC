@@ -78,16 +78,7 @@ fun InsightsScreen(
     val maxPlayedMs = (longestPlayedTracks.maxOfOrNull { it.totalPlayedMs } ?: 1L).coerceAtLeast(1L)
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surface
-                    )
-                )
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

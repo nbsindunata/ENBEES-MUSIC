@@ -22,7 +22,9 @@ import java.io.IOException
 internal class GeminiAiRunner(
     private val tag: String,
     private val schema: Schema,
-    private val maxOutputTokens: Int = 4096
+    private val maxOutputTokens: Int = 4096,
+    private val primaryTimeoutMs: Long = DEFAULT_PRIMARY_TIMEOUT_MS,
+    private val fallbackTimeoutMs: Long = DEFAULT_FALLBACK_TIMEOUT_MS
 ) {
     private fun buildModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -51,7 +53,7 @@ internal class GeminiAiRunner(
 
     private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(primaryTimeoutMs) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(tag, "Primary AI model timed out; failing over to flash-lite", e)
@@ -61,7 +63,7 @@ internal class GeminiAiRunner(
             if (!isTransientAiFailure(e)) throw e
             Log.w(tag, "Primary AI model hit transient error; failing over to flash-lite", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(fallbackTimeoutMs) { block(fallbackModel) }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -80,8 +82,8 @@ internal class GeminiAiRunner(
     }
 
     companion object {
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val DEFAULT_PRIMARY_TIMEOUT_MS = 12_000L
+        private const val DEFAULT_FALLBACK_TIMEOUT_MS = 16_000L
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
         private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(

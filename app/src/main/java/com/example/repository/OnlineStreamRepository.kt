@@ -640,17 +640,15 @@ class OnlineStreamRepository(
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
             })
-            if (!isBlankDiscovery) {
-                add(launch(Dispatchers.IO) {
-                    withTimeoutOrNull(3500L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() }?.let { b ->
-                        val merged = mutex.withLock {
-                            collectedBundles.add(b)
-                            buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
-                        }
-                        if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+            add(launch(Dispatchers.IO) {
+                withTimeoutOrNull(3500L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() }?.let { b ->
+                    val merged = mutex.withLock {
+                        collectedBundles.add(b)
+                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
                     }
-                })
-            }
+                    if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
+                }
+            })
             add(launch(Dispatchers.IO) {
                 withTimeoutOrNull(3600L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
@@ -716,10 +714,9 @@ class OnlineStreamRepository(
         }
 
         coroutineScope {
-            val isBlankDiscovery = cleanQuery.isBlank()
             val bundles = listOfNotNull(
                 async { withTimeoutOrNull(3800L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() } },
-                if (!isBlankDiscovery && includeJioSaavn) {
+                if (includeJioSaavn) {
                     async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() } }
                 } else null,
                 async { withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() } },
@@ -1407,7 +1404,7 @@ class OnlineStreamRepository(
         val seedReleaseYear = catalogMeta.releaseYear
             ?: extractReleaseYear(anchorTrack.album, anchorTrack.title)
 
-        val aiPlan = withTimeoutOrNull(18_000L) {
+        val aiPlan = withTimeoutOrNull(25_000L) {
             runCatching {
                 smartShuffleAiService.getSmartShufflePlan(
                     seedTrack = anchorTrack,
@@ -1930,20 +1927,20 @@ class OnlineStreamRepository(
 
     private suspend fun fetchArchive(query: String): OnlineSearchResultBundle = coroutineScope {
         val musicLucene = if (query.isBlank()) {
-            "mediatype:(audio) AND (collection:(audio_music) OR collection:(opensource_audio) OR subject:(music))"
+            "mediatype:(audio) AND (collection:(audio_music) OR subject:(pop OR rock OR jazz OR acoustic OR indie)) AND NOT subject:(spoken) AND NOT subject:(audiobook)"
         } else {
             val safe = query.replace("\"", " ").trim()
             "(title:($safe) OR creator:($safe) OR subject:($safe)) AND mediatype:(audio)"
         }
         val losslessLucene = if (query.isBlank()) {
-            "mediatype:(audio) AND (format:(\"24bit Flac\") OR format:(Flac)) AND (collection:(etree) OR collection:(audio_music))"
+            "mediatype:(audio) AND (format:(\"24bit Flac\") OR format:(Flac) OR format:(WAVE)) AND (collection:(audio_music) OR collection:(opensource_audio)) AND NOT subject:(spoken) AND NOT subject:(audiobook)"
         } else {
             val safe = query.replace("\"", " ").trim()
             "(title:($safe) OR creator:($safe)) AND mediatype:(audio) AND (format:(Flac) OR format:(\"24bit Flac\") OR format:(WAVE))"
         }
 
         val musicUrl = "https://archive.org/advancedsearch.php?q=${encode(musicLucene)}&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=5&page=1&output=json"
-        val losslessUrl = "https://archive.org/advancedsearch.php?q=${encode(losslessLucene)}&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=4&page=1&output=json"
+        val losslessUrl = "https://archive.org/advancedsearch.php?q=${encode(losslessLucene)}&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=6&page=1&output=json"
 
         val musicDeferred = async { httpGet(musicUrl, fast = true) }
         val losslessDeferred = async { httpGet(losslessUrl, fast = true) }
@@ -2707,10 +2704,30 @@ class OnlineStreamRepository(
         return parsed
     }
 
-    private suspend fun fetchYouTube(query: String): OnlineSearchResultBundle {
-        val rawBundle = withTimeoutOrNull(3500L) {
-            searchYouTubeTracks(query, limit = 16).getOrNull()
-        }?.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
+    private suspend fun fetchYouTube(query: String): OnlineSearchResultBundle = coroutineScope {
+        val rawBundle = if (query.isBlank()) {
+            val idDeferred = async {
+                withTimeoutOrNull(3300L) {
+                    searchYouTubeTracks("lagu populer indonesia hits official audio", limit = 10).getOrNull()
+                }
+            }
+            val globalDeferred = async {
+                withTimeoutOrNull(3300L) {
+                    searchYouTubeTracks("top global hits official audio", limit = 10).getOrNull()
+                }
+            }
+            val idRes = idDeferred.await()
+            val glRes = globalDeferred.await()
+            val combinedTracks = interleaveLists(listOfNotNull(idRes?.tracks, glRes?.tracks))
+                .distinctBy { it.uriString }
+            val combinedPlaylists = interleaveLists(listOfNotNull(idRes?.playlists, glRes?.playlists))
+                .distinctBy { it.id }
+            OnlineSearchResultBundle(combinedTracks, combinedPlaylists)
+        } else {
+            withTimeoutOrNull(3500L) {
+                searchYouTubeTracks(query, limit = 16).getOrNull()
+            } ?: OnlineSearchResultBundle(emptyList(), emptyList())
+        }.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
             ?: run {
                 val producers = buildList<suspend () -> OnlineSearchResultBundle?> {
                     if (query.isNotBlank()) {
@@ -2740,12 +2757,12 @@ class OnlineStreamRepository(
 
         val queryLower = query.lowercase()
         val wantsLongMix = listOf("album", "mix", "full", "nonstop", "live", "concert").any { queryLower.contains(it) }
-        if (wantsLongMix || rawBundle.tracks.size <= 4) return rawBundle
+        if (wantsLongMix || rawBundle.tracks.size <= 4) return@coroutineScope rawBundle
 
         val normalTracks = rawBundle.tracks.filter { it.durationMs in 1L..900_000L }
         val filteredTracks = if (normalTracks.size >= 4) normalTracks.take(12)
         else (normalTracks + rawBundle.tracks.filter { it.durationMs > 900_000L }.take(2)).take(12)
-        return rawBundle.copy(tracks = filteredTracks)
+        rawBundle.copy(tracks = filteredTracks)
     }
 
     private fun fetchYouTubeViaInnerTube(query: String): OnlineSearchResultBundle {
@@ -4155,24 +4172,27 @@ class OnlineStreamRepository(
             val originalityScore: Int
         )
 
+        fun sortTrendingPopularHiResFirst(tracks: List<TrackEntity>): List<TrackEntity> {
+            if (tracks.size <= 1) return tracks
+            return tracks.sortedWith(
+                compareByDescending<TrackEntity> { computeOriginalityScore(it, "") >= 0 }
+                    .then(AUDIO_QUALITY_COMPARATOR)
+                    .thenByDescending { computeOriginalityScore(it, "") }
+            )
+        }
+
         fun sortBySearchRelevanceThenQuality(tracks: List<TrackEntity>, query: String): List<TrackEntity> {
             val cleanQuery = query.trim()
             if (tracks.size <= 1) return tracks
             if (cleanQuery.isBlank()) {
-                return tracks.sortedWith(
-                    compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
-                        .then(AUDIO_QUALITY_COMPARATOR)
-                )
+                return sortTrendingPopularHiResFirst(tracks)
             }
 
             val queryLower = cleanQuery.lowercase()
             val queryTokens = queryLower.replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
                 .split(Regex("""\s+""")).filter { it.isNotBlank() }.distinct()
             if (queryTokens.isEmpty()) {
-                return tracks.sortedWith(
-                    compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
-                        .then(AUDIO_QUALITY_COMPARATOR)
-                )
+                return sortTrendingPopularHiResFirst(tracks)
             }
 
             val normQuery = queryTokens.joinToString(" ")
@@ -4287,11 +4307,27 @@ class OnlineStreamRepository(
             } else null
         }
 
-        fun deduplicateCrossPlatformForQueue(tracks: List<TrackEntity>): List<TrackEntity> {
+        fun deduplicateCrossPlatformForQueue(
+            tracks: List<TrackEntity>,
+            preferredTrack: TrackEntity? = null
+        ): List<TrackEntity> {
             val out = mutableListOf<TrackEntity>()
             val seenIds = HashSet<String>()
             val seenIdentityKeys = HashSet<String>()
+            if (preferredTrack != null) {
+                seenIds.add(preferredTrack.stableId)
+                trueIdentityKeyOrNull(preferredTrack)?.let { seenIdentityKeys.add(it) }
+            }
             for (track in tracks) {
+                if (preferredTrack != null &&
+                    (track.stableId == preferredTrack.stableId || track.uriString == preferredTrack.uriString)
+                ) {
+                    if (out.none { it.stableId == track.stableId || it.uriString == track.uriString }) {
+                        out.add(track)
+                    }
+                    continue
+                }
+                if (preferredTrack != null && isSameCoreSong(preferredTrack, track)) continue
                 if (!seenIds.add(track.stableId)) continue
                 val key = trueIdentityKeyOrNull(track)
                 if (key != null && !seenIdentityKeys.add(key)) continue
@@ -4660,6 +4696,12 @@ class OnlineStreamRepository(
             }
         }
 
+        private fun isDistinctiveSongTitle(normTitle: String): Boolean {
+            if (normTitle.isBlank()) return false
+            val words = normTitle.split(' ').filter { it.isNotBlank() }
+            return (words.size >= 2 && normTitle.length >= 6) || normTitle.length >= 7
+        }
+
         fun isSameCoreSong(a: TrackEntity, b: TrackEntity): Boolean {
             if (a.stableId == b.stableId || a.uriString == b.uriString) return true
             val parsedA = MetadataParser.parse(a)
@@ -4681,10 +4723,26 @@ class OnlineStreamRepository(
                 return true
             }
 
+            // Catch covers & re-uploads of the exact same distinctive song title across different uploaders
+            // (e.g., 11x "Die With A Smile" by EBDAGOAT, Arif Project, Eric Brownson, San Turruido, Lady Gaga)
+            if (normA.isNotBlank() && normA == normB && isDistinctiveSongTitle(normA)) {
+                return true
+            }
+            val rawNormA = normalizeTitleForDuplicate(a.title)
+            val rawNormB = normalizeTitleForDuplicate(b.title)
+            if (rawNormA.isNotBlank() && rawNormA == rawNormB && isDistinctiveSongTitle(rawNormA)) {
+                return true
+            }
+
             val titlesA = extractCoreTrackTitles(a)
             val titlesB = extractCoreTrackTitles(b)
             val hasTitleMatch = (normA.isNotBlank() && normA == normB) || titlesA.any { it in titlesB }
             if (!hasTitleMatch) return false
+
+            // Check distinctive core title overlap across parsed/cleaned titles even when uploader differs
+            if (titlesA.any { t -> t in titlesB && isDistinctiveSongTitle(normalizeTitleForDuplicate(t)) }) {
+                return true
+            }
 
             val durKnown = a.durationMs > 15_000L && b.durationMs > 15_000L
             val durDiff = if (durKnown) abs(a.durationMs - b.durationMs) else 0L

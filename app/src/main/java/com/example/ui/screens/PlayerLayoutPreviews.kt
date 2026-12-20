@@ -295,14 +295,19 @@ fun PlayerLayoutMiniPreview(
 
             PlayerLayoutStyle.FULL_POSTER -> {
                 drawRoundRect(
-                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.85f), Color.Transparent)),
+                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.85f), accent.copy(alpha = 0.28f), Color.Transparent)),
                     Offset(0f, 0f),
-                    Size(w, h * 0.82f),
+                    Size(w, h * 0.78f),
                     CornerRadius(10f, 10f)
                 )
-                drawLine(accentSoft, Offset(w * 0.10f, h * 0.64f), Offset(w * 0.68f, h * 0.64f), strokeWidth = 6f, cap = StrokeCap.Round)
-                drawLine(mutedLine, Offset(w * 0.10f, h * 0.72f), Offset(w * 0.48f, h * 0.72f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.86f))
+                // Overlaid lyrics on artwork (dim translucent top/bottom + crisp active center)
+                drawLine(Color.White.copy(alpha = 0.34f), Offset(w * 0.14f, h * 0.24f), Offset(w * 0.62f, h * 0.24f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.94f), Offset(w * 0.14f, h * 0.34f), Offset(w * 0.76f, h * 0.34f), strokeWidth = 5f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.30f), Offset(w * 0.14f, h * 0.44f), Offset(w * 0.56f, h * 0.44f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+                // Track title & controls at bottom
+                drawLine(accentSoft, Offset(w * 0.10f, h * 0.66f), Offset(w * 0.68f, h * 0.66f), strokeWidth = 5.5f, cap = StrokeCap.Round)
+                drawLine(mutedLine, Offset(w * 0.10f, h * 0.73f), Offset(w * 0.48f, h * 0.73f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.87f))
             }
         }
     }

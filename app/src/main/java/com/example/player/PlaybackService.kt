@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 
 class PlaybackService : MediaSessionService() {
 
@@ -89,8 +90,27 @@ class PlaybackService : MediaSessionService() {
             player.mediaItemCount > 0 &&
             (player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING))
 
+    private fun releaseIdleCodecKeepingPosition(player: Player?) {
+        if (player == null || isActivelyPlaying(player) || player.mediaItemCount == 0) return
+        when (player.playbackState) {
+            Player.STATE_READY, Player.STATE_BUFFERING -> {
+                val savedPos = player.currentPosition.coerceAtLeast(0L)
+                runCatching {
+                    player.stop()
+                    if (savedPos > 0L) player.seekTo(savedPos)
+                }
+            }
+            Player.STATE_ENDED -> {
+                runCatching { player.stop() }
+            }
+            else -> Unit
+        }
+    }
+
     private val idleStopRunnable = Runnable {
-        if (!isActivelyPlaying(mediaSession?.player)) {
+        val player = mediaSession?.player
+        if (!isActivelyPlaying(player)) {
+            releaseIdleCodecKeepingPosition(player)
             stopServiceAndNotification()
         }
     }
@@ -113,8 +133,8 @@ class PlaybackService : MediaSessionService() {
         val delayMs = when {
             player.playbackState == Player.STATE_IDLE ||
                 player.playbackState == Player.STATE_ENDED ||
-                player.mediaItemCount == 0 -> 12_000L
-            else -> 60_000L
+                player.mediaItemCount == 0 -> 10_000L
+            else -> 18_000L
         }
         mainHandler.postDelayed(idleStopRunnable, delayMs)
     }
@@ -182,8 +202,13 @@ class PlaybackService : MediaSessionService() {
                 }
                 val p = session.player
                 if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-                    if (p.mediaItemCount == 0 || p.playbackState == Player.STATE_IDLE) {
+                    if (p.mediaItemCount == 0) {
                         restoreLastTrackAndPlay(p)
+                        return true
+                    } else if (p.playbackState == Player.STATE_IDLE) {
+                        if (p.volume < 0.99f) p.volume = 1.0f
+                        p.prepare()
+                        p.play()
                         return true
                     }
                     if (p.volume < 0.99f) p.volume = 1.0f
@@ -364,9 +389,10 @@ class PlaybackService : MediaSessionService() {
     private class FallbackLogoBitmapLoader(context: Context) : BitmapLoader {
         private val appContext = context.applicationContext
         private val delegate: BitmapLoader = CacheBitmapLoader(DataSourceBitmapLoader(appContext))
+        private val fallbackExecutor = Executors.newSingleThreadExecutor()
         private val fallbackBitmap: Bitmap? by lazy {
             runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
                 BitmapFactory.decodeResource(appContext.resources, R.drawable.enbees_logo, opts)
             }.getOrNull()
         }
@@ -380,8 +406,13 @@ class PlaybackService : MediaSessionService() {
         override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
             val upstream = super.loadBitmapFromMetadata(metadata)
             if (upstream == null) {
-                val fallback = fallbackBitmap ?: return null
-                return SettableFuture.create<Bitmap>().apply { set(fallback) }
+                val result = SettableFuture.create<Bitmap>()
+                fallbackExecutor.execute {
+                    val fallback = fallbackBitmap
+                    if (fallback != null) result.set(fallback)
+                    else result.setException(IllegalStateException("No artwork available"))
+                }
+                return result
             }
             val result = SettableFuture.create<Bitmap>()
             upstream.addListener(
@@ -393,7 +424,7 @@ class PlaybackService : MediaSessionService() {
                         result.setException(IllegalStateException("No artwork available"))
                     }
                 },
-                { runnable -> runnable.run() }
+                fallbackExecutor
             )
             return result
         }

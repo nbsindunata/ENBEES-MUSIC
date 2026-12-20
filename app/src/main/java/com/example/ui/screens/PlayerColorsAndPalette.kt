@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.data.local.TrackEntity
@@ -72,7 +72,7 @@ fun rememberPlayerAtmospherePalette(track: TrackEntity?): PlayerAtmospherePalett
             runCatching {
                 val bitmap: Bitmap? = when {
                     track.isOnlineStream && track.filePath.startsWith("http", ignoreCase = true) -> {
-                        val loader = ImageLoader(context)
+                        val loader = context.imageLoader
                         val req = ImageRequest.Builder(context)
                             .data(track.filePath)
                             .size(48)
@@ -87,10 +87,7 @@ fun rememberPlayerAtmospherePalette(track: TrackEntity?): PlayerAtmospherePalett
                         val bytes = artworkLoader.peekMemory(track.uriString)
                             ?: artworkLoader.loadArtworkBytes(context, track)
                         if (bytes != null && bytes.isNotEmpty()) {
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
-                                inSampleSize = 4
-                                inPreferredConfig = Bitmap.Config.ARGB_8888
-                            })
+                            decodeSampledMoodBitmap(bytes, targetMaxPx = 96)
                         } else null
                     }
                     else -> null
@@ -191,6 +188,27 @@ fun rememberPlayerAtmospherePalette(track: TrackEntity?): PlayerAtmospherePalett
         controlSurfaceActive = controlSurfaceActive,
         onSurface = onSurface,
         onSurfaceMuted = onSurfaceMuted
+    )
+}
+
+private fun decodeSampledMoodBitmap(bytes: ByteArray, targetMaxPx: Int = 96): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while ((maxSide / sample) > targetMaxPx * 2) {
+            sample *= 2
+        }
+    }
+    return BitmapFactory.decodeByteArray(
+        bytes,
+        0,
+        bytes.size,
+        BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
     )
 }
 

@@ -12,7 +12,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -188,7 +194,11 @@ private val EspressoGoldSpec = ThemeSpec(
         hiResGoldText = AmberHiRes,
         cardBorder = HairlineWalnutOutline,
         espressoDepth = EspressoBackground,
-        tributeBody = SoftIvoryBody
+        tributeBody = SoftIvoryBody,
+        bgGradientTop = Color(0xFF1F1611),
+        bgGradientMid = Color(0xFF130E0B),
+        bgGradientBottom = Color(0xFF0A0807),
+        bgAmbientGlow = Color(0xFFD4AF37)
     )
 )
 
@@ -228,7 +238,11 @@ private val IvoryChampagneSpec = ThemeSpec(
         hiResGoldText = DeepBronzeText,
         cardBorder = SandOutlineLight,
         espressoDepth = CreamSurface,
-        tributeBody = EspressoOnLight
+        tributeBody = EspressoOnLight,
+        bgGradientTop = Color(0xFFFAF5EC),
+        bgGradientMid = Color(0xFFF2E8D7),
+        bgGradientBottom = Color(0xFFE9DCC6),
+        bgAmbientGlow = Color(0xFFC8A045)
     )
 )
 
@@ -268,7 +282,11 @@ private val RosewoodQuartzSpec = ThemeSpec(
         hiResGoldText = Color(0xFF5D1732),
         cardBorder = Color(0xFFE5CBD4),
         espressoDepth = Color(0xFFF7ECEF),
-        tributeBody = Color(0xFF38202A)
+        tributeBody = Color(0xFF38202A),
+        bgGradientTop = Color(0xFFFEF7F9),
+        bgGradientMid = Color(0xFFF7E7ED),
+        bgGradientBottom = Color(0xFFEED6DF),
+        bgAmbientGlow = Color(0xFFCE6589)
     )
 )
 
@@ -309,7 +327,11 @@ private val VelvetBurgundySpec = ThemeSpec(
         hiResGoldText = Color(0xFFF6CFD9),
         cardBorder = Color(0xFF3E2230),
         espressoDepth = Color(0xFF150B10),
-        tributeBody = Color(0xFFEADDE2)
+        tributeBody = Color(0xFFEADDE2),
+        bgGradientTop = Color(0xFF28111B),
+        bgGradientMid = Color(0xFF190B12),
+        bgGradientBottom = Color(0xFF0E060A),
+        bgAmbientGlow = Color(0xFFE091A6)
     )
 )
 
@@ -350,7 +372,11 @@ private val ObsidianForgeSpec = ThemeSpec(
         hiResGoldText = Color(0xFFF5BA90),
         cardBorder = Color(0xFF2B323D),
         espressoDepth = Color(0xFF0D0F12),
-        tributeBody = Color(0xFFDDE1E6)
+        tributeBody = Color(0xFFDDE1E6),
+        bgGradientTop = Color(0xFF1C212A),
+        bgGradientMid = Color(0xFF111419),
+        bgGradientBottom = Color(0xFF080A0D),
+        bgAmbientGlow = Color(0xFFE67A3C)
     )
 )
 
@@ -391,7 +417,11 @@ private val MidnightSapphireSpec = ThemeSpec(
         hiResGoldText = Color(0xFFF2DFA8),
         cardBorder = Color(0xFF273650),
         espressoDepth = Color(0xFF0A101B),
-        tributeBody = Color(0xFFDCE2EC)
+        tributeBody = Color(0xFFDCE2EC),
+        bgGradientTop = Color(0xFF101E36),
+        bgGradientMid = Color(0xFF0B1322),
+        bgGradientBottom = Color(0xFF060A13),
+        bgAmbientGlow = Color(0xFFD6B265)
     )
 )
 
@@ -432,7 +462,11 @@ private val CrimsonOnyxSpec = ThemeSpec(
         hiResGoldText = Color(0xFFF7B4BC),
         cardBorder = Color(0xFF352429),
         espressoDepth = Color(0xFF0C090A),
-        tributeBody = Color(0xFFE4DCDD)
+        tributeBody = Color(0xFFE4DCDD),
+        bgGradientTop = Color(0xFF210E13),
+        bgGradientMid = Color(0xFF120B0D),
+        bgGradientBottom = Color(0xFF080607),
+        bgAmbientGlow = Color(0xFFE04A5C)
     )
 )
 
@@ -473,7 +507,11 @@ private val ChronographOliveSpec = ThemeSpec(
         hiResGoldText = Color(0xFFEAE0AD),
         cardBorder = Color(0xFF2D392E),
         espressoDepth = Color(0xFF0F1410),
-        tributeBody = Color(0xFFDFE3DC)
+        tributeBody = Color(0xFFDFE3DC),
+        bgGradientTop = Color(0xFF18241A),
+        bgGradientMid = Color(0xFF101711),
+        bgGradientBottom = Color(0xFF0A0F0B),
+        bgAmbientGlow = Color(0xFFC8AE5E)
     )
 )
 
@@ -513,7 +551,11 @@ private val PearlSageSpec = ThemeSpec(
         hiResGoldText = Color(0xFF1A3022),
         cardBorder = Color(0xFFC9D4C4),
         espressoDepth = Color(0xFFEBF0E7),
-        tributeBody = Color(0xFF2C372F)
+        tributeBody = Color(0xFF2C372F),
+        bgGradientTop = Color(0xFFF8FAF5),
+        bgGradientMid = Color(0xFFECF2E7),
+        bgGradientBottom = Color(0xFFE0EAD9),
+        bgAmbientGlow = Color(0xFF6B9377)
     )
 )
 
@@ -554,7 +596,11 @@ private val ImperialJadeSpec = ThemeSpec(
         hiResGoldText = Color(0xFFBFEFD9),
         cardBorder = Color(0xFF224539),
         espressoDepth = Color(0xFF081410),
-        tributeBody = Color(0xFFD9E7E1)
+        tributeBody = Color(0xFFD9E7E1),
+        bgGradientTop = Color(0xFF0D261D),
+        bgGradientMid = Color(0xFF081712),
+        bgGradientBottom = Color(0xFF040D0A),
+        bgAmbientGlow = Color(0xFF4FC494)
     )
 )
 
@@ -595,7 +641,11 @@ private val ObsidianGoldSpec = ThemeSpec(
         hiResGoldText = Color(0xFFF7E5A8),
         cardBorder = Color(0xFF2B281E),
         espressoDepth = Color(0xFF050506),
-        tributeBody = Color(0xFFE6E2D8)
+        tributeBody = Color(0xFFE6E2D8),
+        bgGradientTop = Color(0xFF15130E),
+        bgGradientMid = Color(0xFF09090B),
+        bgGradientBottom = Color(0xFF040405),
+        bgAmbientGlow = Color(0xFFE5BF52)
     )
 )
 
@@ -636,7 +686,11 @@ private val AmethystNoirSpec = ThemeSpec(
         hiResGoldText = Color(0xFFE8D5FF),
         cardBorder = Color(0xFF352652),
         espressoDepth = Color(0xFF0D0915),
-        tributeBody = Color(0xFFE4DDF0)
+        tributeBody = Color(0xFFE4DDF0),
+        bgGradientTop = Color(0xFF1C1130),
+        bgGradientMid = Color(0xFF100A1D),
+        bgGradientBottom = Color(0xFF07050E),
+        bgAmbientGlow = Color(0xFFB985FA)
     )
 )
 
@@ -677,7 +731,11 @@ private val OceanicTealSpec = ThemeSpec(
         hiResGoldText = Color(0xFFB9F2F5),
         cardBorder = Color(0xFF1E4047),
         espressoDepth = Color(0xFF061317),
-        tributeBody = Color(0xFFD7E6E9)
+        tributeBody = Color(0xFFD7E6E9),
+        bgGradientTop = Color(0xFF09242C),
+        bgGradientMid = Color(0xFF06161B),
+        bgGradientBottom = Color(0xFF030B0F),
+        bgAmbientGlow = Color(0xFF44C7CE)
     )
 )
 
@@ -717,7 +775,11 @@ private val SunsetTerracottaSpec = ThemeSpec(
         hiResGoldText = Color(0xFF5C1E0E),
         cardBorder = Color(0xFFE2C9B9),
         espressoDepth = Color(0xFFF6EBE3),
-        tributeBody = Color(0xFF38221A)
+        tributeBody = Color(0xFF38221A),
+        bgGradientTop = Color(0xFFFDF3EA),
+        bgGradientMid = Color(0xFFF6E2D2),
+        bgGradientBottom = Color(0xFFEED3BE),
+        bgAmbientGlow = Color(0xFFD66B49)
     )
 )
 
@@ -757,7 +819,11 @@ private val ArcticPlatinumSpec = ThemeSpec(
         hiResGoldText = Color(0xFF102B47),
         cardBorder = Color(0xFFC8D5E6),
         espressoDepth = Color(0xFFEBF0F7),
-        tributeBody = Color(0xFF24303F)
+        tributeBody = Color(0xFF24303F),
+        bgGradientTop = Color(0xFFF7FAFE),
+        bgGradientMid = Color(0xFFEAF0F8),
+        bgGradientBottom = Color(0xFFDCE5F1),
+        bgAmbientGlow = Color(0xFF3F77AD)
     )
 )
 
@@ -797,7 +863,11 @@ private val HoneyAmberSpec = ThemeSpec(
         hiResGoldText = Color(0xFF4D2904),
         cardBorder = Color(0xFFE0CFAF),
         espressoDepth = Color(0xFFF6EEDF),
-        tributeBody = Color(0xFF362816)
+        tributeBody = Color(0xFF362816),
+        bgGradientTop = Color(0xFFFEF9ED),
+        bgGradientMid = Color(0xFFF8EAD1),
+        bgGradientBottom = Color(0xFFF0DCBA),
+        bgAmbientGlow = Color(0xFFD18426)
     )
 )
 
@@ -820,6 +890,11 @@ private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
     AppThemeOption.HONEY_AMBER -> HoneyAmberSpec
 }
 
+fun backgroundGradientColorsFor(option: AppThemeOption): Triple<Color, Color, Color> {
+    val accents = themeSpecFor(option).accents
+    return Triple(accents.bgGradientTop, accents.bgGradientMid, accents.bgGradientBottom)
+}
+
 @Immutable
 data class EnbeesAccents(
     val goldAccent: Color,
@@ -828,11 +903,59 @@ data class EnbeesAccents(
     val hiResGoldText: Color,
     val cardBorder: Color,
     val espressoDepth: Color,
-    val tributeBody: Color = SoftIvoryBody
+    val tributeBody: Color = SoftIvoryBody,
+    val bgGradientTop: Color = espressoDepth,
+    val bgGradientMid: Color = espressoDepth,
+    val bgGradientBottom: Color = espressoDepth,
+    val bgAmbientGlow: Color = goldAccent
 )
 
 val LocalEnbeesAccents = staticCompositionLocalOf {
     EspressoGoldSpec.accents
+}
+
+/**
+ * Applies a subtle, classic multi-stop vertical gradient with a delicate ambient glow
+ * tailored to the currently active Enbees theme.
+ */
+fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
+    val accents = LocalEnbeesAccents.current
+    val isDark = accents.bgGradientBottom.luminance() < 0.45f
+    val topGlowAlpha = if (isDark) 0.11f else 0.13f
+    val bottomGlowAlpha = if (isDark) 0.05f else 0.06f
+    drawWithCache {
+        val linear = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to accents.bgGradientTop,
+                0.48f to accents.bgGradientMid,
+                1.0f to accents.bgGradientBottom
+            ),
+            start = Offset(0f, 0f),
+            end = Offset(size.width * 0.25f, size.height)
+        )
+        val topAmbient = Brush.radialGradient(
+            colors = listOf(
+                accents.bgAmbientGlow.copy(alpha = topGlowAlpha),
+                accents.bgAmbientGlow.copy(alpha = topGlowAlpha * 0.25f),
+                Color.Transparent
+            ),
+            center = Offset(size.width * 0.85f, size.height * 0.06f),
+            radius = size.maxDimension * 0.62f
+        )
+        val lowerAmbient = Brush.radialGradient(
+            colors = listOf(
+                accents.bgAmbientGlow.copy(alpha = bottomGlowAlpha),
+                Color.Transparent
+            ),
+            center = Offset(size.width * 0.12f, size.height * 0.88f),
+            radius = size.maxDimension * 0.50f
+        )
+        onDrawBehind {
+            drawRect(brush = linear)
+            drawRect(brush = topAmbient)
+            drawRect(brush = lowerAmbient)
+        }
+    }
 }
 
 val EnbeesShapes = Shapes(

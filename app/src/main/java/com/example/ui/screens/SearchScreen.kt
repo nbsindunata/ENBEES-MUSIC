@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -502,12 +503,35 @@ fun SearchScreen(
 
                 if (tracks.isNotEmpty()) {
                     item(key = "online_tracks_header") {
-                        Text(
-                            text = if (query.isBlank()) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accents.goldSoft,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (query.isBlank()) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accents.goldSoft,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (query.isBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = accents.hiResGoldBg,
+                                    border = BorderStroke(0.6.dp, accents.goldAccent.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "HI-RES",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accents.hiResGoldText,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     items(tracks, key = { it.stableId }) { track ->

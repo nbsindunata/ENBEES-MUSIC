@@ -357,7 +357,21 @@ private fun VinylCenterLabelArt(
                 ?: withContext(Dispatchers.IO) { artworkLoader?.loadArtworkBytes(context, track) }
             localBitmap = if (bytes != null && bytes.isNotEmpty()) {
                 withContext(Dispatchers.Default) {
-                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                    runCatching {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        var sample = 1
+                        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                        while (maxSide > 0 && (maxSide / sample) > 720) {
+                            sample *= 2
+                        }
+                        BitmapFactory.decodeByteArray(
+                            bytes,
+                            0,
+                            bytes.size,
+                            BitmapFactory.Options().apply { inSampleSize = sample }
+                        )
+                    }.getOrNull()
                 }
             } else null
         }

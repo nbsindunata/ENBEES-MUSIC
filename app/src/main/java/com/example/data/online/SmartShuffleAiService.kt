@@ -7,6 +7,8 @@ import com.example.repository.OnlineStreamRepository
 import com.google.firebase.ai.type.Schema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicInteger
 
 data class AiTrackRecommendation(
@@ -52,13 +54,19 @@ class SmartShuffleAiService {
             ),
             "recommendations" to Schema.array(
                 items = recommendationItemSchema,
-                description = "14 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, release year/era, and mood as the seed song — zero duplicate titles or alternate versions"
+                description = "12 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, release year/era, and mood as the seed song — zero duplicate titles or alternate versions"
             )
         )
     )
 
     private val aiRunner by lazy {
-        GeminiAiRunner(TAG, smartShuffleResponseSchema, maxOutputTokens = 8192)
+        GeminiAiRunner(
+            tag = TAG,
+            schema = smartShuffleResponseSchema,
+            maxOutputTokens = 3072,
+            primaryTimeoutMs = 10_000L,
+            fallbackTimeoutMs = 12_000L
+        )
     }
 
     private val lock = Any()
@@ -169,7 +177,7 @@ class SmartShuffleAiService {
         val recentExclusionLines = recentlyPlayedTitles
             .filter { it.isNotBlank() }
             .distinct()
-            .take(50)
+            .take(24)
             .joinToString("\n") { "- $it" }
 
         val playlistContextLines = playlistSeedTracks
@@ -190,7 +198,7 @@ class SmartShuffleAiService {
 
         val prompt = buildString {
             appendLine("You are an expert universal musicologist and radio curator for Enbees Music (similar to Spotify Song Radio & Smart Shuffle across ALL genres worldwide).")
-            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 14 seamless follow-up songs + 4 genre-matched search queries.")
+            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 12 seamless follow-up songs + 4 genre-matched search queries.")
             appendLine()
             appendLine("Primary Seed Song (Analyze carefully — NEVER assume a default genre!):")
             appendLine("- Title: $cleanTitle")
@@ -232,8 +240,8 @@ class SmartShuffleAiService {
             appendLine("1. Support EVERY genre in the world accurately (e.g., Rock, Slow Rock, Alternative, Metal, Punk, Pop, Indie, Jazz, City Pop, K-Pop, J-Pop, Lo-Fi, Hip-Hop, Rap, R&B, Soul, Funk, Dangdut, Koplo, Reggae, Folk, Acoustic, Classical, EDM, Blues, Country, Latin, Arabic, Gospel, Ambient, Soundtracks). Never default to a single genre.")
             appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk', '90s R&B Soul Ballad', 'Modern Dangdut Koplo').")
             appendLine("3. Set detectedReleaseYear to the seed song's exact 4-digit original release year (verify against Catalog Metadata Hint if provided). Prioritize recommendations released within roughly ±6 years of the seed song's release year (max ±10 years only if needed for variety), and include each song's original 4-digit releaseYear.")
-            appendLine("4. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 14 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, 2008 -> 1978, or non-Indian -> Bollywood/Bhojpuri).")
-            appendLine("5. Order recommendations from closest immediate Song Radio matches (#1-#7: iconic peer artists from the same release-year neighborhood) to cohesive fresh discoveries (#8-#14). Include varied peer artists (max 2 songs by the seed artist).")
+            appendLine("4. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 12 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, 2008 -> 1978, or non-Indian -> Bollywood/Bhojpuri).")
+            appendLine("5. Order recommendations from closest immediate Song Radio matches (#1-#6: iconic peer artists from the same release-year neighborhood) to cohesive fresh discoveries (#7-#12). Include varied peer artists (max 2 songs by the seed artist).")
             appendLine("6. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region incorporating the matching era/year so live YouTube search returns more exact-genre real songs (e.g., 'lagu slow rock indonesia 2005 2010', '80s japanese city pop 1982 1986', '90s grunge rock classics 1991 1996').")
             appendLine("7. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, live, acoustic duplicates, or karaoke unless the seed song itself is one).")
             appendLine("8. STRICT ZERO DUPLICATES: NEVER include the seed song, the same song twice, alternate versions (live/acoustic/remaster/lyric/video) of the same song, or anything from the Excluded list below.")
@@ -306,12 +314,13 @@ class SmartShuffleAiService {
             }
             Result.success(finalPlan)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Smart Shuffle AI timed out after fallback attempt", e)
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Smart Shuffle AI timed out after fallback attempt; falling back to catalog curation: ${e.message}")
             Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Smart Shuffle AI failed", e)
+            Log.w(TAG, "Smart Shuffle AI unavailable; falling back to catalog curation: ${e.message}")
             Result.failure(e)
         }
     }

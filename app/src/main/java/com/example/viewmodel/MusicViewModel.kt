@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -432,10 +433,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val allTracks: StateFlow<List<TrackEntity>> = trackDao.observeAllTracksHiResFirst()
         .map { deduplicateTracks(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val hiResTracks: StateFlow<List<TrackEntity>> = trackDao.observeHiResTracks()
         .map { deduplicateTracks(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteTracks: StateFlow<List<TrackEntity>> = trackDao.observeFavoriteTracks()
@@ -460,6 +463,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val recentlyAddedTracks: StateFlow<List<TrackEntity>> = trackDao.observeRecentlyAddedTracks()
         .map { deduplicateTracks(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val favoriteStableIds: StateFlow<Set<String>> = favoriteTracks
@@ -520,7 +524,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val filteredOnlineTracks: StateFlow<List<TrackEntity>> = combine(
         onlineTracks,
@@ -535,7 +540,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             selectedPlatform = platform?.toRepoPlatform(),
             downloadedIds = downloaded
         ).first
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredOnlinePlaylists: StateFlow<List<OnlinePlaylistUi>> = combine(
         _onlinePlaylists,
@@ -550,7 +556,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             selectedPlatform = platform?.toRepoPlatform(),
             downloadedIds = downloaded
         ).second.map { it.toUi() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val availableOnlinePlatforms: StateFlow<List<OnlineSourceBrand>> = combine(
         onlineTracks,
@@ -578,7 +585,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 it.formatLabel.lowercase().contains(q) ||
                 it.folderName.lowercase().contains(q)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val customPlaylists: StateFlow<List<PlaylistEntity>> = playlistDao.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1929,7 +1937,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (_resolvingOnlineTrackUri.value != null) return
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null
         resetSmartShuffleSession()
-        setSmartShuffleSeedAnchor(track, queue)
+        val dedupedQueue = OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+            tracks = queue,
+            preferredTrack = track
+        ).ifEmpty { listOf(track) }
+        setSmartShuffleSeedAnchor(track, dedupedQueue)
         viewModelScope.launch(Dispatchers.Main) {
             if (track.isOnlineStream) {
                 _resolvingOnlineTrackUri.value = track.uriString
@@ -1937,7 +1949,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val result = withContext(Dispatchers.IO) {
                     try {
-                        onlineStreamRepository.resolvePlayableQueue(track, queue)
+                        onlineStreamRepository.resolvePlayableQueue(track, dedupedQueue)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (t: Throwable) {
@@ -1955,7 +1967,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             startControllerQueue(syncedTrack, syncedQueue)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
-                            if (queue.size < 10) {
+                            if (dedupedQueue.size < 10) {
                                 ensureLongSameGenreQueueAhead(
                                     anchor = track,
                                     minAhead = 10,
@@ -1966,7 +1978,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 try {
                                     onlineStreamRepository.preResolveUpcomingTracks(
                                         selectedTrack = track,
-                                        queue = queue,
+                                        queue = dedupedQueue,
                                         maxCount = 12
                                     ) { nextResolved ->
                                         withContext(Dispatchers.Main) {
@@ -2157,7 +2169,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             val hasAnyOnline = track.isOnlineStream || rawList.any { it.isOnlineStream }
             val list = if (hasAnyOnline) {
-                OnlineStreamRepository.deduplicateCrossPlatformForQueue(rawList).ifEmpty { rawList }
+                OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+                    tracks = rawList,
+                    preferredTrack = track
+                ).ifEmpty { listOf(track) }
             } else {
                 rawList
             }

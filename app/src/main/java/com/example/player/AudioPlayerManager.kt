@@ -268,7 +268,8 @@ class AudioPlayerManager(
         val tracks: List<TrackEntity>,
         val startIndex: Int,
         val smartRecommendedIds: Set<String>,
-        val shuffleMode: ShuffleModeOption
+        val shuffleMode: ShuffleModeOption,
+        val startPositionMs: Long = 0L
     )
 
     private fun Int.toRepeatModeOption(): RepeatModeOption = when (this) {
@@ -437,7 +438,8 @@ class AudioPlayerManager(
                         tracks = pending.tracks,
                         startIndex = pending.startIndex,
                         smartRecommendedIds = pending.smartRecommendedIds,
-                        shuffleMode = pending.shuffleMode
+                        shuffleMode = pending.shuffleMode,
+                        startPositionMs = pending.startPositionMs
                     )
                 } else {
                     syncFromConnectedController(mediaController)
@@ -531,33 +533,44 @@ class AudioPlayerManager(
         tracks: List<TrackEntity>,
         startIndex: Int = 0,
         smartRecommendedIds: Set<String> = emptySet(),
-        shuffleMode: ShuffleModeOption = _state.value.shuffleMode
+        shuffleMode: ShuffleModeOption = _state.value.shuffleMode,
+        startPositionMs: Long = 0L
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            Handler(Looper.getMainLooper()).post { playQueue(tracks, startIndex, smartRecommendedIds, shuffleMode) }
+            Handler(Looper.getMainLooper()).post {
+                playQueue(tracks, startIndex, smartRecommendedIds, shuffleMode, startPositionMs)
+            }
             return
         }
         if (tracks.isEmpty()) return
         try {
             val rawSafeIndex = startIndex.coerceIn(0, tracks.lastIndex)
             val targetTrack = tracks[rawSafeIndex]
+            val seenStableIds = HashSet<String>(tracks.size * 2)
+            val seenUris = HashSet<String>(tracks.size * 2)
+            val hasOnlineInQueue = tracks.any { it.isOnlineStream }
+            val runFuzzySameSongCheck = hasOnlineInQueue && tracks.size <= 80 || (!hasOnlineInQueue && tracks.size <= 40)
             val dedupedTracks = ArrayList<TrackEntity>(tracks.size)
             for (t in tracks) {
-                if (t.stableId == targetTrack.stableId || t.uriString == targetTrack.uriString) {
-                    if (dedupedTracks.none { it.stableId == t.stableId || it.uriString == t.uriString }) {
-                        dedupedTracks.add(t)
-                    }
+                val isTarget = t.stableId == targetTrack.stableId || t.uriString == targetTrack.uriString
+                if (!seenStableIds.add(t.stableId) || !seenUris.add(t.uriString)) {
                     continue
                 }
-                if (isSameCoreSong(targetTrack, t)) continue
-                if (dedupedTracks.none { it.stableId == t.stableId || it.uriString == t.uriString || isSameCoreSong(it, t) }) {
+                if (isTarget) {
                     dedupedTracks.add(t)
+                    continue
                 }
+                if (runFuzzySameSongCheck) {
+                    if (isSameCoreSong(targetTrack, t)) continue
+                    if (dedupedTracks.any { isSameCoreSong(it, t) }) continue
+                }
+                dedupedTracks.add(t)
             }
             val finalTracks = dedupedTracks.ifEmpty { listOf(targetTrack) }
             val safeIndex = finalTracks.indexOfFirst {
                 it.stableId == targetTrack.stableId || it.uriString == targetTrack.uriString
             }.coerceAtLeast(0)
+            val safeStartPos = startPositionMs.coerceAtLeast(0L)
             queueTracks = finalTracks
             notifiedQueueEndForStableId = null
             lastReadyPrefetchStableId = null
@@ -566,7 +579,7 @@ class AudioPlayerManager(
                 currentTrack = targetTrack,
                 currentIndex = safeIndex,
                 durationMs = targetTrack.durationMs,
-                positionMs = 0L,
+                positionMs = safeStartPos,
                 smartRecommendedIds = smartRecommendedIds,
                 shuffleMode = shuffleMode,
                 shuffleEnabled = shuffleMode != ShuffleModeOption.NORMAL,
@@ -585,12 +598,12 @@ class AudioPlayerManager(
 
             val c = controller
             if (c == null) {
-                pendingPlayRequest = PendingPlayRequest(tracks, safeIndex, smartRecommendedIds, shuffleMode)
+                pendingPlayRequest = PendingPlayRequest(finalTracks, safeIndex, smartRecommendedIds, shuffleMode, safeStartPos)
                 return
             }
             pendingPlayRequest = null
 
-            val (windowedTracks, localStartIndex) = sliceQueueWindow(tracks, safeIndex)
+            val (windowedTracks, localStartIndex) = sliceQueueWindow(finalTracks, safeIndex)
             controllerWindowStartIndex = safeIndex - localStartIndex
             controllerWindowSize = windowedTracks.size
 
@@ -599,7 +612,7 @@ class AudioPlayerManager(
             c.setMediaItems(
                 windowedTracks.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) },
                 localStartIndex,
-                0L
+                safeStartPos
             )
             c.prepare()
             c.play()
@@ -761,8 +774,18 @@ class AudioPlayerManager(
         val c = controller ?: return
         if (c.isPlaying) {
             c.pause()
+        } else if (c.playbackState == Player.STATE_IDLE && c.mediaItemCount > 0) {
+            val resumePos = c.currentPosition.takeIf { it > 0L } ?: _state.value.positionMs.coerceAtLeast(0L)
+            if (c.volume < 0.99f) c.volume = 1.0f
+            if (resumePos > 0L) c.seekTo(resumePos)
+            c.prepare()
+            c.play()
         } else if (c.playbackState == Player.STATE_IDLE && queueTracks.isNotEmpty()) {
-            playQueue(queueTracks, _state.value.currentIndex.coerceAtLeast(0))
+            playQueue(
+                tracks = queueTracks,
+                startIndex = _state.value.currentIndex.coerceAtLeast(0),
+                startPositionMs = _state.value.positionMs.coerceAtLeast(0L)
+            )
         } else {
             if (c.volume < 0.99f) c.volume = 1.0f
             c.play()
@@ -1203,7 +1226,7 @@ class AudioPlayerManager(
             return currentPositionMs >= thresholdMs
         }
 
-        const val MAX_CONTROLLER_QUEUE_ITEMS = 120
+        const val MAX_CONTROLLER_QUEUE_ITEMS = 48
         private const val WINDOW_PRIOR_TRACKS = 24
         private const val MAX_INLINE_ARTWORK_BYTES = 48_000
 
@@ -1422,9 +1445,16 @@ class AudioPlayerManager(
             if (isDecodeError && player.mediaItemCount > 0) {
                 val currentId = player.currentMediaItem?.mediaId
                 val resetCount = if (currentId != lastRecoveredMediaId) 0 else recoveryCount
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val resumePlay = player.playWhenReady
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED && !resumePlay) {
+                    runCatching {
+                        player.stop()
+                        if (resumePos > 0L) player.seekTo(resumePos)
+                    }
+                    return currentId to resetCount
+                }
                 if (resetCount < 2) {
-                    val resumePos = player.currentPosition.coerceAtLeast(0L)
-                    val resumePlay = player.playWhenReady
                     runCatching {
                         player.stop()
                         player.seekTo(resumePos)

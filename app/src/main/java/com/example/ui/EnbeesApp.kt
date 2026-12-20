@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -104,6 +105,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.enbeesClassicBackdrop
 import com.example.viewmodel.MusicViewModel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -347,13 +349,17 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
 
             val activeTrackIdentifier = playbackState.currentTrack?.stableId ?: playbackState.currentTrack?.uriString
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .enbeesClassicBackdrop()
+            ) {
                 val useNavigationRail = maxWidth >= 600.dp
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = WindowInsets.safeDrawing,
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = Color.Transparent,
                     snackbarHost = {
                         SnackbarHost(hostState = snackbarHostState) { data ->
                             Snackbar(
@@ -383,8 +389,8 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                                     )
                                 }
                                 NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 4.dp
+                                    containerColor = accents.bgGradientBottom.copy(alpha = 0.92f),
+                                    tonalElevation = 0.dp
                                 ) {
                                     navItems.forEach { item ->
                                         val selected = currentRoute == item.route
@@ -426,7 +432,7 @@ fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
                     ) {
                         if (useNavigationRail && !showNowPlaying) {
                             NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
+                                containerColor = accents.bgGradientBottom.copy(alpha = 0.90f),
                                 modifier = Modifier.fillMaxHeight()
                             ) {
                                 navItems.forEach { item ->

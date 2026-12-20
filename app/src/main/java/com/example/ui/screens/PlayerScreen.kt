@@ -448,7 +448,10 @@ fun PlayerScreen(
                         track = track,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
+                        lyrics = lyrics,
                         parsedSynced = parsedSynced,
+                        translatedLyricsLines = translatedLyricsLines,
+                        showTranslatedLyrics = showTranslatedLyrics,
                         positionMs = effectivePositionMs,
                         durationMs = duration,
                         seekSliderValue = seekSliderValue,
@@ -467,6 +470,7 @@ fun PlayerScreen(
                         onTopActionClick = topAction,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
+                        onSeekToMs = onSeekTo,
                         onVolumeChange = onSetMediaVolumeFraction,
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true }
