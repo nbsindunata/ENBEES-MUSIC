@@ -745,12 +745,16 @@ class OnlineStreamRepository(
         selectedTrack: TrackEntity,
         queue: List<TrackEntity>
     ): Result<Pair<TrackEntity, List<TrackEntity>>> = withContext(Dispatchers.IO) {
-        val resolvedSelected = resolveSingleTrackResult(selectedTrack).getOrElse { err ->
+        val resolvedSelected = withTimeoutOrNull(16_000L) {
+            resolveSingleTrackResult(selectedTrack)
+        }?.getOrElse { err ->
             val fallbackMsg = "Audio from ${OnlinePlatform.fromTrack(selectedTrack)?.displayName ?: "this source"} is temporarily unavailable. Try another result."
             return@withContext Result.failure(
                 IllegalStateException(err.localizedMessage?.takeIf { it.isNotBlank() } ?: fallbackMsg, err)
             )
-        }
+        } ?: return@withContext Result.failure(
+            IllegalStateException("Loading stream took too long. Please try again or pick another result.")
+        )
 
         val targetStable = selectedTrack.stableId
         val limitedQueue = if (queue.size > 14) {
@@ -3059,9 +3063,15 @@ class OnlineStreamRepository(
         val phases = selfHealingEngine.rankedTopLevelPhases(excludeStrategy, excludeStrategies)
         val attemptedInnerTube = AtomicBoolean(false)
         val attemptedMirrors = AtomicBoolean(false)
+        val deadlineMs = System.currentTimeMillis() + 14_000L
 
         for (phase in phases) {
             val startedAt = System.currentTimeMillis()
+            val remainingMs = deadlineMs - startedAt
+            if (remainingMs <= 800L) break
+            if (phase == YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR && remainingMs < 5_500L) {
+                continue
+            }
             when (phase) {
                 YouTubeResolutionStrategy.NEWPIPE_EXTRACTOR -> {
                     val newPipeRes = extractBestYouTubeAudioStream(videoId)
@@ -3417,8 +3427,10 @@ class OnlineStreamRepository(
 
         val orderedStrategies = selfHealingEngine.rankedInnerTubeClientNames(excludeStrategy, excludeStrategies)
         val cipherOpsLazy = lazy { getOrLoadCipherOps(watchMetaLazy.value.playerJsUrl) }
+        val innerTubeDeadlineMs = System.currentTimeMillis() + 6_500L
 
         for (strategy in orderedStrategies) {
+            if (System.currentTimeMillis() >= innerTubeDeadlineMs) break
             val profile = profileByStrategy[strategy] ?: continue
             val candidates = runCatching {
                 val clientJson = JSONObject().apply {
@@ -4312,8 +4324,12 @@ class OnlineStreamRepository(
             preferredTrack: TrackEntity? = null
         ): List<TrackEntity> {
             val out = mutableListOf<TrackEntity>()
-            val seenIds = HashSet<String>()
-            val seenIdentityKeys = HashSet<String>()
+            val outNormTitles = ArrayList<String>(tracks.size)
+            val seenIds = HashSet<String>(tracks.size * 2)
+            val seenIdentityKeys = HashSet<String>(tracks.size * 2)
+            val preferredNormTitle = preferredTrack?.let {
+                normalizeTitleForDuplicate(MetadataParser.parse(it).trueTitle)
+            }
             if (preferredTrack != null) {
                 seenIds.add(preferredTrack.stableId)
                 trueIdentityKeyOrNull(preferredTrack)?.let { seenIdentityKeys.add(it) }
@@ -4324,15 +4340,28 @@ class OnlineStreamRepository(
                 ) {
                     if (out.none { it.stableId == track.stableId || it.uriString == track.uriString }) {
                         out.add(track)
+                        outNormTitles.add(preferredNormTitle.orEmpty())
                     }
                     continue
                 }
-                if (preferredTrack != null && isSameCoreSong(preferredTrack, track)) continue
                 if (!seenIds.add(track.stableId)) continue
-                val key = trueIdentityKeyOrNull(track)
+                val parsed = MetadataParser.parse(track)
+                val normTitle = normalizeTitleForDuplicate(parsed.trueTitle)
+                val normArtist = MetadataParser.normalize(parsed.trueArtist)
+                val key = if (normArtist.isNotBlank() && normTitle.isNotBlank()) "${normArtist}_${normTitle}" else null
+                if (preferredTrack != null &&
+                    !preferredNormTitle.isNullOrBlank() &&
+                    normTitle == preferredNormTitle &&
+                    isDistinctiveSongTitle(normTitle)
+                ) {
+                    continue
+                }
+                if (preferredTrack != null && isSameCoreSong(preferredTrack, track)) continue
                 if (key != null && !seenIdentityKeys.add(key)) continue
+                if (normTitle.isNotBlank() && isDistinctiveSongTitle(normTitle) && normTitle in outNormTitles) continue
                 if (out.any { isSameCoreSong(it, track) }) continue
                 out.add(track)
+                outNormTitles.add(normTitle)
             }
             return out
         }

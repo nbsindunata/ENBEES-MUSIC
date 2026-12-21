@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -33,21 +34,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 class YouTubeWebViewExtractor(private val context: Context) {
 
     fun isExtractionAvailable(): Boolean {
-        return !rendererCrashed.get() && !isUnsupportedRendererEnvironment()
+        return !rendererCrashed.get() && !slowInitDisabled.get() && !isUnsupportedRendererEnvironment()
     }
 
     fun getYouTubeCookies(): String? {
         if (!isExtractionAvailable()) return null
+        cachedCookies?.let { return it }
         return runCatching {
             CookieManager.getInstance().getCookie("https://www.youtube.com")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
-        }.getOrNull()
+        }.getOrNull()?.also { cachedCookies = it }
     }
 
     suspend fun extractAudioStream(
         videoId: String,
-        timeoutMs: Long = 8500L
+        timeoutMs: Long = 5_000L
     ): ExtractedYouTubeAudio? {
         val cleanId = videoId.trim()
         if (cleanId.isBlank() || !isExtractionAvailable()) return null
@@ -56,12 +58,24 @@ class YouTubeWebViewExtractor(private val context: Context) {
         var webView: WebView? = null
 
         try {
-            withContext(Dispatchers.Main.immediate) {
-                if (isExtractionAvailable()) {
+            val initSucceeded = withTimeoutOrNull(2_500L) {
+                withContext(Dispatchers.Main) {
+                    if (!isExtractionAvailable()) {
+                        result.complete(null)
+                        return@withContext false
+                    }
+                    val startMs = SystemClock.elapsedRealtime()
                     webView = createAndLoadExtractorWebView(cleanId, result)
-                } else {
-                    result.complete(null)
+                    val initElapsedMs = SystemClock.elapsedRealtime() - startMs
+                    if (initElapsedMs > MAX_ALLOWED_INIT_MS) {
+                        slowInitDisabled.set(true)
+                    }
+                    true
                 }
+            } ?: false
+            if (!initSucceeded) {
+                slowInitDisabled.set(true)
+                return null
             }
             return withTimeoutOrNull(timeoutMs) {
                 result.await()
@@ -69,13 +83,11 @@ class YouTubeWebViewExtractor(private val context: Context) {
         } catch (_: Throwable) {
             return null
         } finally {
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
+            withContext(NonCancellable + Dispatchers.Main) {
                 runCatching {
                     webView?.apply {
                         webViewClient = WebViewClient()
                         stopLoading()
-                        loadUrl("about:blank")
-                        clearHistory()
                         removeAllViews()
                         destroy()
                     }
@@ -98,11 +110,13 @@ class YouTubeWebViewExtractor(private val context: Context) {
         }
         wv.layout(0, 0, 360, 640)
 
-        runCatching {
+        val initialCookies = runCatching {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(wv, true)
-        }
+            cookieManager.getCookie("https://www.youtube.com")?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        cachedCookies = initialCookies
 
         wv.settings.apply {
             javaScriptEnabled = true
@@ -145,7 +159,7 @@ class YouTubeWebViewExtractor(private val context: Context) {
 
                 val cleanUrl = stripTransientRangeParams(url)
                 val reqUa = request.requestHeaders["User-Agent"]?.takeIf { it.isNotBlank() } ?: effectiveUa
-                val cookies = getYouTubeCookies()
+                val cookies = cachedCookies
                 val isOpus = url.contains("audio%2Fwebm", ignoreCase = true) ||
                     url.contains("audio/webm", ignoreCase = true) ||
                     url.contains("itag=251", ignoreCase = true) ||
@@ -240,7 +254,10 @@ class YouTubeWebViewExtractor(private val context: Context) {
             """\.(?:png|jpe?g|webp|gif|ico|svg|woff2?|ttf|otf)(?:\?|$)""",
             RegexOption.IGNORE_CASE
         )
+        private const val MAX_ALLOWED_INIT_MS = 1_500L
         internal val rendererCrashed = AtomicBoolean(false)
+        internal val slowInitDisabled = AtomicBoolean(false)
+        @Volatile private var cachedCookies: String? = null
 
         internal fun isUnsupportedRendererEnvironment(
             fingerprint: String? = Build.FINGERPRINT,

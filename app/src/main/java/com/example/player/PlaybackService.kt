@@ -303,6 +303,7 @@ class PlaybackService : MediaSessionService() {
 
         fun publishRealTrackFormat(p: ExoPlayer) {
             val fmt = p.audioFormat
+            val mime = fmt?.sampleMimeType
             val mediaUri = p.currentMediaItem?.localConfiguration?.uri?.toString()
                 ?: p.currentMediaItem?.requestMetadata?.mediaUri?.toString()
                 ?: p.currentMediaItem?.mediaId
@@ -311,17 +312,26 @@ class PlaybackService : MediaSessionService() {
                 ?.substringAfterLast('.', missingDelimiterValue = "")
                 ?.lowercase()
                 ?.takeIf { it.isNotBlank() && it.length <= 8 }
-            AudioEngineBridge.updateSourceTrackFormat(
-                ActiveTrackAudioFormat(
-                    sampleMimeType = fmt?.sampleMimeType,
-                    sampleRateHz = fmt?.sampleRate ?: -1,
-                    channelCount = fmt?.channelCount ?: -1,
-                    pcmEncoding = fmt?.pcmEncoding ?: -1,
-                    bitrateBps = fmt?.bitrate ?: -1,
-                    containerExtension = ext,
-                    decoderName = fmt?.sampleMimeType?.let { AudioOutputHelper.resolveDecoderName(it) }
-                )
+            val cachedDecoder = mime?.let { AudioOutputHelper.peekCachedDecoderName(it) }
+            val formatSnapshot = ActiveTrackAudioFormat(
+                sampleMimeType = mime,
+                sampleRateHz = fmt?.sampleRate ?: -1,
+                channelCount = fmt?.channelCount ?: -1,
+                pcmEncoding = fmt?.pcmEncoding ?: -1,
+                bitrateBps = fmt?.bitrate ?: -1,
+                containerExtension = ext,
+                decoderName = cachedDecoder
             )
+            AudioEngineBridge.updateSourceTrackFormat(formatSnapshot)
+            if (!mime.isNullOrBlank() && cachedDecoder == null) {
+                serviceScope.launch(Dispatchers.Default) {
+                    val resolved = AudioOutputHelper.resolveDecoderName(mime)
+                    val current = AudioEngineBridge.activeTrackAudioFormat.value
+                    if (current.sampleMimeType == mime && current.decoderName == null) {
+                        AudioEngineBridge.updateSourceTrackFormat(current.copy(decoderName = resolved))
+                    }
+                }
+            }
         }
 
         player.addListener(object : Player.Listener {

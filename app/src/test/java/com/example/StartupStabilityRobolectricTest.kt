@@ -82,4 +82,36 @@ class StartupStabilityRobolectricTest {
         serviceController.destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }
+
+    @Test
+    fun audioOutputHelper_resolveDecoderName_handlesMimeTypesAndCaches() {
+        val opusFirst = com.example.player.AudioOutputHelper.resolveDecoderName("audio/opus")
+        val webmSecond = com.example.player.AudioOutputHelper.resolveDecoderName("audio/webm")
+        val cachedOpus = com.example.player.AudioOutputHelper.peekCachedDecoderName("OPUS")
+        org.junit.Assert.assertTrue(opusFirst.isNotBlank())
+        assertEquals(opusFirst, webmSecond)
+        assertEquals(opusFirst, cachedOpus)
+    }
+
+    @Test
+    fun selfHealingEngine_prefersCrossPlatformMatchBeforeWebView() {
+        val engine = com.example.data.online.YouTubeSelfHealingEngine()
+        val phases = engine.rankedTopLevelPhases()
+        val crossIdx = phases.indexOf(com.example.data.online.YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH)
+        val webViewIdx = phases.indexOf(com.example.data.online.YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR)
+        org.junit.Assert.assertTrue(crossIdx in 0 until webViewIdx)
+    }
+
+    @Test
+    fun webViewExtractor_tripSlowInitCircuitBreaker_disablesExtraction() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prev = com.example.data.online.YouTubeWebViewExtractor.slowInitDisabled.get()
+        try {
+            com.example.data.online.YouTubeWebViewExtractor.slowInitDisabled.set(true)
+            val extractor = com.example.data.online.YouTubeWebViewExtractor(context)
+            org.junit.Assert.assertFalse(extractor.isExtractionAvailable())
+        } finally {
+            com.example.data.online.YouTubeWebViewExtractor.slowInitDisabled.set(prev)
+        }
+    }
 }

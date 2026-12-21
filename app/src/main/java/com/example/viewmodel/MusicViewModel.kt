@@ -404,6 +404,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var onlineSearchJob: Job? = null
     private var onlineSuggestJob: Job? = null
     private var preResolveQueueJob: Job? = null
+    private var resolveOnlineTrackJob: Job? = null
     private var sameGenreQueueFillJob: Job? = null
 
     private val _snoozedThresholdMs = MutableStateFlow(0L)
@@ -1949,19 +1950,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         clearCustomPlaylistContext: Boolean = true,
         onReadyToPlay: () -> Unit = {}
     ) {
-        if (_resolvingOnlineTrackUri.value != null) return
+        val requestUri = track.uriString
+        if (_resolvingOnlineTrackUri.value == requestUri && resolveOnlineTrackJob?.isActive == true) return
+        resolveOnlineTrackJob?.cancel()
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null
         resetSmartShuffleSession()
-        val dedupedQueue = OnlineStreamRepository.deduplicateCrossPlatformForQueue(
-            tracks = queue,
-            preferredTrack = track
-        ).ifEmpty { listOf(track) }
-        setSmartShuffleSeedAnchor(track, dedupedQueue)
-        viewModelScope.launch(Dispatchers.Main) {
-            if (track.isOnlineStream) {
-                _resolvingOnlineTrackUri.value = track.uriString
-            }
+        if (track.isOnlineStream) {
+            _resolvingOnlineTrackUri.value = requestUri
+        }
+        resolveOnlineTrackJob = viewModelScope.launch(Dispatchers.Main) {
             try {
+                val dedupedQueue = withContext(Dispatchers.Default) {
+                    OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+                        tracks = queue,
+                        preferredTrack = track
+                    ).ifEmpty { listOf(track) }
+                }
+                setSmartShuffleSeedAnchor(track, dedupedQueue)
+
                 val result = withContext(Dispatchers.IO) {
                     try {
                         onlineStreamRepository.resolvePlayableQueue(track, dedupedQueue)
@@ -1979,7 +1985,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             val favIds = favoriteStableIds.value
                             val syncedTrack = resolvedTrack.withSyncedFavorite(favIds)
                             val syncedQueue = resolvedQueue.map { it.withSyncedFavorite(favIds) }
-                            startControllerQueue(syncedTrack, syncedQueue)
+                            startControllerQueue(syncedTrack, syncedQueue, alreadyDeduped = true)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
                             if (dedupedQueue.size < 10) {
@@ -2007,6 +2013,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                         minAhead = 10,
                                         targetTotalAhead = 14
                                     )
+                                } catch (ce: CancellationException) {
+                                    throw ce
                                 } catch (e: Throwable) {
                                     Log.w(TAG, "Pre-resolve upcoming failed: ${e.message}")
                                 }
@@ -2028,7 +2036,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 Log.e(TAG, "Unexpected error in playOnlineTrack: ${t.message}", t)
                 showErrorWithToast(t.localizedMessage ?: "Network issue while loading stream.")
             } finally {
-                _resolvingOnlineTrackUri.value = null
+                if (_resolvingOnlineTrackUri.value == requestUri) {
+                    _resolvingOnlineTrackUri.value = null
+                }
             }
         }
     }
@@ -2173,7 +2183,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         startControllerQueue(track, queue)
     }
 
-    private fun startControllerQueue(track: TrackEntity, queue: List<TrackEntity>) {
+    private fun startControllerQueue(
+        track: TrackEntity,
+        queue: List<TrackEntity>,
+        alreadyDeduped: Boolean = false
+    ) {
         try {
             recordSessionPlayedTrack(track)
             lastPrefetchedForTrackId = null
@@ -2183,7 +2197,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 listOf(track)
             }
             val hasAnyOnline = track.isOnlineStream || rawList.any { it.isOnlineStream }
-            val list = if (hasAnyOnline) {
+            val list = if (hasAnyOnline && !alreadyDeduped) {
                 OnlineStreamRepository.deduplicateCrossPlatformForQueue(
                     tracks = rawList,
                     preferredTrack = track
@@ -2200,7 +2214,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 tracks = list,
                 startIndex = idx,
                 smartRecommendedIds = emptySet(),
-                shuffleMode = activeMode.toPlayerOption()
+                shuffleMode = activeMode.toPlayerOption(),
+                skipFuzzyDedup = alreadyDeduped
             )
             if (activeMode == PlaybackShuffleMode.SMART_SHUFFLE) {
                 populateSmartShuffle3to1Queue(

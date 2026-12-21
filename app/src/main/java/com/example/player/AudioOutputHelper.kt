@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 enum class AudioOutputCategory {
@@ -286,8 +287,22 @@ class AudioOutputHelper(private val context: Context) {
             return AudioOutputCategory.HEADPHONES
         }
 
-        fun resolveDecoderName(formatLabel: String): String {
-            val mime = when (formatLabel.uppercase(Locale.US)) {
+        private val decoderNameCache = ConcurrentHashMap<String, String>()
+
+        private fun normalizeToAudioMime(formatOrMime: String): String {
+            val trimmed = formatOrMime.trim()
+            val lower = trimmed.lowercase(Locale.US)
+            if (lower.startsWith("audio/")) {
+                return when (lower) {
+                    "audio/mp4", "audio/m4a", "audio/aac" -> "audio/mp4a-latm"
+                    "audio/x-flac" -> "audio/flac"
+                    "audio/x-wav", "audio/wav" -> "audio/raw"
+                    "audio/ogg" -> "audio/vorbis"
+                    "audio/webm" -> "audio/opus"
+                    else -> lower
+                }
+            }
+            return when (trimmed.uppercase(Locale.US)) {
                 "FLAC" -> "audio/flac"
                 "OPUS" -> "audio/opus"
                 "MP3" -> "audio/mpeg"
@@ -298,13 +313,26 @@ class AudioOutputHelper(private val context: Context) {
                 "DSD", "DSF" -> "audio/dsd"
                 else -> "audio/mpeg"
             }
-            return runCatching {
+        }
+
+        fun peekCachedDecoderName(formatOrMime: String): String? {
+            if (formatOrMime.isBlank()) return null
+            return decoderNameCache[normalizeToAudioMime(formatOrMime)]
+        }
+
+        fun resolveDecoderName(formatLabel: String): String {
+            val mime = normalizeToAudioMime(formatLabel)
+            decoderNameCache[mime]?.let { return it }
+            val fallbackLabel = formatLabel.substringAfterLast('/').lowercase(Locale.US).ifBlank { "audio" }
+            val resolved = runCatching {
                 val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 val match = codecs.firstOrNull { info ->
                     !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
                 }
-                match?.name ?: "c2.android.${formatLabel.lowercase(Locale.US)}.decoder"
-            }.getOrDefault("c2.android.${formatLabel.lowercase(Locale.US)}.decoder")
+                match?.name ?: "c2.android.$fallbackLabel.decoder"
+            }.getOrDefault("c2.android.$fallbackLabel.decoder")
+            decoderNameCache[mime] = resolved
+            return resolved
         }
     }
 }

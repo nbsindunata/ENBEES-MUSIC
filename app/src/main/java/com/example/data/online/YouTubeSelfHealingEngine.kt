@@ -221,8 +221,8 @@ class YouTubeSelfHealingEngine(
             YouTubeResolutionStrategy.INNERTUBE_CREATOR -> 0.65
             YouTubeResolutionStrategy.INNERTUBE_MWEB -> 0.62
             YouTubeResolutionStrategy.INNERTUBE_WEB -> 0.60
-            YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR -> 0.56
-            YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH -> 0.52
+            YouTubeResolutionStrategy.CROSS_PLATFORM_MATCH -> 0.56
+            YouTubeResolutionStrategy.WEBVIEW_EXTRACTOR -> 0.48
         }
         val posteriorRate = (s + prior * 4.0) / (total + 4.0)
         val latencyPenalty = (m.avgLatencyMs / 2500.0).coerceIn(0.0, 0.35)
