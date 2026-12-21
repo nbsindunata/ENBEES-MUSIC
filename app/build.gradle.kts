@@ -64,6 +64,21 @@ android {
     compose = true
     buildConfig = true
   }
+  val sdkRootPath = System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")
+  val hasSdkNdkAndCmake = sdkRootPath?.let { root ->
+    val ndkDir = file("$root/ndk")
+    val cmakeDir = file("$root/cmake")
+    ndkDir.exists() && (ndkDir.listFiles()?.isNotEmpty() == true) &&
+      cmakeDir.exists() && (cmakeDir.listFiles()?.isNotEmpty() == true)
+  } ?: false
+  val forceNativeUsb = project.findProperty("enbeesEnableNativeUsb")?.toString()?.toBoolean() == true
+  if (hasSdkNdkAndCmake || forceNativeUsb) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+      }
+    }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false

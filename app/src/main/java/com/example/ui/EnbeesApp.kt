@@ -239,6 +239,8 @@ fun EnbeesApp(
             val isTranslatingLyrics by viewModel.isTranslatingLyrics.collectAsStateWithLifecycle()
             val showTranslatedLyrics by viewModel.showTranslatedLyrics.collectAsStateWithLifecycle()
             val audioOutputState by viewModel.audioOutputState.collectAsStateWithLifecycle()
+            val usbBitPerfectState by viewModel.usbBitPerfectState.collectAsStateWithLifecycle()
+            val activeTrackAudioFormat by viewModel.activeTrackAudioFormat.collectAsStateWithLifecycle()
             val isOptimizingPowerAi by viewModel.isOptimizingPowerAi.collectAsStateWithLifecycle()
             val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
             val showReminderDialog by viewModel.showReminderDialog.collectAsStateWithLifecycle()
@@ -734,7 +736,9 @@ fun EnbeesApp(
                         onSelectAudioOutputDriver = viewModel::setAudioOutputDriver,
                         onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
                         onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
-                        activeRadioGenreLabel = activeRadioGenreLabel
+                        activeRadioGenreLabel = activeRadioGenreLabel,
+                        usbBitPerfectState = usbBitPerfectState,
+                        activeTrackAudioFormat = activeTrackAudioFormat
                     )
                 }
             }

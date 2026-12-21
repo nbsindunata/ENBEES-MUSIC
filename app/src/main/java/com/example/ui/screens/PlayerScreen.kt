@@ -79,6 +79,9 @@ import com.example.viewmodel.PlaybackRepeatMode
 import com.example.viewmodel.PlaybackShuffleMode
 import com.example.viewmodel.PlayerUiState
 
+internal val LocalPlayerQualityBadgeInfo = androidx.compose.runtime.compositionLocalOf<com.example.ui.components.AudioQualityBadgeInfo?> { null }
+internal val LocalPlayerBitPerfectActive = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 fun PlayerScreen(
     playbackState: PlayerUiState,
@@ -131,7 +134,9 @@ fun PlayerScreen(
     onSelectAudioOutputDriver: (String) -> Unit = {},
     onSelectOutputSampleRateMode: (String) -> Unit = {},
     onToggleFloat32Pcm: (Boolean) -> Unit = {},
-    activeRadioGenreLabel: String = ""
+    activeRadioGenreLabel: String = "",
+    usbBitPerfectState: com.example.player.usb.UsbBitPerfectState = com.example.player.usb.UsbBitPerfectState(),
+    activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat()
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -150,6 +155,9 @@ fun PlayerScreen(
     val strings = LocalAppStrings.current
     val palette = rememberPlayerAtmospherePalette(track)
     val selectedLayout = remember(playerLayoutStyle) { PlayerLayoutStyle.fromKey(playerLayoutStyle) }
+    val qualityBadgeInfo = remember(track.uriString, track.formatLabel, track.bitDepth, track.sampleRateHz, track.isLossless, activeTrackAudioFormat) {
+        com.example.ui.components.classifyTrackAudioQuality(track, activeTrackAudioFormat)
+    }
 
     var showLyricsMode by remember { mutableStateOf(false) }
     var showManualLyricsDialog by remember { mutableStateOf(false) }
@@ -227,6 +235,10 @@ fun PlayerScreen(
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalPlayerQualityBadgeInfo provides qualityBadgeInfo,
+            LocalPlayerBitPerfectActive provides usbBitPerfectState.isBitPerfectActive
+        ) {
         AnimatedContent(
             targetState = showLyricsMode to selectedLayout,
             transitionSpec = {
@@ -483,6 +495,7 @@ fun PlayerScreen(
                 }
             }
         }
+        }
     }
 
     if (showLyricsToolsSheet) {
@@ -542,7 +555,9 @@ fun PlayerScreen(
             onSelectDriver = onSelectAudioOutputDriver,
             onSelectSampleRateMode = onSelectOutputSampleRateMode,
             onToggleFloat32Pcm = onToggleFloat32Pcm,
-            onDismiss = { showAudioPipelineSheet = false }
+            onDismiss = { showAudioPipelineSheet = false },
+            usbBitPerfectState = usbBitPerfectState,
+            activeTrackAudioFormat = activeTrackAudioFormat
         )
     }
 
@@ -760,13 +775,30 @@ private fun TurntablePlayerLayout(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = track.displayArtist(),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                    color = palette.onSurfaceMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val badgeInfo = LocalPlayerQualityBadgeInfo.current
+                val isUsbDirectActive = LocalPlayerBitPerfectActive.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = track.displayArtist(),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                        color = palette.onSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (badgeInfo != null) {
+                        com.example.ui.components.AudioQualityBadge(
+                            tier = badgeInfo.tier,
+                            isBitPerfectActive = isUsbDirectActive,
+                            formatLabel = badgeInfo.formatLabel,
+                            onClick = onOpenPipeline
+                        )
+                    }
+                }
                 Text(
                     text = contextSubtitle,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
@@ -1047,30 +1079,47 @@ internal fun PlayerBottomDeck(
             .padding(top = 4.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Centered tappable audio spec line opening the Audiophile Audio Pipeline inspector
+        // Centered tappable audio spec line + classic Hi-Res/Lossless/format badge opening Audio Pipeline
+        val bottomBadgeInfo = LocalPlayerQualityBadgeInfo.current
+        val bottomUsbDirect = LocalPlayerBitPerfectActive.current
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onOpenPipeline)
-                .testTag("audio_pipeline_spec_badge")
-                .padding(horizontal = 10.dp, vertical = 3.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
-            Icon(
-                imageVector = EnbeesIcons.Pipeline,
-                contentDescription = "Audio Pipeline",
-                tint = palette.accentSoft.copy(alpha = 0.85f),
-                modifier = Modifier.size(13.dp)
-            )
-            Text(
-                text = audioSpecLine,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                color = palette.onSurfaceMuted.copy(alpha = 0.84f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenPipeline)
+                    .testTag("audio_pipeline_spec_badge")
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = EnbeesIcons.Pipeline,
+                    contentDescription = "Audio Pipeline",
+                    tint = palette.accentSoft.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = audioSpecLine,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = palette.onSurfaceMuted.copy(alpha = 0.84f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+            if (bottomBadgeInfo != null) {
+                com.example.ui.components.AudioQualityBadge(
+                    tier = bottomBadgeInfo.tier,
+                    isBitPerfectActive = bottomUsbDirect,
+                    formatLabel = bottomBadgeInfo.formatLabel,
+                    onClick = onOpenPipeline
+                )
+            }
         }
 
         // Slim pill seekbar with elapsed / total clocks

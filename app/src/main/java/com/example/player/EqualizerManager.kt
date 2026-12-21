@@ -82,6 +82,13 @@ class EqualizerManager(
                 }
             }
         }
+        scope.launch(audioFxDispatcher) {
+            AudioEngineBridge.forceBypassDspForUsbExclusive.collect {
+                synchronized(fxLock) {
+                    applyHardwareEffectsLocked()
+                }
+            }
+        }
     }
 
     private suspend fun ensureDefaultPresetsPresent() {
@@ -309,7 +316,9 @@ class EqualizerManager(
 
     private fun applyHardwareEffectsLocked() {
         val current = _state.value
-        val active = current.isEnabled && !current.bitPerfectMode
+        val usbExclusiveBypass = AudioEngineBridge.forceBypassDspForUsbExclusive.value
+        val active = current.isEnabled && !current.bitPerfectMode && !usbExclusiveBypass
+        var bypassVerified = true
 
         runCatching {
             equalizer?.let { eq ->
@@ -324,6 +333,7 @@ class EqualizerManager(
                         }
                     }
                 }
+                if (usbExclusiveBypass && eq.enabled) bypassVerified = false
             }
         }
 
@@ -333,6 +343,7 @@ class EqualizerManager(
                 if (bb.strengthSupported && active) {
                     bb.setStrength(current.bassBoostStrength.coerceIn(0, 1000).toShort())
                 }
+                if (usbExclusiveBypass && bb.enabled) bypassVerified = false
             }
         }
 
@@ -342,20 +353,24 @@ class EqualizerManager(
                 if (virt.strengthSupported && active) {
                     virt.setStrength(current.virtualizerStrength.coerceIn(0, 1000).toShort())
                 }
+                if (usbExclusiveBypass && virt.enabled) bypassVerified = false
             }
         }
 
         runCatching {
             loudnessEnhancer?.let { le ->
                 val baseMb = if (active) (current.preAmpDb * 100f).roundToInt().coerceIn(0, 900) else 0
-                val carBoostMb = if (current.carAudioBoostEnabled) CAR_AUDIO_BOOST_MB else 0
+                val carBoostMb = if (!usbExclusiveBypass && current.carAudioBoostEnabled) CAR_AUDIO_BOOST_MB else 0
                 val targetMb = (baseMb + carBoostMb).coerceIn(0, 950)
                 le.enabled = targetMb > 0
                 if (targetMb > 0) {
                     le.setTargetGain(targetMb)
                 }
+                if (usbExclusiveBypass && le.enabled) bypassVerified = false
             }
         }
+
+        AudioEngineBridge.updateDspBypassVerified(if (usbExclusiveBypass) bypassVerified else true)
     }
 
     fun setCarAudioBoostEnabled(enabled: Boolean) {

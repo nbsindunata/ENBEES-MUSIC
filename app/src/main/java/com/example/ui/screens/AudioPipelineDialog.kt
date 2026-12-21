@@ -57,6 +57,10 @@ import com.example.data.local.TrackEntity
 import com.example.player.AudioOutputCategory
 import com.example.player.AudioOutputHelper
 import com.example.player.AudioOutputState
+import com.example.player.usb.ActiveTrackAudioFormat
+import com.example.player.usb.UsbBitPerfectState
+import com.example.player.usb.UsbBitPerfectStatus
+import com.example.player.usb.formatUsbBitPerfectStatusLabel
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.formatSampleRateKhz
 import com.example.ui.i18n.LocalAppStrings
@@ -114,7 +118,8 @@ fun outputCategoryBadgeLabel(category: AudioOutputCategory, isIndonesian: Boolea
 fun computeFidelityScore(
     track: TrackEntity,
     equalizerState: EqUiState,
-    audioOutputState: AudioOutputState
+    audioOutputState: AudioOutputState,
+    usbBitPerfectState: UsbBitPerfectState = UsbBitPerfectState()
 ): Pair<Int, String> {
     var score = when {
         track.isLossless && track.bitDepth >= 24 && track.sampleRateHz >= 88_200 -> 96
@@ -124,7 +129,8 @@ fun computeFidelityScore(
         track.bitrateKbps >= 128 -> 66
         else -> 58
     }
-    if (equalizerState.bitPerfectMode) score += 4
+    if (usbBitPerfectState.isBitPerfectActive) score += 4
+    else if (equalizerState.bitPerfectMode && !equalizerState.carAudioBoostEnabled) score += 2
     if (audioOutputState.category == AudioOutputCategory.USB_DAC) score += 4
     if (audioOutputState.category == AudioOutputCategory.HEADPHONES && audioOutputState.isWired) score += 2
     if (audioOutputState.category == AudioOutputCategory.PHONE && track.isLossless) score -= 6
@@ -141,7 +147,7 @@ fun computeFidelityScore(
 
 /**
  * Audiophile Audio Pipeline inspector modal (inspired by Rechord Audio Pipeline + Poweramp USB DAC settings).
- * Shows real track metadata, PCM data rate, live MediaCodec decoder lookup, DSP/resampler state,
+ * Shows real track metadata, PCM data rate, live MediaCodec decoder lookup, honest USB Bit-Perfect status,
  * real active AudioDeviceInfo hardware capabilities, and selectable output driver / sample-rate preferences.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -156,28 +162,77 @@ fun AudioPipelineInspectorSheet(
     onSelectDriver: (String) -> Unit,
     onSelectSampleRateMode: (String) -> Unit,
     onToggleFloat32Pcm: (Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    usbBitPerfectState: UsbBitPerfectState = UsbBitPerfectState(),
+    activeTrackAudioFormat: ActiveTrackAudioFormat = ActiveTrackAudioFormat()
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     val isIndonesian = strings.close.equals("Tutup", ignoreCase = true)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val (fidelityScore, fidelityLabel) = remember(track.uriString, equalizerState.bitPerfectMode, audioOutputState.category) {
-        computeFidelityScore(track, equalizerState, audioOutputState)
+    val (fidelityScore, fidelityLabel) = remember(
+        track.uriString,
+        equalizerState.bitPerfectMode,
+        equalizerState.carAudioBoostEnabled,
+        audioOutputState.category,
+        usbBitPerfectState.status
+    ) {
+        computeFidelityScore(track, equalizerState, audioOutputState, usbBitPerfectState)
     }
     val animatedScore by animateFloatAsState(
         targetValue = fidelityScore / 100f,
         animationSpec = tween(750),
         label = "fidelity_gauge"
     )
-    val decoderName = remember(track.formatLabel) {
-        AudioOutputHelper.resolveDecoderName(track.formatLabel)
+    val decoderName = remember(track.formatLabel, activeTrackAudioFormat.decoderName) {
+        activeTrackAudioFormat.decoderName?.takeIf { it.isNotBlank() }
+            ?: AudioOutputHelper.resolveDecoderName(track.formatLabel)
     }
     val selectedDriver = AudioDriverOption.fromKey(selectedDriverKey)
-    val effectiveBitDepth = if (track.bitDepth > 0) track.bitDepth else if (track.isLossless) 16 else 16
-    val pcmDataRateKbps = (track.sampleRateHz.coerceAtLeast(44_100).toLong() * effectiveBitDepth * 2L) / 1000L
-    val sampleRateDisplay = formatSampleRateKhz(track.sampleRateHz.coerceAtLeast(44_100))
+    val effectiveSampleRateHz = activeTrackAudioFormat.sampleRateHz.takeIf { it > 0 }
+        ?: track.sampleRateHz.coerceAtLeast(44_100)
+    val effectiveBitDepth = usbBitPerfectState.lockedBitDepth.takeIf { it > 0 }
+        ?: if (track.bitDepth > 0) track.bitDepth else 16
+    val pcmDataRateKbps = (effectiveSampleRateHz.toLong() * effectiveBitDepth * 2L) / 1000L
+    val sampleRateDisplay = formatSampleRateKhz(effectiveSampleRateHz)
+    val lockedRateDisplay = usbBitPerfectState.lockedSampleRateHz.takeIf { it > 0 }?.let {
+        formatSampleRateKhz(it)
+    }
+    val honestStatusLabel = formatUsbBitPerfectStatusLabel(
+        status = usbBitPerfectState.status,
+        activeDriverLabel = selectedDriver.label,
+        isIndonesian = isIndonesian
+    )
+    val processingDisplay = when (usbBitPerfectState.status) {
+        UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL,
+        UsbBitPerfectStatus.ACTIVE_USB_USERSPACE -> {
+            val fmtSuffix = buildString {
+                if (lockedRateDisplay != null) append(" • $lockedRateDisplay")
+                if (usbBitPerfectState.lockedBitDepth > 0) append(" / ${usbBitPerfectState.lockedBitDepth}-bit")
+            }
+            "$honestStatusLabel$fmtSuffix"
+        }
+        UsbBitPerfectStatus.WAITING_USB_PERMISSION,
+        UsbBitPerfectStatus.BLOCKED_BY_DSP,
+        UsbBitPerfectStatus.FALLBACK_AUDIOFLINGER -> honestStatusLabel
+        UsbBitPerfectStatus.INACTIVE -> {
+            when {
+                equalizerState.carAudioBoostEnabled ->
+                    if (isIndonesian) "Diproses DSP (Car Audio Boost aktif)" else "Processed by DSP (Car Audio Boost on)"
+                equalizerState.bitPerfectMode ->
+                    if (isIndonesian) "EQ Bypass • Jalur ${selectedDriver.label}" else "EQ Bypass • ${selectedDriver.label} path"
+                else -> "EQ: ${equalizerState.activePresetName}"
+            }
+        }
+    }
+    val carBoostDisplay = when {
+        usbBitPerfectState.isBitPerfectActive ||
+            (selectedDriver == AudioDriverOption.USB_EXCLUSIVE && audioOutputState.category == AudioOutputCategory.USB_DAC) ->
+            if (isIndonesian) "Nonaktif (Dikunci oleh Eksklusif USB)" else "Disabled (Locked by USB Exclusive)"
+        equalizerState.carAudioBoostEnabled -> if (isIndonesian) "Aktif (+Preamp)" else "Active (+Preamp)"
+        else -> if (isIndonesian) "Nonaktif" else "Off"
+    }
     val routeBadge = outputCategoryBadgeLabel(audioOutputState.category, isIndonesian)
     val routeIcon = outputCategoryIcon(audioOutputState.category)
     val targetRateLabel = OUTPUT_SAMPLE_RATE_OPTIONS.firstOrNull { it.first == selectedSampleRateMode }?.second ?: "Otomatis"
@@ -302,18 +357,18 @@ fun AudioPipelineInspectorSheet(
 
                     Text(
                         text = buildString {
-                            append(if (equalizerState.bitPerfectMode) "Bit-Perfect Mode" else "DSP ${equalizerState.activePresetName}")
-                            append(" • ")
-                            append(
-                                if (selectedDriver == AudioDriverOption.USB_EXCLUSIVE) {
-                                    if (isIndonesian) "Mode USB DAC (dikelola Android Media3)" else "USB DAC mode (Android Media3 stack)"
-                                } else {
-                                    if (isIndonesian) "Dikelola Android (${selectedDriver.label})" else "Handled by Android (${selectedDriver.label})"
+                            append(honestStatusLabel)
+                            if (lockedRateDisplay != null && usbBitPerfectState.isBitPerfectActive) {
+                                append(" • $lockedRateDisplay")
+                                if (usbBitPerfectState.lockedBitDepth > 0) {
+                                    append(" / ${usbBitPerfectState.lockedBitDepth}-bit")
                                 }
-                            )
+                            } else if (!usbBitPerfectState.dacName.isNullOrBlank() && selectedDriver == AudioDriverOption.USB_EXCLUSIVE) {
+                                append(" • ${usbBitPerfectState.dacName}")
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (usbBitPerfectState.isBitPerfectActive) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -351,9 +406,9 @@ fun AudioPipelineInspectorSheet(
                     showTopLine = true,
                     showBottomLine = true,
                     lines = listOf(
-                        "Target Rate" to targetRateLabel,
-                        "Processing" to if (equalizerState.bitPerfectMode) "Bypass (Bit-Perfect)" else "EQ: ${equalizerState.activePresetName}",
-                        "Car Audio Boost" to if (equalizerState.carAudioBoostEnabled) "Aktif (+Preamp)" else "Nonaktif"
+                        "Target Rate" to (lockedRateDisplay ?: targetRateLabel),
+                        "Processing" to processingDisplay,
+                        "Car Audio Boost" to carBoostDisplay
                     )
                 )
                 PipelineStageNode(
@@ -362,8 +417,14 @@ fun AudioPipelineInspectorSheet(
                     showTopLine = true,
                     showBottomLine = false,
                     lines = buildList {
-                        add("Device" to audioOutputState.deviceLabel)
-                        add("Driver" to selectedDriver.label)
+                        add("Device" to (usbBitPerfectState.dacName?.takeIf { it.isNotBlank() } ?: audioOutputState.deviceLabel))
+                        add("Driver" to honestStatusLabel)
+                        if (lockedRateDisplay != null && usbBitPerfectState.isBitPerfectActive) {
+                            add("Locked Rate" to lockedRateDisplay)
+                        }
+                        if (usbBitPerfectState.lockedBitDepth > 0 && usbBitPerfectState.isBitPerfectActive) {
+                            add("Bit Depth Aktif" to "${usbBitPerfectState.lockedBitDepth}-bit (${usbBitPerfectState.lockedEncodingLabel ?: "PCM"})")
+                        }
                         if (audioOutputState.supportedSampleRatesHz.isNotEmpty()) {
                             add(
                                 "Supported Rates" to audioOutputState.supportedSampleRatesHz
@@ -497,10 +558,32 @@ fun AudioPipelineInspectorSheet(
             }
 
             Text(
-                text = if (isIndonesian) {
-                    "Catatan: Preferensi driver dan sample rate diteruskan sebagai profil audiophile aplikasi; pada perangkat Android non-root, laju sampel akhir perangkat tetap ditentukan oleh HAL/DAC sistem."
-                } else {
-                    "Note: Driver and sample-rate preferences configure Enbees' audiophile profile; final hardware clock negotiation on non-root Android is handled by the system HAL/DAC."
+                text = when (usbBitPerfectState.status) {
+                    UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL -> if (isIndonesian) {
+                        "Jalur langsung aktif melalui Android 14+ AudioMixerAttributes (MIXER_BEHAVIOR_BIT_PERFECT). Volume & DSP dikunci agar sinyal tetap murni."
+                    } else {
+                        "Direct path active via Android 14+ AudioMixerAttributes (MIXER_BEHAVIOR_BIT_PERFECT). Volume & DSP are locked for pure output."
+                    }
+                    UsbBitPerfectStatus.ACTIVE_USB_USERSPACE -> if (isIndonesian) {
+                        "Jalur langsung aktif melalui driver eksklusif USB User-Space (UAC isochronous transfer). AudioFlinger dilewati sepenuhnya."
+                    } else {
+                        "Direct path active via exclusive USB User-Space driver (UAC isochronous transfer), bypassing AudioFlinger."
+                    }
+                    UsbBitPerfectStatus.WAITING_USB_PERMISSION -> if (isIndonesian) {
+                        "Setujui dialog izin perangkat USB Android agar driver eksklusif dapat mengklaim antarmuka DAC Anda."
+                    } else {
+                        "Approve Android's USB device permission dialog so the exclusive driver can claim your DAC."
+                    }
+                    UsbBitPerfectStatus.FALLBACK_AUDIOFLINGER -> if (isIndonesian) {
+                        "Berjalan di AudioFlinger Standar: ${usbBitPerfectState.reasonDetail ?: "HP/DAC atau build ini belum mengaktifkan bit-perfect USB"}."
+                    } else {
+                        "Running on standard AudioFlinger: ${usbBitPerfectState.reasonDetail ?: "this phone/DAC or build does not expose USB bit-perfect"}."
+                    }
+                    else -> if (isIndonesian) {
+                        "Status di atas menampilkan jalur audio sebenarnya dari perangkat Anda. Aktifkan driver Eksklusif USB saat USB DAC terhubung untuk menguji jalur bit-perfect."
+                    } else {
+                        "Status above reflects your device's actual active audio path. Select USB Exclusive while a USB DAC is attached to engage bit-perfect negotiation."
+                    }
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

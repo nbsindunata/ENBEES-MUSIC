@@ -17,11 +17,15 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import com.example.player.usb.ActiveTrackAudioFormat
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -81,6 +85,24 @@ class PlaybackService : MediaSessionService() {
             }
             if (hasExternalHeadsetOrBt) {
                 lastAudioDeviceConnectedAtMs = SystemClock.elapsedRealtime()
+            }
+            val hasUsb = devices.any { info ->
+                info.isSink && (info.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    info.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            if (hasUsb) {
+                AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, mediaSession?.player as? ExoPlayer)
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val devices = removedDevices ?: return
+            val removedUsb = devices.any { info ->
+                info.isSink && (info.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    info.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            if (removedUsb) {
+                AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, mediaSession?.player as? ExoPlayer)
             }
         }
     }
@@ -269,9 +291,52 @@ class PlaybackService : MediaSessionService() {
             runCatching { am.registerAudioDeviceCallback(audioDeviceCallback, mainHandler) }
         }
 
+        AudioPlayerManager.ensureUsbBitPerfectInitialized(this, player)
+
+        serviceScope.launch {
+            AudioEngineBridge.onDriverOrFormatChanged.collect {
+                withContext(Dispatchers.Main) {
+                    AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, player)
+                }
+            }
+        }
+
+        fun publishRealTrackFormat(p: ExoPlayer) {
+            val fmt = p.audioFormat
+            val mediaUri = p.currentMediaItem?.localConfiguration?.uri?.toString()
+                ?: p.currentMediaItem?.requestMetadata?.mediaUri?.toString()
+                ?: p.currentMediaItem?.mediaId
+            val ext = mediaUri
+                ?.substringBefore('?')
+                ?.substringAfterLast('.', missingDelimiterValue = "")
+                ?.lowercase()
+                ?.takeIf { it.isNotBlank() && it.length <= 8 }
+            AudioEngineBridge.updateSourceTrackFormat(
+                ActiveTrackAudioFormat(
+                    sampleMimeType = fmt?.sampleMimeType,
+                    sampleRateHz = fmt?.sampleRate ?: -1,
+                    channelCount = fmt?.channelCount ?: -1,
+                    pcmEncoding = fmt?.pcmEncoding ?: -1,
+                    bitrateBps = fmt?.bitrate ?: -1,
+                    containerExtension = ext,
+                    decoderName = fmt?.sampleMimeType?.let { AudioOutputHelper.resolveDecoderName(it) }
+                )
+            )
+        }
+
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 AudioEngineBridge.updateAudioSessionId(audioSessionId)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                publishRealTrackFormat(player)
+                AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, player)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                publishRealTrackFormat(player)
+                AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -279,6 +344,8 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     recoveryCountForCurrentMedia = 0
                     if (player.volume < 0.99f) player.volume = 1.0f
+                    publishRealTrackFormat(player)
+                    AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, player)
                 }
                 scheduleIdleStopIfNeeded(player)
             }
@@ -349,6 +416,7 @@ class PlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(idleStopRunnable)
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         serviceScope.cancel()
+        AudioPlayerManager.releaseUsbBitPerfectRuntime()
         mediaSession?.run {
             player.stop()
             player.release()

@@ -27,11 +27,22 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.common.Format
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import com.example.player.usb.ActiveTrackAudioFormat
+import com.example.player.usb.UsbBitPerfect14Manager
+import com.example.player.usb.UsbBitPerfectState
+import com.example.player.usb.UsbBitPerfectStatus
+import com.example.player.usb.UsbDacDetector
+import com.example.player.usb.UsbDirectAudioSink
+import com.example.player.usb.UsbUserSpaceDriver
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.local.DailyListeningDao
@@ -1325,6 +1336,301 @@ class AudioPlayerManager(
                 (url.contains("sndcdn.com") && url.contains("/playlist/"))
         }
 
+        @Volatile
+        private var usbDacDetector: UsbDacDetector? = null
+        @Volatile
+        private var usbBitPerfect14Manager: UsbBitPerfect14Manager? = null
+        @Volatile
+        private var usbUserSpaceDriver: UsbUserSpaceDriver? = null
+        @Volatile
+        private var lastConfiguredPcmFormat: Format? = null
+        @Volatile
+        private var activeServicePlayer: ExoPlayer? = null
+
+        private fun isUsbExclusiveSelected(): Boolean =
+            AudioEngineBridge.selectedDriverKey.value.equals("USB_EXCLUSIVE", ignoreCase = true)
+
+        private fun pcmEncodingToBitDepth(encoding: Int): Int = when (encoding) {
+            C.ENCODING_PCM_8BIT -> 8
+            C.ENCODING_PCM_16BIT -> 16
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+            else -> 16
+        }
+
+        private fun pcmEncodingToLabel(encoding: Int): String = when (encoding) {
+            C.ENCODING_PCM_8BIT -> "PCM 8-bit"
+            C.ENCODING_PCM_16BIT -> "PCM 16-bit"
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "PCM 24-bit"
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "PCM 32-bit"
+            C.ENCODING_PCM_FLOAT -> "PCM Float32"
+            else -> "PCM"
+        }
+
+        fun ensureUsbBitPerfectInitialized(context: Context, player: ExoPlayer) {
+            val appContext = context.applicationContext
+            activeServicePlayer = player
+            if (usbUserSpaceDriver == null) {
+                usbUserSpaceDriver = UsbUserSpaceDriver()
+            }
+            if (usbBitPerfect14Manager == null) {
+                usbBitPerfect14Manager = UsbBitPerfect14Manager(appContext) { active, rateHz, bitDepth, encLabel, devName ->
+                    if (!isUsbExclusiveSelected()) return@UsbBitPerfect14Manager
+                    if (active) {
+                        AudioEngineBridge.updateUsbBitPerfectState(
+                            UsbBitPerfectState(
+                                status = UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL,
+                                dacName = devName,
+                                lockedSampleRateHz = rateHz,
+                                lockedBitDepth = bitDepth,
+                                lockedEncodingLabel = encLabel,
+                                nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                            )
+                        )
+                    } else {
+                        refreshUsbBitPerfectPath(appContext, player)
+                    }
+                }
+            }
+            if (usbDacDetector == null) {
+                usbDacDetector = UsbDacDetector(
+                    context = appContext,
+                    onDacChanged = { _, _ -> refreshUsbBitPerfectPath(appContext, player) },
+                    onPermissionResult = { _, _ -> refreshUsbBitPerfectPath(appContext, player) },
+                    onDetached = {
+                        clearUsbBitPerfectPath()
+                    }
+                ).also { it.start() }
+            } else {
+                usbDacDetector?.start()
+            }
+            refreshUsbBitPerfectPath(appContext, player)
+        }
+
+        fun refreshUsbBitPerfectPath(context: Context, player: ExoPlayer? = activeServicePlayer) {
+            val appContext = context.applicationContext
+            val exclusiveSelected = isUsbExclusiveSelected()
+            val detector = usbDacDetector
+            val hal14 = usbBitPerfect14Manager
+            val userSpace = usbUserSpaceDriver
+            val usbDevice = detector?.scanConnectedDacs()
+            val audioDevice = hal14?.findActiveUsbAudioDevice()
+            val hasAnyUsbDac = usbDevice != null || audioDevice != null
+
+            if (!exclusiveSelected || !hasAnyUsbDac) {
+                hal14?.clear()
+                userSpace?.close()
+                AudioEngineBridge.updateForceBypassDspForUsbExclusive(false)
+                AudioEngineBridge.updateUsbBitPerfectState(
+                    UsbBitPerfectState(
+                        status = UsbBitPerfectStatus.INACTIVE,
+                        dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
+                            ?: audioDevice?.productName?.toString(),
+                        nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                    )
+                )
+                return
+            }
+
+            // Lock DSP bypass, unity gain, and 1.0x speed while USB Exclusive + DAC are active.
+            AudioEngineBridge.updateForceBypassDspForUsbExclusive(true)
+            player?.let { p ->
+                runCatching {
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        p.volume = 1.0f
+                        p.playbackParameters = PlaybackParameters.DEFAULT
+                    } else {
+                        Handler(Looper.getMainLooper()).post {
+                            p.volume = 1.0f
+                            p.playbackParameters = PlaybackParameters.DEFAULT
+                        }
+                    }
+                }
+            }
+
+            if (!AudioEngineBridge.dspBypassVerified.value) {
+                AudioEngineBridge.updateUsbBitPerfectState(
+                    UsbBitPerfectState(
+                        status = UsbBitPerfectStatus.BLOCKED_BY_DSP,
+                        dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
+                            ?: audioDevice?.productName?.toString(),
+                        reasonDetail = "DSP effect still active",
+                        nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                    )
+                )
+                return
+            }
+
+            val fmt = lastConfiguredPcmFormat ?: player?.audioFormat
+            val trackRate = fmt?.sampleRate?.takeIf { it > 0 } ?: 44_100
+            val trackChannels = fmt?.channelCount?.takeIf { it > 0 } ?: 2
+            val trackEncoding = fmt?.pcmEncoding?.takeIf { it != Format.NO_VALUE && it != 0 } ?: C.ENCODING_PCM_16BIT
+
+            // Path 1: Android 14+ (API 34+) Native HAL bit-perfect mixer negotiation
+            if (hal14 != null && hal14.isApiSupported()) {
+                val res = hal14.tryEnableBitPerfect(
+                    trackSampleRateHz = trackRate,
+                    trackChannelCount = trackChannels,
+                    trackPcmEncoding = trackEncoding,
+                    frameworkAudioAttributes = UsbBitPerfect14Manager.createMusicFrameworkAudioAttributes()
+                )
+                if (res.applied) {
+                    userSpace?.close()
+                    AudioEngineBridge.updateUsbBitPerfectState(
+                        UsbBitPerfectState(
+                            status = UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL,
+                            dacName = res.activeDeviceName ?: usbDevice?.let { UsbDacDetector.buildDisplayName(it) },
+                            lockedSampleRateHz = res.sampleRateHz,
+                            lockedBitDepth = res.bitDepth,
+                            lockedEncodingLabel = res.encodingLabel,
+                            nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                        )
+                    )
+                    return
+                }
+            }
+
+            // Path 2: USB User-Space driver (Android 13 & below, or HAL rejection fallback)
+            val dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
+                ?: audioDevice?.productName?.toString()
+            if (usbDevice != null && detector != null && !detector.hasPermission(usbDevice)) {
+                if (UsbUserSpaceDriver.nativeLoaded) {
+                    detector.requestPermissionIfNeeded(usbDevice)
+                    AudioEngineBridge.updateUsbBitPerfectState(
+                        UsbBitPerfectState(
+                            status = UsbBitPerfectStatus.WAITING_USB_PERMISSION,
+                            dacName = dacName,
+                            reasonDetail = "USB host permission required",
+                            nativeUserSpaceAvailable = true
+                        )
+                    )
+                    return
+                }
+            }
+
+            if (userSpace != null && userSpace.isOpen) {
+                AudioEngineBridge.updateUsbBitPerfectState(
+                    UsbBitPerfectState(
+                        status = UsbBitPerfectStatus.ACTIVE_USB_USERSPACE,
+                        dacName = userSpace.activeDeviceName ?: dacName,
+                        lockedSampleRateHz = userSpace.activeSampleRateHz,
+                        lockedBitDepth = userSpace.activeBitDepth,
+                        lockedEncodingLabel = "PCM ${userSpace.activeBitDepth}-bit",
+                        nativeUserSpaceAvailable = true
+                    )
+                )
+                return
+            }
+
+            // If native user-space driver is available and permitted, sink will open it on next configure;
+            // otherwise honestly report standard AudioFlinger fallback.
+            if (usbDevice != null && detector?.hasPermission(usbDevice) == true && UsbUserSpaceDriver.nativeLoaded) {
+                val manager = detector.getUsbManager()
+                if (manager != null && userSpace != null) {
+                    val opened = userSpace.openAndStart(
+                        usbManager = manager,
+                        device = usbDevice,
+                        desiredSampleRateHz = trackRate,
+                        desiredBitDepth = pcmEncodingToBitDepth(trackEncoding),
+                        desiredChannels = trackChannels
+                    )
+                    if (opened) {
+                        AudioEngineBridge.updateUsbBitPerfectState(
+                            UsbBitPerfectState(
+                                status = UsbBitPerfectStatus.ACTIVE_USB_USERSPACE,
+                                dacName = userSpace.activeDeviceName ?: dacName,
+                                lockedSampleRateHz = userSpace.activeSampleRateHz,
+                                lockedBitDepth = userSpace.activeBitDepth,
+                                lockedEncodingLabel = "PCM ${userSpace.activeBitDepth}-bit",
+                                nativeUserSpaceAvailable = true
+                            )
+                        )
+                        return
+                    }
+                }
+            }
+
+            AudioEngineBridge.updateUsbBitPerfectState(
+                UsbBitPerfectState(
+                    status = UsbBitPerfectStatus.FALLBACK_AUDIOFLINGER,
+                    dacName = dacName,
+                    lockedSampleRateHz = 0,
+                    lockedBitDepth = pcmEncodingToBitDepth(trackEncoding),
+                    lockedEncodingLabel = pcmEncodingToLabel(trackEncoding),
+                    reasonDetail = if (!UsbUserSpaceDriver.nativeLoaded) {
+                        "Native USB isochronous module not bundled in this build"
+                    } else {
+                        "DAC or OS HAL declined bit-perfect mode"
+                    },
+                    nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                )
+            )
+        }
+
+        fun clearUsbBitPerfectPath() {
+            usbBitPerfect14Manager?.clear()
+            usbUserSpaceDriver?.close()
+            AudioEngineBridge.updateForceBypassDspForUsbExclusive(false)
+            AudioEngineBridge.updateUsbBitPerfectState(
+                UsbBitPerfectState(
+                    status = UsbBitPerfectStatus.INACTIVE,
+                    nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                )
+            )
+        }
+
+        fun releaseUsbBitPerfectRuntime() {
+            clearUsbBitPerfectPath()
+            usbDacDetector?.stop()
+            usbDacDetector = null
+            usbBitPerfect14Manager?.release()
+            usbBitPerfect14Manager = null
+            usbUserSpaceDriver?.close()
+            usbUserSpaceDriver = null
+            activeServicePlayer = null
+            lastConfiguredPcmFormat = null
+        }
+
+        private fun tryEngageUserSpaceFromSink(context: Context, pcmFormat: Format): Boolean {
+            if (!isUsbExclusiveSelected()) return false
+            if (!AudioEngineBridge.dspBypassVerified.value) return false
+            val halState = AudioEngineBridge.usbBitPerfectState.value
+            if (halState.status == UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL) return false
+            val detector = usbDacDetector ?: return false
+            val userSpace = usbUserSpaceDriver ?: return false
+            if (!UsbUserSpaceDriver.nativeLoaded) return false
+            val device = detector.scanConnectedDacs() ?: return false
+            if (!detector.hasPermission(device)) {
+                detector.requestPermissionIfNeeded(device)
+                AudioEngineBridge.updateUsbBitPerfectState(
+                    UsbBitPerfectState(
+                        status = UsbBitPerfectStatus.WAITING_USB_PERMISSION,
+                        dacName = UsbDacDetector.buildDisplayName(device),
+                        nativeUserSpaceAvailable = true
+                    )
+                )
+                return false
+            }
+            val manager = detector.getUsbManager() ?: return false
+            val rate = pcmFormat.sampleRate.takeIf { it > 0 } ?: 44_100
+            val channels = pcmFormat.channelCount.takeIf { it > 0 } ?: 2
+            val bitDepth = pcmEncodingToBitDepth(pcmFormat.pcmEncoding)
+            val opened = userSpace.openAndStart(manager, device, rate, bitDepth, channels)
+            if (opened) {
+                AudioEngineBridge.updateUsbBitPerfectState(
+                    UsbBitPerfectState(
+                        status = UsbBitPerfectStatus.ACTIVE_USB_USERSPACE,
+                        dacName = userSpace.activeDeviceName ?: UsbDacDetector.buildDisplayName(device),
+                        lockedSampleRateHz = userSpace.activeSampleRateHz,
+                        lockedBitDepth = userSpace.activeBitDepth,
+                        lockedEncodingLabel = "PCM ${userSpace.activeBitDepth}-bit",
+                        nativeUserSpaceAvailable = true
+                    )
+                )
+            }
+            return opened
+        }
+
         @OptIn(UnstableApi::class)
         fun createConfiguredExoPlayer(context: Context): ExoPlayer {
             val appContext = context.applicationContext
@@ -1333,8 +1639,41 @@ class AudioPlayerManager(
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
 
-            val renderersFactory = DefaultRenderersFactory(appContext)
-                .setEnableDecoderFallback(true)
+            if (usbUserSpaceDriver == null) {
+                usbUserSpaceDriver = UsbUserSpaceDriver()
+            }
+
+            val renderersFactory = object : DefaultRenderersFactory(appContext) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink {
+                    val delegate = DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(true)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build()
+                    val driver = usbUserSpaceDriver ?: UsbUserSpaceDriver().also { usbUserSpaceDriver = it }
+                    return UsbDirectAudioSink(
+                        delegate = delegate,
+                        userSpaceDriver = driver,
+                        onFormatConfigured = { pcmFmt ->
+                            lastConfiguredPcmFormat = pcmFmt
+                            if (isUsbExclusiveSelected()) {
+                                refreshUsbBitPerfectPath(appContext, activeServicePlayer)
+                            }
+                        },
+                        tryEngageUserSpace = { pcmFmt ->
+                            tryEngageUserSpaceFromSink(appContext, pcmFmt)
+                        },
+                        onUserSpaceEnded = {
+                            if (isUsbExclusiveSelected()) {
+                                refreshUsbBitPerfectPath(appContext, activeServicePlayer)
+                            }
+                        }
+                    )
+                }
+            }.setEnableDecoderFallback(true)
 
             val isLowRam = runCatching {
                 val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager

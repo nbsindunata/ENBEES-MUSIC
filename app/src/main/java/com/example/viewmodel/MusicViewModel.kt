@@ -392,6 +392,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var translateLyricsJob: Job? = null
 
     val audioOutputState: StateFlow<AudioOutputState> = audioOutputHelper.state
+    val usbBitPerfectState: StateFlow<com.example.player.usb.UsbBitPerfectState> =
+        com.example.player.AudioEngineBridge.usbBitPerfectState
+    val activeTrackAudioFormat: StateFlow<com.example.player.usb.ActiveTrackAudioFormat> =
+        com.example.player.AudioEngineBridge.activeTrackAudioFormat
 
     private val _isOptimizingPowerAi = MutableStateFlow(false)
     val isOptimizingPowerAi: StateFlow<Boolean> = _isOptimizingPowerAi.asStateFlow()
@@ -416,7 +420,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
-            preferencesRepository.readCachedStartupPreferences()
+            preferencesRepository.readCachedStartupPreferences().also {
+                com.example.player.AudioEngineBridge.updateSelectedDriverKey(it.audioOutputDriver)
+            }
         )
 
     val currentSortOption: StateFlow<LibrarySortOption> = preferences
@@ -2638,6 +2644,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAudioOutputDriver(driverKey: String) {
+        com.example.player.AudioEngineBridge.updateSelectedDriverKey(driverKey)
         viewModelScope.launch {
             preferencesRepository.setAudioOutputDriver(driverKey)
         }
