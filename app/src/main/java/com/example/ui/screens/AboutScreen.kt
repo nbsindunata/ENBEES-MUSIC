@@ -294,6 +294,18 @@ private fun EnbeesDedicationContent() {
         textAlign = TextAlign.Center
     )
 
+    if (strings.enbeesTributeParagraph2.isNotBlank()) {
+        Text(
+            text = strings.enbeesTributeParagraph2,
+            fontFamily = bodyFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.5.sp,
+            lineHeight = 23.sp,
+            color = accents.tributeBody.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center
+        )
+    }
+
     HorizontalDivider(
         modifier = Modifier.fillMaxWidth(0.4f),
         color = accents.goldAccent.copy(alpha = 0.35f)

@@ -1014,11 +1014,16 @@ private fun rememberTapeTravelPhase(
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    phase = (phase + deltaSec * 2.2f) % 1f
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                } else {
+                    val elapsedNanos = frameNanos - lastNanos
+                    if (elapsedNanos >= 33_000_000L) {
+                        val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.10f)
+                        phase = (phase + deltaSec * 2.2f) % 1f
+                        lastNanos = frameNanos
+                    }
                 }
-                lastNanos = frameNanos
             }
         }
     }

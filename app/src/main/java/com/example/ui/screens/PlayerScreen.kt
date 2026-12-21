@@ -169,19 +169,24 @@ fun PlayerScreen(
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragSeekFraction by remember { mutableFloatStateOf(0f) }
 
-    // Smooth 60fps interpolated clock for silky karaoke sweeps & tonearm tracking
+    // Smooth interpolated clock throttled for silky sweeps without 120Hz full-tree recomposition storms
     var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(playbackState.positionMs) }
     LaunchedEffect(playbackState.positionMs, track.uriString) {
         smoothPositionMs = playbackState.positionMs
     }
-    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, playbackState.positionMs, track.uriString) {
+    val clockIntervalNanos = if (showLyricsMode) 33_000_000L else 50_000_000L
+    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, playbackState.positionMs, track.uriString, clockIntervalNanos) {
         if (!playbackState.isPlaying || playbackState.isBuffering) return@LaunchedEffect
         val basePos = playbackState.positionMs
         val startNanos = withFrameNanos { it }
+        var lastEmitNanos = startNanos
         while (true) {
             withFrameNanos { nowNanos ->
-                val elapsedMs = ((nowNanos - startNanos) / 1_000_000L).coerceIn(0L, 650L)
-                smoothPositionMs = (basePos + elapsedMs).coerceAtMost(duration)
+                if (nowNanos - lastEmitNanos >= clockIntervalNanos) {
+                    lastEmitNanos = nowNanos
+                    val elapsedMs = ((nowNanos - startNanos) / 1_000_000L).coerceIn(0L, 650L)
+                    smoothPositionMs = (basePos + elapsedMs).coerceAtMost(duration)
+                }
             }
         }
     }

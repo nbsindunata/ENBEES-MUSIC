@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 
 private val Context.enbeesDataStore: DataStore<Preferences> by preferencesDataStore(name = "enbees_settings")
@@ -82,6 +83,53 @@ class PreferencesRepository(private val context: Context) {
         val FLOAT32_PCM_ENABLED = booleanPreferencesKey("float32_pcm_enabled")
     }
 
+    private val startupPrefs by lazy {
+        context.applicationContext.getSharedPreferences(STARTUP_CACHE_PREFS, Context.MODE_PRIVATE)
+    }
+
+    fun readCachedStartupPreferences(): UserAudioPreferences {
+        val hasTheme = startupPrefs.contains(CACHE_KEY_SELECTED_THEME_ID)
+        val cachedDark = startupPrefs.getBoolean(CACHE_KEY_DARK_THEME, true)
+        val cachedThemeId = startupPrefs.getString(CACHE_KEY_SELECTED_THEME_ID, null)
+            ?: if (cachedDark) "ESPRESSO_GOLD" else "IVORY_CHAMPAGNE"
+        val resolvedTheme = com.example.ui.theme.AppThemeOption.fromKey(cachedThemeId, cachedDark)
+        val cachedLang = startupPrefs.getString(CACHE_KEY_APP_LANGUAGE_CODE, null) ?: "en"
+        val cachedHasSelectedLang = startupPrefs.getBoolean(CACHE_KEY_HAS_SELECTED_LANG, false)
+        val cachedLayout = startupPrefs.getString(CACHE_KEY_PLAYER_LAYOUT, null) ?: "TURNTABLE"
+        return UserAudioPreferences(
+            darkTheme = resolvedTheme.isDark,
+            selectedThemeId = resolvedTheme.name,
+            appLanguageCode = cachedLang,
+            hasSelectedInitialLanguage = if (hasTheme || startupPrefs.contains(CACHE_KEY_HAS_SELECTED_LANG)) {
+                cachedHasSelectedLang
+            } else {
+                false
+            },
+            playerLayoutStyle = cachedLayout,
+            isLoaded = false
+        )
+    }
+
+    private fun mirrorStartupTheme(theme: com.example.ui.theme.AppThemeOption) {
+        startupPrefs.edit()
+            .putString(CACHE_KEY_SELECTED_THEME_ID, theme.name)
+            .putBoolean(CACHE_KEY_DARK_THEME, theme.isDark)
+            .apply()
+    }
+
+    private fun mirrorStartupLanguage(code: String, hasSelected: Boolean) {
+        startupPrefs.edit()
+            .putString(CACHE_KEY_APP_LANGUAGE_CODE, code)
+            .putBoolean(CACHE_KEY_HAS_SELECTED_LANG, hasSelected)
+            .apply()
+    }
+
+    private fun mirrorStartupLayout(layoutKey: String) {
+        startupPrefs.edit()
+            .putString(CACHE_KEY_PLAYER_LAYOUT, layoutKey)
+            .apply()
+    }
+
     val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
         val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
         val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
@@ -123,21 +171,34 @@ class PreferencesRepository(private val context: Context) {
             float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,
             isLoaded = true
         )
+    }.onEach { loaded ->
+        val resolved = com.example.ui.theme.AppThemeOption.fromKey(loaded.selectedThemeId, loaded.darkTheme)
+        startupPrefs.edit()
+            .putString(CACHE_KEY_SELECTED_THEME_ID, resolved.name)
+            .putBoolean(CACHE_KEY_DARK_THEME, resolved.isDark)
+            .putString(CACHE_KEY_APP_LANGUAGE_CODE, loaded.appLanguageCode)
+            .putBoolean(CACHE_KEY_HAS_SELECTED_LANG, loaded.hasSelectedInitialLanguage)
+            .putString(CACHE_KEY_PLAYER_LAYOUT, loaded.playerLayoutStyle)
+            .apply()
     }
 
     suspend fun setDarkTheme(dark: Boolean) {
+        var resolvedNext: com.example.ui.theme.AppThemeOption? = null
         context.enbeesDataStore.edit { prefs ->
             val current = com.example.ui.theme.AppThemeOption.fromKey(
                 prefs[Keys.SELECTED_THEME_ID],
                 prefs[Keys.DARK_THEME] ?: true
             )
             val next = if (current.isDark == dark) current else current.toggledCounterpart()
+            resolvedNext = next
             prefs[Keys.SELECTED_THEME_ID] = next.name
             prefs[Keys.DARK_THEME] = next.isDark
         }
+        resolvedNext?.let(::mirrorStartupTheme)
     }
 
     suspend fun setSelectedTheme(theme: com.example.ui.theme.AppThemeOption) {
+        mirrorStartupTheme(theme)
         context.enbeesDataStore.edit { prefs ->
             prefs[Keys.SELECTED_THEME_ID] = theme.name
             prefs[Keys.DARK_THEME] = theme.isDark
@@ -168,6 +229,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPlayerLayoutStyle(layoutKey: String) {
+        mirrorStartupLayout(layoutKey)
         context.enbeesDataStore.edit {
             it[Keys.PLAYER_LAYOUT_STYLE] = layoutKey
         }
@@ -238,6 +300,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setAppLanguageCode(code: String) {
+        mirrorStartupLanguage(code, true)
         withContext(NonCancellable) {
             context.enbeesDataStore.edit {
                 it[Keys.APP_LANGUAGE_CODE] = code
@@ -247,6 +310,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setInitialLanguageSelected(code: String) {
+        mirrorStartupLanguage(code, true)
         withContext(NonCancellable) {
             context.enbeesDataStore.edit {
                 it[Keys.APP_LANGUAGE_CODE] = code
@@ -282,6 +346,22 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.AUTO_FETCH_LYRICS] = autoLyrics
             it[Keys.AUTO_CHECK_UPDATES] = autoUpdates
             it[Keys.AI_OPTIMIZATION_SUMMARY] = summary
+        }
+    }
+
+    companion object {
+        private const val STARTUP_CACHE_PREFS = "enbees_startup_cache"
+        private const val CACHE_KEY_SELECTED_THEME_ID = "selected_theme_id"
+        private const val CACHE_KEY_DARK_THEME = "dark_theme"
+        private const val CACHE_KEY_APP_LANGUAGE_CODE = "app_language_code"
+        private const val CACHE_KEY_HAS_SELECTED_LANG = "has_selected_initial_language"
+        private const val CACHE_KEY_PLAYER_LAYOUT = "player_layout_style"
+
+        fun readCachedThemeOption(context: Context): com.example.ui.theme.AppThemeOption {
+            val prefs = context.applicationContext.getSharedPreferences(STARTUP_CACHE_PREFS, Context.MODE_PRIVATE)
+            val isDark = prefs.getBoolean(CACHE_KEY_DARK_THEME, true)
+            val id = prefs.getString(CACHE_KEY_SELECTED_THEME_ID, null)
+            return com.example.ui.theme.AppThemeOption.fromKey(id, isDark)
         }
     }
 }

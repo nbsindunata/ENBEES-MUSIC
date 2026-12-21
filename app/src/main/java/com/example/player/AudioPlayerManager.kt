@@ -1336,11 +1336,20 @@ class AudioPlayerManager(
             val renderersFactory = DefaultRenderersFactory(appContext)
                 .setEnableDecoderFallback(true)
 
+            val isLowRam = runCatching {
+                val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                am?.isLowRamDevice == true
+            }.getOrDefault(false)
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 45_000, 200, 600)
-                .setTargetBufferBytes(24 * 1024 * 1024)
+                .setBufferDurationsMs(
+                    if (isLowRam) 10_000 else 15_000,
+                    if (isLowRam) 30_000 else 45_000,
+                    if (isLowRam) 250 else 200,
+                    if (isLowRam) 750 else 600
+                )
+                .setTargetBufferBytes(if (isLowRam) 12 * 1024 * 1024 else 20 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(20_000, false)
+                .setBackBuffer(if (isLowRam) 10_000 else 20_000, false)
                 .build()
 
             val bandwidthMeter = DefaultBandwidthMeter.Builder(appContext)

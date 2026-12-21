@@ -347,22 +347,16 @@ fun KaraokeLyricsView(
                             val targetAlpha = when {
                                 isActive -> 1.0f
                                 distance == 1 -> 0.56f
-                                distance == 2 -> 0.38f
-                                distance == 3 -> 0.25f
-                                else -> 0.17f
+                                distance == 2 -> 0.36f
+                                distance == 3 -> 0.24f
+                                else -> 0.15f
                             }
-                            val lineAlpha by animateFloatAsState(targetAlpha, tween(260), label = "lyric_alpha_$idx")
+                            val lineAlpha by animateFloatAsState(targetAlpha, tween(240), label = "lyric_alpha_$idx")
                             val lineScale by animateFloatAsState(
                                 targetValue = if (isActive) 1.0f else 0.96f,
-                                animationSpec = tween(260),
+                                animationSpec = tween(240),
                                 label = "lyric_scale_$idx"
                             )
-                            val blurDp = if (distance == 0) 0.dp else (distance * 1.15f).coerceAtMost(4.5f).dp
-                            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurDp > 0.dp) {
-                                Modifier.blur(blurDp)
-                            } else {
-                                Modifier
-                            }
 
                             val nextStart = parsedSynced.getOrNull(idx + 1)?.timeMs
                             val sweep = if (isActive) {
@@ -380,6 +374,7 @@ fun KaraokeLyricsView(
                                     .graphicsLayer {
                                         scaleX = lineScale
                                         scaleY = lineScale
+                                        alpha = if (isActive) 1f else lineAlpha
                                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                     }
                                     .clip(RoundedCornerShape(12.dp))
@@ -388,8 +383,6 @@ fun KaraokeLyricsView(
                                         onSeekTo(line.timeMs)
                                     }
                                     .padding(vertical = 3.dp)
-                                    .then(blurMod)
-                                    .alpha(if (isActive) 1f else lineAlpha)
                             ) {
                                 val textStyle = if (isActive) {
                                     MaterialTheme.typography.headlineMedium.copy(

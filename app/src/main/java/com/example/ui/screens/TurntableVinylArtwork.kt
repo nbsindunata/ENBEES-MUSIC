@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -201,12 +202,81 @@ fun SpinningVinylDisc(
     ) {
         val labelDiameter = minOf(maxWidth, maxHeight) * 0.50f
 
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawVinylDisc(
-                rotationDeg = rotationDeg,
-                accentGlow = accentGlow
-            )
-        }
+        // Static grooved vinyl disc drawn once & cached (zero per-frame Canvas redraws)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val center = Offset(cx, cy)
+                    val radius = size.minDimension / 2f
+
+                    val shadowBrush = Brush.radialGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent),
+                        center = center,
+                        radius = radius * 1.03f
+                    )
+                    val vinylBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF171618),
+                            Color(0xFF0B0A0C),
+                            Color(0xFF151316),
+                            Color(0xFF080709)
+                        ),
+                        center = center,
+                        radius = radius
+                    )
+                    val staticHighlightBrush = Brush.sweepGradient(
+                        0f to Color.Transparent,
+                        0.05f to Color.White.copy(alpha = 0.09f),
+                        0.12f to Color.White.copy(alpha = 0.02f),
+                        0.19f to Color.Transparent,
+                        0.52f to Color.Transparent,
+                        0.58f to Color.White.copy(alpha = 0.08f),
+                        0.65f to Color.Transparent,
+                        1f to Color.Transparent,
+                        center = center
+                    )
+
+                    onDrawBehind {
+                        drawStaticVinylDisc(
+                            center = center,
+                            radius = radius,
+                            shadowBrush = shadowBrush,
+                            vinylBrush = vinylBrush,
+                            staticHighlightBrush = staticHighlightBrush
+                        )
+                    }
+                }
+        )
+
+        // Rotating light sheen handled purely by GPU layer transform
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = rotationDeg * 0.25f }
+                .drawWithCache {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val rotatingSheenBrush = Brush.sweepGradient(
+                        0f to Color.Transparent,
+                        0.08f to accentGlow.copy(alpha = 0.07f),
+                        0.18f to Color.Transparent,
+                        0.56f to Color.White.copy(alpha = 0.05f),
+                        0.68f to Color.Transparent,
+                        1f to Color.Transparent,
+                        center = center
+                    )
+                    onDrawBehind {
+                        drawArc(
+                            brush = rotatingSheenBrush,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = true
+                        )
+                    }
+                }
+        )
 
         Box(
             modifier = Modifier
@@ -267,11 +337,17 @@ fun rememberSmoothVinylRotation(
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val deltaSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    rotationDeg = (rotationDeg + deltaSec * 22f) % 360f
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                } else {
+                    val elapsedNanos = frameNanos - lastNanos
+                    // Smooth ~45-60fps cap prevents excessive 120Hz CPU ticks on high-refresh OLEDs
+                    if (elapsedNanos >= 22_000_000L) {
+                        val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.10f)
+                        rotationDeg = (rotationDeg + deltaSec * 22f) % 360f
+                        lastNanos = frameNanos
+                    }
                 }
-                lastNanos = frameNanos
             }
         }
     }
@@ -398,36 +474,21 @@ private fun VinylCenterLabelArt(
     }
 }
 
-private fun DrawScope.drawVinylDisc(
-    rotationDeg: Float,
-    accentGlow: Color
+private fun DrawScope.drawStaticVinylDisc(
+    center: Offset,
+    radius: Float,
+    shadowBrush: Brush,
+    vinylBrush: Brush,
+    staticHighlightBrush: Brush
 ) {
-    val cx = size.width / 2f
-    val cy = size.height / 2f
-    val center = Offset(cx, cy)
-    val radius = size.minDimension / 2f
-
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent),
-            center = center,
-            radius = radius * 1.03f
-        ),
+        brush = shadowBrush,
         radius = radius * 1.03f,
         center = center
     )
 
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFF171618),
-                Color(0xFF0B0A0C),
-                Color(0xFF151316),
-                Color(0xFF080709)
-            ),
-            center = center,
-            radius = radius
-        ),
+        brush = vinylBrush,
         radius = radius,
         center = center
     )
@@ -447,11 +508,11 @@ private fun DrawScope.drawVinylDisc(
 
     val grooveStart = radius * 0.53f
     val grooveEnd = radius * 0.965f
-    val grooveCount = 34
+    val grooveCount = 26
     val step = (grooveEnd - grooveStart) / grooveCount
     for (i in 0..grooveCount) {
         val r = grooveStart + i * step
-        val isTrackGap = (i == 10 || i == 21 || i == 29)
+        val isTrackGap = (i == 8 || i == 16 || i == 22)
         drawCircle(
             color = if (isTrackGap) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = if (i % 2 == 0) 0.042f else 0.018f),
             radius = r,
@@ -460,35 +521,8 @@ private fun DrawScope.drawVinylDisc(
         )
     }
 
-    rotate(degrees = rotationDeg * 0.25f, pivot = center) {
-        drawArc(
-            brush = Brush.sweepGradient(
-                0f to Color.Transparent,
-                0.08f to accentGlow.copy(alpha = 0.06f),
-                0.18f to Color.Transparent,
-                0.56f to Color.White.copy(alpha = 0.045f),
-                0.68f to Color.Transparent,
-                1f to Color.Transparent,
-                center = center
-            ),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = true
-        )
-    }
-
     drawArc(
-        brush = Brush.sweepGradient(
-            0f to Color.Transparent,
-            0.05f to Color.White.copy(alpha = 0.09f),
-            0.12f to Color.White.copy(alpha = 0.02f),
-            0.19f to Color.Transparent,
-            0.52f to Color.Transparent,
-            0.58f to Color.White.copy(alpha = 0.08f),
-            0.65f to Color.Transparent,
-            1f to Color.Transparent,
-            center = center
-        ),
+        brush = staticHighlightBrush,
         startAngle = 0f,
         sweepAngle = 360f,
         useCenter = true

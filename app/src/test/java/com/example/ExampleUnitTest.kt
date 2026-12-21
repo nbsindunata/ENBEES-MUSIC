@@ -256,13 +256,17 @@ class ExampleUnitTest {
     fun indonesianDedicationStrings_matchExactRequiredCopy() {
         val s = indonesianStrings()
         assertEquals("DEDIKASI DARI ENBEES", s.enbeesTributeEyebrow)
-        assertEquals("Kemurnian Nada Tanpa Kompromi.", s.enbeesTributeHeadline)
+        assertEquals("Fokus Penuh Pada Bit-Perfect.", s.enbeesTributeHeadline)
         assertEquals(
-            "Kami tidak sekadar memutar suara; setiap detail dipahat ulang hingga ke helaan napas terakhir, demi menjaga keutuhan mahakarya di telinga Anda.",
+            "Kami hanya tidak akan membiarkan apa pun mereduksi kemurnian suara. Setiap bit dijaga tetap utuh dari sumber hingga ke telinga Anda.",
             s.enbeesTributeParagraph1
         )
-        assertEquals("Pejamkan mata. Biarkan dunia mereda, dan rasakan kemurniannya.", s.enbeesTributeClosing)
-        assertEquals("— Enbees | Kehormatan Pada Detail Suara", s.enbeesPledgeBadge)
+        assertEquals(
+            "Bagi Anda yang ingin mendalami masing-masing detail, kami tetap menyediakan pilihan untuk mengatur dan menyelami setiap nuansa suara sesuai kebutuhan.",
+            s.enbeesTributeParagraph2
+        )
+        assertEquals("Dengarkan sebagaimana musik seharusnya hadir — murni, jujur, dan sepenuhnya dalam kendali Anda.", s.enbeesTributeClosing)
+        assertEquals("— Enbees | Kemurnian Bit-Perfect", s.enbeesPledgeBadge)
     }
 
     @Test
@@ -2335,6 +2339,29 @@ class ExampleUnitTest {
         val (window, localIdx) = AudioPlayerManager.sliceQueueWindow(hugeLibrary, targetIndex = 900)
         assertEquals(48, window.size)
         assertEquals(hugeLibrary[900].stableId, window[localIdx].stableId)
+    }
+
+    @Test
+    fun enbeesDedication_allLanguagesHighlightBitPerfectAndDetailOptions() {
+        val locales = listOf(
+            com.example.ui.i18n.AppLanguage.INDONESIAN,
+            com.example.ui.i18n.AppLanguage.ENGLISH,
+            com.example.ui.i18n.AppLanguage.JAPANESE,
+            com.example.ui.i18n.AppLanguage.KOREAN,
+            com.example.ui.i18n.AppLanguage.SPANISH,
+            com.example.ui.i18n.AppLanguage.GERMAN
+        )
+        locales.forEach { lang ->
+            val s = com.example.ui.i18n.stringsFor(lang)
+            assertTrue("Missing headline for $lang", s.enbeesTributeHeadline.isNotBlank())
+            assertTrue("Missing paragraph1 for $lang", s.enbeesTributeParagraph1.isNotBlank())
+            assertTrue("Missing paragraph2 for $lang", s.enbeesTributeParagraph2.isNotBlank())
+            assertTrue("Missing closing for $lang", s.enbeesTributeClosing.isNotBlank())
+            assertTrue(
+                "Expected Bit-Perfect badge for $lang but got: ${s.enbeesPledgeBadge}",
+                s.enbeesPledgeBadge.contains("Bit-Perfect", ignoreCase = true)
+            )
+        }
     }
 }
 

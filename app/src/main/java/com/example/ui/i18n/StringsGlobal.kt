@@ -165,12 +165,12 @@ fun japaneseStrings(): AppStrings = AppStrings(
     changelogTitle = "Enbees Music 更新履歴",
     changelogBody = "• アプリ名を Enbees Music へ正式刷新\n• 6言語対応の即時マルチ言語システム\n• ジャンル別EQプリセット + 自動保存Custom 1/2スロット\n• 曲タップでフルスクリーンプレイヤーを即起動\n• 高精度FLAC/WAVメタデータ＆カバーアート抽出",
     enbeesTributeEyebrow = "ENBEESからの献辞",
-    enbeesTributeHeadline = "一音一音の微細な震えまで、芸術として敬う。",
-    enbeesTributeParagraph1 = "すべての音波は、決して裏切ってはならない神聖な約束です。二つの鼓動のあいだに横たわる静寂の中にこそ音楽の魂は息づき、Enbeesはその瞬間に限りない精密さで寄り添います。",
-    enbeesTributeParagraph2 = "私たちはただ音声ファイルを再生するのではありません。24-bitの奥に潜む微細なニュアンスを彫刻し直し、弦の震え、歌手のわずかな息遣い、消えゆく残響の最後のひとひらまで守り抜きます。たった一つのディテールを失うことは、奇跡の半分を失うことだからです。",
-    enbeesTributeClosing = "目を閉じて、世界の喧騒を遠ざけてください。妥協なき緻密さで紡がれる音楽の真髄を、心ゆくまでお楽しみください。",
-    enbeesSignature = "揺るぎない精密さとともに — Enbees",
-    enbeesPledgeBadge = "微細な音像と純粋さへの誓い"
+    enbeesTributeHeadline = "ビットパーフェクトの純粋さへ。",
+    enbeesTributeParagraph1 = "私たちは、音の純粋さを損なうものを決して許しません。音源から耳元まで、すべてのビットをありのままに守り抜きます。",
+    enbeesTributeParagraph2 = "さらに細部まで深く探求したい方のために、音のディテールを自在に確かめ、調整できる選択肢もご用意しています。",
+    enbeesTributeClosing = "音楽が本来あるべき姿そのままに――純粋で、誠実に、あなたの求めるままに。",
+    enbeesSignature = "Enbees",
+    enbeesPledgeBadge = "— Enbees | Bit-Perfectの純粋さ"
 )
 
 fun koreanStrings(): AppStrings = AppStrings(
@@ -338,12 +338,12 @@ fun koreanStrings(): AppStrings = AppStrings(
     changelogTitle = "Enbees Music 업데이트 내역",
     changelogBody = "• 공식 앱 명칭을 Enbees Music으로 변경\n• 설정 내 6개 국어 즉시 전환 시스템\n• 일반 EQ 프리셋 및 자동 저장 Custom 1/2 슬롯\n• 곡 선택 시 전체 화면 플레이어 즉시 팝업\n• 정밀 Vorbis/WAV 태그 및 앨범 아트 추출 엔진",
     enbeesTributeEyebrow = "ENBEES의 헌사",
-    enbeesTributeHeadline = "단 하나의 미세한 음파까지, 예술로 경배합니다.",
-    enbeesTributeParagraph1 = "모든 소리의 파동은 결코 저버릴 수 없는 신성한 약속입니다. 두 박자 사이의 얇은 정적 속에 음악의 영혼이 숨 쉬며, Enbees는 바로 그 틈에서 타협 없는 정밀함으로 귀를 기울입니다.",
-    enbeesTributeParagraph2 = "우리는 단순히 오디오 파일을 재생하지 않습니다. 24-bit 깊숙이 숨겨진 미세한 결을 다시 조각하여, 현의 미세한 떨림과 보컬의 숨소리, 공간 끝자락의 마지막 잔향까지 지켜냅니다. 단 하나의 디테일을 잃는 것은 경이로움의 절반을 잃는 것과 같기 때문입니다.",
-    enbeesTributeClosing = "두 눈을 감고 세상의 소음을 내려놓으세요. 타협 없는 세밀함으로 빚어낸 순수한 음악의 감동을 온전히 누리시길 바랍니다.",
-    enbeesSignature = "완벽한 디테일을 향한 집념으로, Enbees",
-    enbeesPledgeBadge = "미세한 디테일과 원음의 순수함에 바침"
+    enbeesTributeHeadline = "비트 퍼펙트 순수함에 집중합니다.",
+    enbeesTributeParagraph1 = "우리는 어떤 것도 소리의 순수함을 훼손하도록 두지 않습니다. 음원 그대로의 모든 비트를 귀까지 온전히 지켜냅니다.",
+    enbeesTributeParagraph2 = "동시에 각 디테일을 더 깊이 탐구하고 싶은 분들을 위해, 세밀한 설정과 탐색의 선택지도 함께 제공합니다.",
+    enbeesTributeClosing = "음악 본연의 모습 그대로 — 순수하고 정직하게, 온전히 당신의 방식으로 감상하세요.",
+    enbeesSignature = "Enbees",
+    enbeesPledgeBadge = "— Enbees | Bit-Perfect 순수함"
 )
 
 fun spanishStrings(): AppStrings = AppStrings(
@@ -511,12 +511,12 @@ fun spanishStrings(): AppStrings = AppStrings(
     changelogTitle = "Novedades de Enbees Music",
     changelogBody = "• Nueva identidad oficial: Enbees Music\n• Sistema multilingüe instantáneo (6 idiomas)\n• Preajustes EQ generales + 2 ranuras Custom con autoguardado\n• Reproductor completo instantáneo al tocar una canción\n• Extracción de portadas y etiquetas Vorbis/WAV de alta precisión",
     enbeesTributeEyebrow = "DEDICATORIA DE ENBEES",
-    enbeesTributeHeadline = "Donde Cada Microvibración Es Venerada Como Obra Maestra.",
-    enbeesTributeParagraph1 = "Cada onda sonora es una promesa sagrada que jamás debe traicionarse. En el silencio milimétrico entre dos compases respira el alma de la música—y allí vigila Enbees con precisión implacable.",
-    enbeesTributeParagraph2 = "No reproducimos simples archivos; esculpimos de nuevo cada matiz oculto de 24 bits, custodiando el temblor de una cuerda pulsada, el suspiro imperceptible del intérprete y el último eco antes del silencio. Porque para Enbees, perder un solo detalle diminuto es perder la mitad del milagro.",
-    enbeesTributeClosing = "Cierra los ojos. Deja que el ruido del mundo se disuelva. Disfruta cada canción y cada detalle sin concesiones.",
-    enbeesSignature = "Con absoluta devoción al detalle, Enbees",
-    enbeesPledgeBadge = "CONSAGRADO AL DETALLE Y LA PUREZA SONORA"
+    enbeesTributeHeadline = "Dedicados a la Pureza Bit-Perfect.",
+    enbeesTributeParagraph1 = "Simplemente no dejaremos que nada reduzca la pureza del sonido. Cada bit se conserva intacto desde la fuente hasta tus oídos.",
+    enbeesTributeParagraph2 = "Y para quienes desean profundizar en cada detalle, también ofrecemos opciones para explorar y ajustar cada matiz a su manera.",
+    enbeesTributeClosing = "Escucha la música tal como fue concebida: pura, honesta y completamente en tus manos.",
+    enbeesSignature = "Enbees",
+    enbeesPledgeBadge = "— Enbees | Pureza Bit-Perfect"
 )
 
 fun germanStrings(): AppStrings = AppStrings(
@@ -684,10 +684,10 @@ fun germanStrings(): AppStrings = AppStrings(
     changelogTitle = "Enbees Music Versionshinweise",
     changelogBody = "• Offizielle Umbenennung zu Enbees Music\n• Sofortiges Mehrsprach-System (6 Sprachen)\n• Allgemeine EQ-Presets + 2 automatisch speichernde Custom-Slots\n• Direkter Vollbild-Player beim Antippen eines Titels\n• Hochpräzise Vorbis/WAV-Metadaten & Cover-Extraktion",
     enbeesTributeEyebrow = "WIDMUNG VON ENBEES",
-    enbeesTributeHeadline = "Wo Jede Feinste Schwingung Als Meisterwerk Geachtet Wird.",
-    enbeesTributeParagraph1 = "Jede Schallwelle ist ein heiliges Versprechen, das niemals verraten werden darf. In der hauchdünnen Stille zwischen zwei Schlägen atmet die wahre Seele der Musik – und genau dort wacht Enbees mit kompromissloser Präzision.",
-    enbeesTributeParagraph2 = "Wir spielen nicht bloß Audiodateien ab; wir meißeln jede verborgene 24-Bit-Nuance wieder hervor, bewahren das Zittern einer gezupften Saite, den leisen Atemzug der Stimme bis hin zum letzten verklingenden Raumhall. Denn für Enbees bedeutet ein einziges verlorenes Detail den Verlust des halben Wunders.",
-    enbeesTributeClosing = "Schließen Sie die Augen. Lassen Sie den Lärm der Welt verstummen. Genießen Sie Musik in höchster Detailtreue.",
-    enbeesSignature = "Mit kompromissloser Hingabe ans Detail, Enbees",
-    enbeesPledgeBadge = "GEWIDMET HÖCHSTER DETAILTREUE & KLANGREINHEIT"
+    enbeesTributeHeadline = "Fokussiert auf Bit-Perfect-Reinheit.",
+    enbeesTributeParagraph1 = "Wir lassen schlicht nichts zu, was die Reinheit des Klangs mindert. Jedes Bit bleibt von der Quelle bis zu Ihren Ohren unverfälscht erhalten.",
+    enbeesTributeParagraph2 = "Und für alle, die tiefer in jedes einzelne Detail eintauchen möchten, bieten wir gezielte Optionen zum Erkunden und Feintunen.",
+    enbeesTributeClosing = "Hören Sie Musik so, wie sie gemeint ist – rein, ehrlich und ganz in Ihrer Hand.",
+    enbeesSignature = "Enbees",
+    enbeesPledgeBadge = "— Enbees | Bit-Perfect-Reinheit"
 )

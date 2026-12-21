@@ -45,6 +45,8 @@ data class AudioOutputState(
 class AudioOutputHelper(private val context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val refreshExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile
     private var defaultPhoneLabel: String = "This phone"
     private var monitoring = false
 
@@ -107,100 +109,105 @@ class AudioOutputHelper(private val context: Context) {
             defaultPhoneLabel = phoneFallbackLabel
         }
         val am = audioManager ?: return
-        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
-        val frac = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+        val fallbackLabel = defaultPhoneLabel
+        refreshExecutor.execute {
+            runCatching {
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
+                val frac = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
 
-        val outputs = runCatching {
-            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-        }.getOrDefault(emptyList())
+                val outputs = runCatching {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                }.getOrDefault(emptyList())
 
-        val usbDevice = outputs.firstOrNull { d ->
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                (d.type == AudioDeviceInfo.TYPE_USB_HEADSET || d.type == AudioDeviceInfo.TYPE_USB_DEVICE)
-        }
-        val bluetoothDevice = outputs.firstOrNull { d ->
-            d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
-        }
-        val wiredDevice = outputs.firstOrNull { d ->
-            d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                d.type == AudioDeviceInfo.TYPE_LINE_ANALOG
-        }
-        val internalSpeaker = outputs.firstOrNull { d ->
-            d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-        }
+                val usbDevice = outputs.firstOrNull { d ->
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        (d.type == AudioDeviceInfo.TYPE_USB_HEADSET || d.type == AudioDeviceInfo.TYPE_USB_DEVICE)
+                }
+                val bluetoothDevice = outputs.firstOrNull { d ->
+                    d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET) ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                }
+                val wiredDevice = outputs.firstOrNull { d ->
+                    d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        d.type == AudioDeviceInfo.TYPE_LINE_ANALOG
+                }
+                val internalSpeaker = outputs.firstOrNull { d ->
+                    d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
 
-        val activeDevice = usbDevice ?: bluetoothDevice ?: wiredDevice ?: internalSpeaker
-        val rawName = activeDevice?.productName?.toString()?.trim().orEmpty()
+                val activeDevice = usbDevice ?: bluetoothDevice ?: wiredDevice ?: internalSpeaker
+                val rawName = activeDevice?.productName?.toString()?.trim().orEmpty()
 
-        val route = when {
-            usbDevice != null -> RouteInfo(
-                label = rawName.ifBlank { "USB DAC" },
-                category = AudioOutputCategory.USB_DAC,
-                isBt = false,
-                isWired = false,
-                isUsb = true
-            )
-            bluetoothDevice != null -> {
-                val cat = classifyBluetoothDevice(rawName, bluetoothDevice.type)
-                RouteInfo(
-                    label = rawName.ifBlank {
-                        when (cat) {
-                            AudioOutputCategory.CAR -> "Car Audio"
-                            AudioOutputCategory.TWS -> "TWS Earbuds"
-                            AudioOutputCategory.SPEAKER -> "Bluetooth Speaker"
-                            AudioOutputCategory.USB_DAC -> "USB DAC"
-                            else -> "Bluetooth Audio"
-                        }
-                    },
-                    category = cat,
-                    isBt = true,
-                    isWired = false,
-                    isUsb = false
+                val route = when {
+                    usbDevice != null -> RouteInfo(
+                        label = rawName.ifBlank { "USB DAC" },
+                        category = AudioOutputCategory.USB_DAC,
+                        isBt = false,
+                        isWired = false,
+                        isUsb = true
+                    )
+                    bluetoothDevice != null -> {
+                        val cat = classifyBluetoothDevice(rawName, bluetoothDevice.type)
+                        RouteInfo(
+                            label = rawName.ifBlank {
+                                when (cat) {
+                                    AudioOutputCategory.CAR -> "Car Audio"
+                                    AudioOutputCategory.TWS -> "TWS Earbuds"
+                                    AudioOutputCategory.SPEAKER -> "Bluetooth Speaker"
+                                    AudioOutputCategory.USB_DAC -> "USB DAC"
+                                    else -> "Bluetooth Audio"
+                                }
+                            },
+                            category = cat,
+                            isBt = true,
+                            isWired = false,
+                            isUsb = false
+                        )
+                    }
+                    wiredDevice != null -> RouteInfo(
+                        label = if (rawName.isNotBlank() && !rawName.equals("headset", ignoreCase = true)) {
+                            rawName
+                        } else {
+                            "Wired Headphones"
+                        },
+                        category = AudioOutputCategory.HEADPHONES,
+                        isBt = false,
+                        isWired = true,
+                        isUsb = false
+                    )
+                    else -> RouteInfo(
+                        label = fallbackLabel,
+                        category = AudioOutputCategory.PHONE,
+                        isBt = false,
+                        isWired = false,
+                        isUsb = false
+                    )
+                }
+
+                val sampleRates = runCatching { activeDevice?.sampleRates?.toList().orEmpty().sorted() }.getOrDefault(emptyList())
+                val encodings = runCatching {
+                    activeDevice?.encodings?.toList()?.mapNotNull { enc -> encodingLabel(enc) }?.distinct().orEmpty()
+                }.getOrDefault(emptyList())
+                val channels = runCatching { activeDevice?.channelCounts?.toList().orEmpty().sorted() }.getOrDefault(emptyList())
+
+                _state.value = AudioOutputState(
+                    deviceLabel = route.label,
+                    category = route.category,
+                    isBluetooth = route.isBt,
+                    isWired = route.isWired,
+                    isUsb = route.isUsb,
+                    volumeFraction = frac,
+                    currentVolumeStep = curVol,
+                    maxVolumeStep = maxVol,
+                    supportedSampleRatesHz = sampleRates,
+                    supportedEncodings = encodings,
+                    supportedChannels = channels
                 )
             }
-            wiredDevice != null -> RouteInfo(
-                label = if (rawName.isNotBlank() && !rawName.equals("headset", ignoreCase = true)) {
-                    rawName
-                } else {
-                    "Wired Headphones"
-                },
-                category = AudioOutputCategory.HEADPHONES,
-                isBt = false,
-                isWired = true,
-                isUsb = false
-            )
-            else -> RouteInfo(
-                label = defaultPhoneLabel,
-                category = AudioOutputCategory.PHONE,
-                isBt = false,
-                isWired = false,
-                isUsb = false
-            )
         }
-
-        val sampleRates = runCatching { activeDevice?.sampleRates?.toList().orEmpty().sorted() }.getOrDefault(emptyList())
-        val encodings = runCatching {
-            activeDevice?.encodings?.toList()?.mapNotNull { enc -> encodingLabel(enc) }?.distinct().orEmpty()
-        }.getOrDefault(emptyList())
-        val channels = runCatching { activeDevice?.channelCounts?.toList().orEmpty().sorted() }.getOrDefault(emptyList())
-
-        _state.value = AudioOutputState(
-            deviceLabel = route.label,
-            category = route.category,
-            isBluetooth = route.isBt,
-            isWired = route.isWired,
-            isUsb = route.isUsb,
-            volumeFraction = frac,
-            currentVolumeStep = curVol,
-            maxVolumeStep = maxVol,
-            supportedSampleRatesHz = sampleRates,
-            supportedEncodings = encodings,
-            supportedChannels = channels
-        )
     }
 
     fun setMediaVolumeFraction(fraction: Float) {

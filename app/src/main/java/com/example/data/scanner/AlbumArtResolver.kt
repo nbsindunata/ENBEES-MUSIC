@@ -18,11 +18,12 @@ import java.util.concurrent.ConcurrentHashMap
 
 object AlbumArtResolver {
 
-    private val memoryCache = object : LruCache<String, ByteArray>(12 * 1024 * 1024) {
+    private val memoryCache = object : LruCache<String, ByteArray>(10 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
 
     private val knownNoArt = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightLocks = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     fun peekMemory(uriString: String?): ByteArray? {
         if (uriString.isNullOrBlank()) return null
@@ -47,20 +48,21 @@ object AlbumArtResolver {
         bytes: ByteArray
     ) {
         if (bytes.isEmpty() || uriString.isBlank()) return
-        memoryCache.put(uriString, bytes)
+        val cachedBytes = compactIfOversized(bytes)
+        memoryCache.put(uriString, cachedBytes)
         knownNoArt.remove(uriString)
         runCatching {
             val dir = File(context.applicationContext.filesDir, "downloaded_art").apply { mkdirs() }
-            File(dir, "uri_${uriString.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+            File(dir, "uri_${uriString.hashCode().toUInt().toString(16)}.img").writeBytes(cachedBytes)
 
             val normTitle = normalizeArtKeyPart(title)
             val normArtist = normalizeArtKeyPart(artist)
             if (normTitle.isNotBlank() && normArtist.isNotBlank()) {
                 val metaKey = "$normArtist|$normTitle"
-                File(dir, "meta_${metaKey.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+                File(dir, "meta_${metaKey.hashCode().toUInt().toString(16)}.img").writeBytes(cachedBytes)
             }
             if (normTitle.isNotBlank()) {
-                File(dir, "title_${normTitle.hashCode().toUInt().toString(16)}.img").writeBytes(bytes)
+                File(dir, "title_${normTitle.hashCode().toUInt().toString(16)}.img").writeBytes(cachedBytes)
             }
         }
     }
@@ -73,40 +75,97 @@ object AlbumArtResolver {
 
         return withContext(Dispatchers.IO) {
             memoryCache.get(key)?.let { return@withContext it }
+            if (knownNoArt.contains(key)) return@withContext null
 
-            val cacheFile = getCacheFile(context, key)
-            if (cacheFile.exists() && cacheFile.length() > 0L) {
-                val cached = runCatching { cacheFile.readBytes() }.getOrNull()
-                if (cached != null && cached.isNotEmpty()) {
-                    memoryCache.put(key, cached)
-                    return@withContext cached
+            val lock = inFlightLocks.computeIfAbsent(key) { kotlinx.coroutines.sync.Mutex() }
+            lock.lock()
+            try {
+                memoryCache.get(key)?.let { return@withContext it }
+                if (knownNoArt.contains(key)) return@withContext null
+
+                val cacheFile = getCacheFile(context, key)
+                if (cacheFile.exists() && cacheFile.length() > 0L) {
+                    val cached = runCatching { cacheFile.readBytes() }.getOrNull()
+                    if (cached != null && cached.isNotEmpty()) {
+                        val compact = compactIfOversized(cached)
+                        if (compact.size <= MAX_MEMORY_ART_BYTES) {
+                            memoryCache.put(key, compact)
+                        }
+                        return@withContext compact
+                    }
+                }
+
+                findPersistentDownloadedArtworkByUri(context, key)?.let { persisted ->
+                    val compact = compactIfOversized(persisted)
+                    if (compact.size <= MAX_MEMORY_ART_BYTES) {
+                        memoryCache.put(key, compact)
+                    }
+                    return@withContext compact
+                }
+
+                val extracted = extractArtworkBytes(context, track)
+                if (extracted != null && extracted.isNotEmpty()) {
+                    val compact = compactIfOversized(extracted)
+                    if (compact.size <= MAX_MEMORY_ART_BYTES) {
+                        memoryCache.put(key, compact)
+                    }
+                    runCatching {
+                        cacheFile.parentFile?.mkdirs()
+                        cacheFile.writeBytes(compact)
+                    }
+                    return@withContext compact
+                }
+
+                findPersistentDownloadedArtworkByMeta(context, track)?.let { persisted ->
+                    val compact = compactIfOversized(persisted)
+                    if (compact.size <= MAX_MEMORY_ART_BYTES) {
+                        memoryCache.put(key, compact)
+                    }
+                    return@withContext compact
+                }
+
+                knownNoArt.add(key)
+                null
+            } finally {
+                lock.unlock()
+                if (!lock.isLocked) {
+                    inFlightLocks.remove(key, lock)
                 }
             }
-
-            findPersistentDownloadedArtworkByUri(context, key)?.let { persisted ->
-                memoryCache.put(key, persisted)
-                return@withContext persisted
-            }
-
-            val extracted = extractArtworkBytes(context, track)
-            if (extracted != null && extracted.isNotEmpty()) {
-                memoryCache.put(key, extracted)
-                runCatching {
-                    cacheFile.parentFile?.mkdirs()
-                    cacheFile.writeBytes(extracted)
-                }
-                return@withContext extracted
-            }
-
-            findPersistentDownloadedArtworkByMeta(context, track)?.let { persisted ->
-                memoryCache.put(key, persisted)
-                return@withContext persisted
-            }
-
-            knownNoArt.add(key)
-            null
         }
     }
+
+    private fun compactIfOversized(bytes: ByteArray): ByteArray {
+        if (bytes.size <= OVERSIZED_ART_THRESHOLD_BYTES) return bytes
+        return runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxSide <= 0) return bytes
+            var sample = 1
+            while ((maxSide / sample) > COMPACT_MAX_DIM_PX) {
+                sample *= 2
+            }
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                android.graphics.BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+            ) ?: return bytes
+            val out = ByteArrayOutputStream()
+            decoded.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            decoded.recycle()
+            val compressed = out.toByteArray()
+            if (compressed.isNotEmpty() && compressed.size < bytes.size) compressed else bytes
+        }.getOrDefault(bytes)
+    }
+
+    private const val OVERSIZED_ART_THRESHOLD_BYTES = 750_000
+    private const val MAX_MEMORY_ART_BYTES = 1_500_000
+    private const val COMPACT_MAX_DIM_PX = 768
 
     private fun getCacheFile(context: Context, uriString: String): File {
         val dir = File(context.cacheDir, "album_art")

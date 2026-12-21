@@ -413,7 +413,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val activeRadioGenreLabel: StateFlow<String> = _activeRadioGenreLabel.asStateFlow()
 
     val preferences: StateFlow<UserAudioPreferences> = preferencesRepository.preferencesFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, UserAudioPreferences())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            preferencesRepository.readCachedStartupPreferences()
+        )
 
     val currentSortOption: StateFlow<LibrarySortOption> = preferences
         .map { LibrarySortOption.fromKey(it.librarySortOption) }
@@ -1174,11 +1178,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun populateSmartShuffle3to1Queue(
         anchor: TrackEntity,
-        baseOriginals: List<TrackEntity>
+        baseOriginals: List<TrackEntity>,
+        deferDelayMs: Long = 0L
     ) {
         if (baseOriginals.isEmpty()) return
         smartShuffleInterleaveJob?.cancel()
         smartShuffleInterleaveJob = viewModelScope.launch(Dispatchers.IO) {
+            if (deferDelayMs > 0L) {
+                delay(deferDelayMs)
+            }
+            if (_shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE) return@launch
             val desiredRecs = ((baseOriginals.size + 2) / 3).coerceIn(1, 5)
             val recs = fetchSmartShuffleRecommendationsBatch(
                 anchorTrack = anchor,
@@ -2188,7 +2197,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 shuffleMode = activeMode.toPlayerOption()
             )
             if (activeMode == PlaybackShuffleMode.SMART_SHUFFLE) {
-                populateSmartShuffle3to1Queue(anchor = track, baseOriginals = list)
+                populateSmartShuffle3to1Queue(
+                    anchor = track,
+                    baseOriginals = list,
+                    deferDelayMs = if (!hasAnyOnline) 1_800L else 0L
+                )
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start playTrack: ${t.message}", t)

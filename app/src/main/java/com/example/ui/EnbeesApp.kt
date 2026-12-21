@@ -155,14 +155,21 @@ private suspend fun SnackbarHostState.showTimedSnackbar(
 }
 
 @Composable
-fun EnbeesApp(viewModel: MusicViewModel = viewModel()) {
+fun EnbeesApp(
+    viewModel: MusicViewModel = viewModel(),
+    initialTheme: AppThemeOption = AppThemeOption.ESPRESSO_GOLD
+) {
     val context = LocalContext.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val currentLanguage = remember(preferences.appLanguageCode) {
         AppLanguage.fromCode(preferences.appLanguageCode)
     }
-    val activeTheme = remember(preferences.selectedThemeId, preferences.darkTheme) {
-        AppThemeOption.fromKey(preferences.selectedThemeId, preferences.darkTheme)
+    val activeTheme = remember(preferences.isLoaded, preferences.selectedThemeId, preferences.darkTheme, initialTheme) {
+        if (!preferences.isLoaded && preferences.selectedThemeId == initialTheme.name) {
+            initialTheme
+        } else {
+            AppThemeOption.fromKey(preferences.selectedThemeId, preferences.darkTheme)
+        }
     }
     val localizedStrings = remember(currentLanguage) { stringsFor(currentLanguage) }
     val artworkLoader = remember(viewModel) {
