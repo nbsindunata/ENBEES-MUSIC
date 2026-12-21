@@ -124,14 +124,15 @@ class UsbDacDetector(
         return runCatching { usbManager?.hasPermission(target) == true }.getOrDefault(false)
     }
 
-    fun scanConnectedDacs(): UsbDevice? {
-        val manager = usbManager ?: run {
-            updateCurrentDevice(null)
-            return null
-        }
-        val found = runCatching {
+    fun findConnectedDac(): UsbDevice? {
+        val manager = usbManager ?: return null
+        return runCatching {
             manager.deviceList.values.firstOrNull { isUsbAudioDac(it) }
         }.getOrNull()
+    }
+
+    fun scanConnectedDacs(): UsbDevice? {
+        val found = findConnectedDac()
         updateCurrentDevice(found)
         return found
     }
@@ -142,7 +143,7 @@ class UsbDacDetector(
      */
     fun requestPermissionIfNeeded(device: UsbDevice? = currentDevice, force: Boolean = false): Boolean {
         val manager = usbManager ?: return false
-        val target = device ?: scanConnectedDacs() ?: return false
+        val target = device ?: findConnectedDac() ?: return false
         if (runCatching { manager.hasPermission(target) }.getOrDefault(false)) {
             return true
         }
@@ -169,10 +170,16 @@ class UsbDacDetector(
     }
 
     private fun updateCurrentDevice(device: UsbDevice?) {
+        val prevInfo = _connectedDac.value
+        val nextInfo = device?.let { toDacInfo(it) }
         currentDevice = device
-        val info = device?.let { toDacInfo(it) }
-        _connectedDac.value = info
-        onDacChanged(device, info)
+        val changed = prevInfo?.deviceId != nextInfo?.deviceId ||
+            prevInfo?.deviceName != nextInfo?.deviceName ||
+            prevInfo?.hasPermission != nextInfo?.hasPermission
+        if (changed) {
+            _connectedDac.value = nextInfo
+            onDacChanged(device, nextInfo)
+        }
     }
 
     private fun toDacInfo(device: UsbDevice): UsbDacInfo {

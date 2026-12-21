@@ -1416,7 +1416,7 @@ class AudioPlayerManager(
             val detector = usbDacDetector
             val hal14 = usbBitPerfect14Manager
             val userSpace = usbUserSpaceDriver
-            val usbDevice = detector?.scanConnectedDacs()
+            val usbDevice = detector?.findConnectedDac()
             val audioDevice = hal14?.findActiveUsbAudioDevice()
             val hasAnyUsbDac = usbDevice != null || audioDevice != null
 
@@ -1496,7 +1496,7 @@ class AudioPlayerManager(
             // Path 2: USB User-Space driver (Android 13 & below, or HAL rejection fallback)
             val dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
                 ?: audioDevice?.productName?.toString()
-            if (usbDevice != null && detector != null && !detector.hasPermission(usbDevice)) {
+            if (usbDevice != null && !detector.hasPermission(usbDevice)) {
                 if (UsbUserSpaceDriver.nativeLoaded) {
                     detector.requestPermissionIfNeeded(usbDevice)
                     AudioEngineBridge.updateUsbBitPerfectState(
@@ -1527,7 +1527,7 @@ class AudioPlayerManager(
 
             // If native user-space driver is available and permitted, sink will open it on next configure;
             // otherwise honestly report standard AudioFlinger fallback.
-            if (usbDevice != null && detector?.hasPermission(usbDevice) == true && UsbUserSpaceDriver.nativeLoaded) {
+            if (usbDevice != null && detector.hasPermission(usbDevice) && UsbUserSpaceDriver.nativeLoaded) {
                 val manager = detector.getUsbManager()
                 if (manager != null && userSpace != null) {
                     val opened = userSpace.openAndStart(
@@ -1603,7 +1603,7 @@ class AudioPlayerManager(
             val detector = usbDacDetector ?: return false
             val userSpace = usbUserSpaceDriver ?: return false
             if (!UsbUserSpaceDriver.nativeLoaded) return false
-            val device = detector.scanConnectedDacs() ?: return false
+            val device = detector.findConnectedDac() ?: return false
             if (!detector.hasPermission(device)) {
                 detector.requestPermissionIfNeeded(device)
                 AudioEngineBridge.updateUsbBitPerfectState(
