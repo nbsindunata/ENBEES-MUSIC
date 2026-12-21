@@ -88,7 +88,7 @@ class PlaybackService : MediaSessionService() {
             }
             val hasUsb = devices.any { info ->
                 info.isSink && (info.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    info.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.type == AudioDeviceInfo.TYPE_USB_HEADSET))
             }
             if (hasUsb) {
                 AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, mediaSession?.player as? ExoPlayer)
@@ -99,7 +99,7 @@ class PlaybackService : MediaSessionService() {
             val devices = removedDevices ?: return
             val removedUsb = devices.any { info ->
                 info.isSink && (info.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    info.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.type == AudioDeviceInfo.TYPE_USB_HEADSET))
             }
             if (removedUsb) {
                 AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, mediaSession?.player as? ExoPlayer)

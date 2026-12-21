@@ -1350,6 +1350,7 @@ class AudioPlayerManager(
         private fun isUsbExclusiveSelected(): Boolean =
             AudioEngineBridge.selectedDriverKey.value.equals("USB_EXCLUSIVE", ignoreCase = true)
 
+        @OptIn(UnstableApi::class)
         private fun pcmEncodingToBitDepth(encoding: Int): Int = when (encoding) {
             C.ENCODING_PCM_8BIT -> 8
             C.ENCODING_PCM_16BIT -> 16
@@ -1358,6 +1359,7 @@ class AudioPlayerManager(
             else -> 16
         }
 
+        @OptIn(UnstableApi::class)
         private fun pcmEncodingToLabel(encoding: Int): String = when (encoding) {
             C.ENCODING_PCM_8BIT -> "PCM 8-bit"
             C.ENCODING_PCM_16BIT -> "PCM 16-bit"
@@ -1407,6 +1409,7 @@ class AudioPlayerManager(
             refreshUsbBitPerfectPath(appContext, player)
         }
 
+        @OptIn(UnstableApi::class)
         fun refreshUsbBitPerfectPath(context: Context, player: ExoPlayer? = activeServicePlayer) {
             val appContext = context.applicationContext
             val exclusiveSelected = isUsbExclusiveSelected()
@@ -1591,6 +1594,7 @@ class AudioPlayerManager(
             lastConfiguredPcmFormat = null
         }
 
+        @OptIn(UnstableApi::class)
         private fun tryEngageUserSpaceFromSink(context: Context, pcmFormat: Format): Boolean {
             if (!isUsbExclusiveSelected()) return false
             if (!AudioEngineBridge.dspBypassVerified.value) return false

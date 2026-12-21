@@ -27,7 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import com.example.data.local.TrackEntity
 import com.example.player.usb.ActiveTrackAudioFormat
 
@@ -82,6 +84,7 @@ private val KNOWN_LOSSY_MIME_SUBSTRINGS = listOf(
     "eac3"
 )
 
+@OptIn(UnstableApi::class)
 private fun isHighBitDepthPcmEncoding(pcmEncoding: Int): Boolean =
     pcmEncoding == C.ENCODING_PCM_24BIT ||
         pcmEncoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN ||
@@ -89,6 +92,7 @@ private fun isHighBitDepthPcmEncoding(pcmEncoding: Int): Boolean =
         pcmEncoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN ||
         pcmEncoding == C.ENCODING_PCM_FLOAT
 
+@OptIn(UnstableApi::class)
 private fun pcmEncodingBitDepth(pcmEncoding: Int): Int = when (pcmEncoding) {
     C.ENCODING_PCM_8BIT -> 8
     C.ENCODING_PCM_16BIT -> 16

@@ -8,8 +8,10 @@ import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.os.Build
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import java.util.concurrent.Executor
 
 /**
@@ -53,7 +55,7 @@ class UsbBitPerfect14Manager(
         return runCatching {
             am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { info ->
                 info.isSink && (info.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    info.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.type == AudioDeviceInfo.TYPE_USB_HEADSET))
             }
         }.getOrNull()
     }
@@ -236,6 +238,8 @@ class UsbBitPerfect14Manager(
             else -> AudioFormat.CHANNEL_OUT_STEREO
         }
 
+        @OptIn(UnstableApi::class)
+        @RequiresApi(Build.VERSION_CODES.S)
         private fun exoEncodingToFrameworkEncoding(encoding: Int): Int = when (encoding) {
             C.ENCODING_PCM_8BIT -> AudioFormat.ENCODING_PCM_8BIT
             C.ENCODING_PCM_16BIT -> AudioFormat.ENCODING_PCM_16BIT

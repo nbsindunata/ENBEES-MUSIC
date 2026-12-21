@@ -218,11 +218,15 @@ class UsbDirectAudioSink(
     }
 
     override fun setOffloadMode(offloadMode: Int) {
-        delegate.setOffloadMode(offloadMode)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            delegate.setOffloadMode(offloadMode)
+        }
     }
 
     override fun setOffloadDelayPadding(delayInFrames: Int, paddingInFrames: Int) {
-        delegate.setOffloadDelayPadding(delayInFrames, paddingInFrames)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            delegate.setOffloadDelayPadding(delayInFrames, paddingInFrames)
+        }
     }
 
     override fun setVolume(volume: Float) {
