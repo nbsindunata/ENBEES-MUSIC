@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -96,6 +98,7 @@ import com.example.ui.components.TrackArtworkLoader
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
+import com.example.ui.screens.AodVinylScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
@@ -250,6 +253,7 @@ fun EnbeesApp(
             val activeRadioGenreLabel by viewModel.activeRadioGenreLabel.collectAsStateWithLifecycle()
 
             var showNowPlaying by remember { mutableStateOf(false) }
+            var showAodScreen by remember { mutableStateOf(false) }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
             var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
             var trackForDetailsDialog by remember { mutableStateOf<TrackEntity?>(null) }
@@ -607,7 +611,9 @@ fun EnbeesApp(
                                         onSetPreAmp = viewModel::setPreAmp,
                                         onApplyPreset = viewModel::applyEqPreset,
                                         onSaveCustomPreset = viewModel::saveCustomEqPreset,
-                                        onDeleteCustomPreset = viewModel::deleteCustomEqPreset
+                                        onDeleteCustomPreset = viewModel::deleteCustomEqPreset,
+                                        onSelectSurroundMode = viewModel::setSurroundMode,
+                                        onSelectSpatialAudioMode = viewModel::setSpatialAudioMode
                                     )
                                 }
 
@@ -656,7 +662,10 @@ fun EnbeesApp(
                                         },
                                         onSelectAudioOutputDriver = viewModel::setAudioOutputDriver,
                                         onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
-                                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled
+                                        onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
+                                        onToggleAod = viewModel::setAodEnabled,
+                                        onSelectAodStyle = viewModel::setAodStyle,
+                                        onPreviewAod = { showAodScreen = true }
                                     )
                                 }
                             }
@@ -738,7 +747,24 @@ fun EnbeesApp(
                         onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
                         activeRadioGenreLabel = activeRadioGenreLabel,
                         usbBitPerfectState = usbBitPerfectState,
-                        activeTrackAudioFormat = activeTrackAudioFormat
+                        activeTrackAudioFormat = activeTrackAudioFormat,
+                        aodEnabled = preferences.aodEnabled,
+                        onOpenAod = { showAodScreen = true }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showAodScreen,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    AodVinylScreen(
+                        track = playbackState.currentTrack,
+                        isPlaying = playbackState.isPlaying,
+                        styleKey = preferences.aodStyle,
+                        isIndonesian = AppLanguage.fromCode(preferences.appLanguageCode) == AppLanguage.INDONESIAN,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onDismiss = { showAodScreen = false }
                     )
                 }
             }

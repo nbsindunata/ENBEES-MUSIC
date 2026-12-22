@@ -28,12 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.SpatialAudio
+import androidx.compose.material.icons.outlined.SurroundSound
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +66,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.EqPresetEntity
+import com.example.player.SpatialAudioMode
+import com.example.player.SurroundMode
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
@@ -82,7 +87,9 @@ fun EqualizerScreen(
     onSetPreAmp: (Float) -> Unit,
     onApplyPreset: (EqPresetEntity) -> Unit,
     onSaveCustomPreset: (String) -> Unit,
-    onDeleteCustomPreset: (Long) -> Unit
+    onDeleteCustomPreset: (Long) -> Unit,
+    onSelectSurroundMode: (SurroundMode) -> Unit = {},
+    onSelectSpatialAudioMode: (SpatialAudioMode) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -338,6 +345,130 @@ fun EqualizerScreen(
                             ),
                             modifier = Modifier.testTag("eq_preset_${preset.name}")
                         )
+                    }
+                }
+            }
+        }
+
+        // Dedicated Surround (5.1 / 7.1) & Binaural / Spatial Audio Engine — separate from EQ presets
+        item {
+            val spatialEnabled = !eqState.bitPerfectMode
+            EnbeesSurfaceCard(
+                contentPadding = 16.dp,
+                borderWidth = if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) 1.dp else 0.75.dp,
+                borderColor = if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) {
+                    accents.goldAccent.copy(alpha = 0.75f)
+                } else {
+                    accents.cardBorder
+                },
+                modifier = Modifier.testTag("eq_surround_spatial_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SpatialAudio,
+                            contentDescription = "Surround and Spatial Audio",
+                            tint = accents.goldAccent
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Surround & Spatial Audio",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            Text(
+                                text = if (eqState.bitPerfectMode) {
+                                    "Nonaktif saat mode Bit-Perfect aktif"
+                                } else {
+                                    "Terpisah dari preset EQ — tidak mengubah slider kustom"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SurroundSound,
+                                contentDescription = null,
+                                tint = accents.goldSoft,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Surround",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(SurroundMode.entries, key = { it.key }) { mode ->
+                                val selected = eqState.surroundMode == mode && spatialEnabled
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = spatialEnabled,
+                                    onClick = { onSelectSurroundMode(mode) },
+                                    label = { Text(mode.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accents.goldAccent,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.testTag("eq_surround_${mode.key}")
+                                )
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Binaural & Spatial Audio",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(SpatialAudioMode.entries, key = { it.key }) { mode ->
+                                val selected = eqState.spatialAudioMode == mode && spatialEnabled
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = spatialEnabled,
+                                    onClick = { onSelectSpatialAudioMode(mode) },
+                                    label = { Text(mode.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accents.goldAccent,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.testTag("eq_spatial_${mode.key}")
+                                )
+                            }
+                        }
+                    }
+
+                    if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) {
+                        val activeSummary = listOfNotNull(
+                            eqState.surroundMode.takeIf { it != SurroundMode.OFF }?.let { "Surround ${it.label}" },
+                            eqState.spatialAudioMode.takeIf { it != SpatialAudioMode.OFF }?.label
+                        ).joinToString(" + ")
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "Aktif via DSP Virtualizer: $activeSummary (otomatis bypass pada USB Bit-Perfect)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accents.goldSoft,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }

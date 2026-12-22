@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.HighQuality
@@ -114,7 +115,10 @@ fun SettingsScreen(
     onImportBackupFile: () -> Unit = {},
     onSelectAudioOutputDriver: (String) -> Unit = {},
     onSelectOutputSampleRateMode: (String) -> Unit = {},
-    onToggleFloat32Pcm: (Boolean) -> Unit = {}
+    onToggleFloat32Pcm: (Boolean) -> Unit = {},
+    onToggleAod: (Boolean) -> Unit = {},
+    onSelectAodStyle: (String) -> Unit = {},
+    onPreviewAod: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -248,6 +252,102 @@ fun SettingsScreen(
                     icon = Icons.Outlined.Lyrics,
                     switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsToggleRow(
+                    title = if (currentLang == AppLanguage.INDONESIAN) "Always on Display (AOD)" else "Always on Display (AOD)",
+                    subtitle = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Tampilkan layar hitam OLED dengan vinyl berputar saat musik diputar"
+                    } else {
+                        "Show an OLED black screen with a spinning vinyl silhouette while playing"
+                    },
+                    checked = preferences.aodEnabled,
+                    onCheckedChange = onToggleAod,
+                    icon = Icons.Outlined.Album,
+                    switchModifier = Modifier.testTag("settings_aod_switch")
+                )
+
+                AnimatedVisibility(visible = preferences.aodEnabled) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
+                        Text(
+                            text = if (currentLang == AppLanguage.INDONESIAN) "Pilih Gaya Vinyl AOD" else "Select AOD Vinyl Style",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accents.goldSoft
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AodVinylStyle.entries.forEach { style ->
+                                val selected = style.key.equals(preferences.aodStyle, ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) Color(0xFF0B0A0C) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 0.75.dp,
+                                        color = if (selected) accents.goldAccent else accents.cardBorder
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectAodStyle(style.key) }
+                                        .testTag("settings_aod_style_${style.key}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AodVinylIconVisual(
+                                                style = style,
+                                                spinAngle = 24f,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (currentLang == AppLanguage.INDONESIAN) style.labelId else style.labelEn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onPreviewAod,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_aod_preview_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Album,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (currentLang == AppLanguage.INDONESIAN) "Aktifkan Layar AOD Sekarang" else "Launch AOD Screen Now",
+                                color = accents.goldSoft
+                            )
+                        }
+                    }
+                }
             }
         }
 

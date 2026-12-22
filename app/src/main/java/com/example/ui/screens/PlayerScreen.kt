@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Album
 import com.example.ui.components.EnbeesIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -136,7 +138,9 @@ fun PlayerScreen(
     onToggleFloat32Pcm: (Boolean) -> Unit = {},
     activeRadioGenreLabel: String = "",
     usbBitPerfectState: com.example.player.usb.UsbBitPerfectState = com.example.player.usb.UsbBitPerfectState(),
-    activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat()
+    activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat(),
+    aodEnabled: Boolean = false,
+    onOpenAod: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -495,6 +499,24 @@ fun PlayerScreen(
                 }
             }
         }
+        }
+
+        if (aodEnabled) {
+            IconButton(
+                onClick = onOpenAod,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 8.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("player_open_aod_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Album,
+                    contentDescription = "Always on Display",
+                    tint = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 
@@ -873,7 +895,19 @@ private fun LyricsPlayerLayout(
     onToggleTranslate: (List<String>) -> Unit,
     onSeekToLine: (Long) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.72f),
+                        0.45f to Color.Black.copy(alpha = 0.62f),
+                        1.0f to Color.Black.copy(alpha = 0.78f)
+                    )
+                )
+            )
+    ) {
         // Top mini bar: album art thumbnail (return to vinyl) + centered handle pill
         Box(
             modifier = Modifier
@@ -910,7 +944,7 @@ private fun LyricsPlayerLayout(
                     .width(38.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(palette.onSurface.copy(alpha = 0.28f))
+                    .background(Color.White.copy(alpha = 0.36f))
                     .clickable(onClick = onClose)
                     .testTag("now_playing_close")
             )
@@ -933,6 +967,7 @@ private fun LyricsPlayerLayout(
             onOpenManualEdit = onOpenManualEdit,
             onOpenLyricsTools = onOpenLyricsTools,
             onToggleTranslate = onToggleTranslate,
+            forceDarkBackdrop = true,
             modifier = Modifier.weight(1f)
         )
 

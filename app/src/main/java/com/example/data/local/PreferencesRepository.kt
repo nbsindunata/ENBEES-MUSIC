@@ -47,6 +47,10 @@ data class UserAudioPreferences(
     val audioOutputDriver: String = "AAUDIO",
     val outputSampleRateMode: String = "AUTO",
     val float32PcmEnabled: Boolean = true,
+    val aodEnabled: Boolean = false,
+    val aodStyle: String = "VINYL_SILHOUETTE",
+    val surroundMode: String = "OFF",
+    val spatialAudioMode: String = "OFF",
     val isLoaded: Boolean = false
 )
 
@@ -81,6 +85,10 @@ class PreferencesRepository(private val context: Context) {
         val AUDIO_OUTPUT_DRIVER = stringPreferencesKey("audio_output_driver")
         val OUTPUT_SAMPLE_RATE_MODE = stringPreferencesKey("output_sample_rate_mode")
         val FLOAT32_PCM_ENABLED = booleanPreferencesKey("float32_pcm_enabled")
+        val AOD_ENABLED = booleanPreferencesKey("aod_enabled")
+        val AOD_STYLE = stringPreferencesKey("aod_style")
+        val SURROUND_MODE = stringPreferencesKey("surround_mode")
+        val SPATIAL_AUDIO_MODE = stringPreferencesKey("spatial_audio_mode")
     }
 
     private val startupPrefs by lazy {
@@ -169,6 +177,10 @@ class PreferencesRepository(private val context: Context) {
             audioOutputDriver = prefs[Keys.AUDIO_OUTPUT_DRIVER] ?: "AAUDIO",
             outputSampleRateMode = prefs[Keys.OUTPUT_SAMPLE_RATE_MODE] ?: "AUTO",
             float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,
+            aodEnabled = prefs[Keys.AOD_ENABLED] ?: false,
+            aodStyle = prefs[Keys.AOD_STYLE] ?: "VINYL_SILHOUETTE",
+            surroundMode = prefs[Keys.SURROUND_MODE] ?: "OFF",
+            spatialAudioMode = prefs[Keys.SPATIAL_AUDIO_MODE] ?: "OFF",
             isLoaded = true
         )
     }.onEach { loaded ->
@@ -250,6 +262,30 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setFloat32PcmEnabled(enabled: Boolean) {
         context.enbeesDataStore.edit {
             it[Keys.FLOAT32_PCM_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAodEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit {
+            it[Keys.AOD_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAodStyle(styleKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.AOD_STYLE] = styleKey
+        }
+    }
+
+    suspend fun setSurroundMode(modeKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.SURROUND_MODE] = modeKey
+        }
+    }
+
+    suspend fun setSpatialAudioMode(modeKey: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.SPATIAL_AUDIO_MODE] = modeKey
         }
     }
 

@@ -188,7 +188,9 @@ data class EqUiState(
     val virtualizerStrength: Int = 180,
     val preAmpDb: Float = 0f,
     val carAudioBoostEnabled: Boolean = false,
-    val activePresetName: String = "Warm Walnut"
+    val activePresetName: String = "Warm Walnut",
+    val surroundMode: com.example.player.SurroundMode = com.example.player.SurroundMode.OFF,
+    val spatialAudioMode: com.example.player.SpatialAudioMode = com.example.player.SpatialAudioMode.OFF
 )
 
 enum class OnlineSearchFilterOption {
@@ -681,6 +683,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setPreAmp(db: Float) = equalizerManager.setPreAmp(db)
     fun setCarAudioBoostEnabled(enabled: Boolean) = equalizerManager.setCarAudioBoostEnabled(enabled)
     fun toggleCarAudioBoost() = equalizerManager.setCarAudioBoostEnabled(!equalizerManager.state.value.carAudioBoostEnabled)
+    fun setSurroundMode(mode: com.example.player.SurroundMode) = equalizerManager.setSurroundMode(mode)
+    fun setSpatialAudioMode(mode: com.example.player.SpatialAudioMode) = equalizerManager.setSpatialAudioMode(mode)
     fun applyEqPreset(preset: EqPresetEntity) = equalizerManager.applyPreset(preset)
     fun saveCustomEqPreset(name: String) = equalizerManager.saveCurrentAsPreset(name)
     fun deleteCustomEqPreset(id: Long) = equalizerManager.deleteCustomPreset(id)
@@ -2677,6 +2681,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAodEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAodEnabled(enabled)
+        }
+    }
+
+    fun setAodStyle(styleKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setAodStyle(styleKey)
+        }
+    }
+
     fun toggleLyricsTranslation(track: TrackEntity, lines: List<String>) {
         if (lines.isEmpty()) return
         if (_showTranslatedLyrics.value) {
@@ -3032,7 +3048,9 @@ private fun EqualizerUiState.toUi(): EqUiState = EqUiState(
     virtualizerStrength = virtualizerStrength,
     preAmpDb = preAmpDb,
     carAudioBoostEnabled = carAudioBoostEnabled,
-    activePresetName = activePresetName
+    activePresetName = activePresetName,
+    surroundMode = surroundMode,
+    spatialAudioMode = spatialAudioMode
 )
 
 private fun OnlinePlatform.toBrand(): OnlineSourceBrand = when (this) {

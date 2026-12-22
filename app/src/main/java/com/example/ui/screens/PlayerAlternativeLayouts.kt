@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -61,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -420,35 +422,43 @@ fun FullPosterPlayerLayout(
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
+    val darkBase = Color(0xFF0B0A0D)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.bottomBg)
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to darkBase,
+                        0.40f to palette.midBg.copy(alpha = 0.55f),
+                        0.82f to palette.bottomBg.copy(alpha = 0.88f),
+                        1.0f to darkBase
+                    )
+                )
+            )
     ) {
-        // Full-bleed poster artwork filling upper ~78% of screen
+        // Subtle ambient blurred artwork wash filling the background seamlessly
         HighResTrackArtwork(
             track = track,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.78f)
-                .align(Alignment.TopCenter)
+                .fillMaxSize()
+                .alpha(0.28f)
+                .blur(40.dp)
         )
 
-        // Seamless multi-stop gradient dissolving artwork smoothly into player theme background
+        // Deep dark atmospheric vignette so upper lyrics stay sharp even on pure white artwork
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.50f),
-                            0.14f to Color.Black.copy(alpha = 0.24f),
-                            0.34f to Color.Black.copy(alpha = 0.28f),
-                            0.52f to palette.midBg.copy(alpha = 0.62f),
-                            0.67f to palette.bottomBg.copy(alpha = 0.92f),
-                            0.77f to palette.bottomBg,
-                            1.0f to palette.bottomBg
+                            0.0f to Color.Black.copy(alpha = 0.86f),
+                            0.30f to Color.Black.copy(alpha = 0.72f),
+                            0.58f to Color.Black.copy(alpha = 0.45f),
+                            0.84f to Color.Black.copy(alpha = 0.82f),
+                            1.0f to Color.Black.copy(alpha = 0.94f)
                         )
                     )
                 )
@@ -457,7 +467,7 @@ fun FullPosterPlayerLayout(
         Column(modifier = Modifier.fillMaxSize()) {
             PlayerDragHandle(palette = palette, onClose = onClose)
 
-            // Live translucent lyrics overlaid directly above the artwork
+            // Open upper dark-gradient slot holding centered high-contrast live lyrics
             PosterOverlaidLyricsStage(
                 lyrics = lyrics,
                 parsedSynced = parsedSynced,
@@ -470,9 +480,55 @@ fun FullPosterPlayerLayout(
                 onOpenLyrics = onOpenLyrics,
                 onTogglePlayPause = onTogglePlayPause,
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(0.42f)
                     .fillMaxWidth()
             )
+
+            // Full visible poster artwork anchored lower with blurred/feathered fade on all 4 edges
+            Box(
+                modifier = Modifier
+                    .weight(0.58f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                HighResTrackArtwork(
+                    track = track,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 460.dp)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            // Soft feather along top & bottom edges
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.16f to Color.Black,
+                                        0.86f to Color.Black,
+                                        1.0f to Color.Transparent
+                                    )
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                            // Soft feather along left & right edges approaching screen borders
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.14f to Color.Black,
+                                        0.86f to Color.Black,
+                                        1.0f to Color.Transparent
+                                    )
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -489,24 +545,24 @@ fun FullPosterPlayerLayout(
                         Text(
                             text = track.displayTitle(),
                             style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 25.sp,
+                                fontSize = 23.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = palette.accentSoft,
+                            color = Color.White,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = track.displayArtist(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                            color = palette.onSurface.copy(alpha = 0.88f),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            color = Color.White.copy(alpha = 0.84f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = contextSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.onSurfaceMuted.copy(alpha = 0.78f),
+                            color = Color.White.copy(alpha = 0.64f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -520,7 +576,7 @@ fun FullPosterPlayerLayout(
                         Icon(
                             imageVector = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
                             contentDescription = "Favorite",
-                            tint = if (track.isFavorite) palette.accentSoft else palette.onSurface
+                            tint = if (track.isFavorite) palette.accentSoft else Color.White.copy(alpha = 0.90f)
                         )
                     }
                 }
@@ -572,8 +628,14 @@ private fun PosterOverlaidLyricsStage(
     onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
     val activeIndex = remember(parsedSynced, positionMs) {
         LrcParser.findActiveLineIndex(parsedSynced, positionMs)
+    }
+    val effectiveCenterIndex = when {
+        activeIndex >= 0 -> activeIndex
+        parsedSynced.isNotEmpty() -> 0
+        else -> -1
     }
     val plainLines = remember(lyrics?.plainLyrics) {
         lyrics?.plainLyrics.orEmpty()
@@ -584,6 +646,9 @@ private fun PosterOverlaidLyricsStage(
     val listState = rememberLazyListState()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userScrollingHold by remember { mutableStateOf(false) }
+    var hasInitialCentered by remember(parsedSynced.size, parsedSynced.firstOrNull()?.timeMs) {
+        mutableStateOf(false)
+    }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
@@ -594,11 +659,40 @@ private fun PosterOverlaidLyricsStage(
         }
     }
 
-    LaunchedEffect(activeIndex, parsedSynced.size, viewportHeightPx, userScrollingHold) {
-        if (!userScrollingHold && activeIndex >= 0 && activeIndex < parsedSynced.size) {
-            val centerOffset = if (viewportHeightPx > 0) -(viewportHeightPx * 0.28f).toInt() else -160
-            runCatching { listState.animateScrollToItem(activeIndex, centerOffset) }
+    val defaultHalfLinePx = remember(density) { with(density) { 20.dp.toPx() }.toInt() }
+    val centerPaddingDp = remember(viewportHeightPx, density) {
+        if (viewportHeightPx > 0) {
+            with(density) { (viewportHeightPx / 2f).toDp() }
+        } else {
+            72.dp
         }
+    }
+
+    LaunchedEffect(effectiveCenterIndex, parsedSynced.size, viewportHeightPx, userScrollingHold) {
+        if (userScrollingHold || viewportHeightPx <= 0 || effectiveCenterIndex < 0 || effectiveCenterIndex >= parsedSynced.size) {
+            return@LaunchedEffect
+        }
+        val measuredHalf = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == effectiveCenterIndex }
+            ?.size
+            ?.div(2)
+            ?: defaultHalfLinePx
+        runCatching {
+            if (!hasInitialCentered) {
+                listState.scrollToItem(effectiveCenterIndex, measuredHalf)
+                hasInitialCentered = true
+            } else {
+                listState.animateScrollToItem(effectiveCenterIndex, measuredHalf)
+            }
+        }
+    }
+
+    val strongShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.85f),
+            offset = Offset(0f, 2f),
+            blurRadius = 10f
+        )
     }
 
     Box(
@@ -619,8 +713,8 @@ private fun PosterOverlaidLyricsStage(
                                 brush = Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.12f to Color.Black,
-                                        0.86f to Color.Black,
+                                        0.16f to Color.Black,
+                                        0.84f to Color.Black,
                                         1.0f to Color.Transparent
                                     )
                                 ),
@@ -630,8 +724,8 @@ private fun PosterOverlaidLyricsStage(
                     contentPadding = PaddingValues(
                         start = 24.dp,
                         end = 24.dp,
-                        top = 44.dp,
-                        bottom = 64.dp
+                        top = centerPaddingDp,
+                        bottom = centerPaddingDp
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -640,9 +734,9 @@ private fun PosterOverlaidLyricsStage(
                         val distance = if (activeIndex >= 0) abs(idx - activeIndex) else idx.coerceAtMost(4)
                         val targetAlpha = when {
                             isActive -> 1.0f
-                            distance == 1 -> 0.44f
-                            distance == 2 -> 0.28f
-                            else -> 0.18f
+                            distance == 1 -> 0.50f
+                            distance == 2 -> 0.30f
+                            else -> 0.16f
                         }
                         val lineAlpha by animateFloatAsState(
                             targetValue = targetAlpha,
@@ -650,7 +744,7 @@ private fun PosterOverlaidLyricsStage(
                             label = "poster_lyric_alpha_$idx"
                         )
                         val lineScale by animateFloatAsState(
-                            targetValue = if (isActive) 1.0f else 0.96f,
+                            targetValue = if (isActive) 1.02f else 0.95f,
                             animationSpec = tween(260),
                             label = "poster_lyric_scale_$idx"
                         )
@@ -683,29 +777,26 @@ private fun PosterOverlaidLyricsStage(
                                     text = line.text,
                                     sweepProgress = sweep,
                                     style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = 22.sp,
-                                        lineHeight = 29.sp,
+                                        fontSize = 21.sp,
+                                        lineHeight = 27.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     ),
-                                    dimColor = Color.White.copy(alpha = 0.68f),
+                                    dimColor = Color.White.copy(alpha = 0.62f),
                                     activeColor = Color.White,
-                                    glowColor = palette.accentGlow,
+                                    glowColor = Color.Black.copy(alpha = 0.8f),
+                                    baseShadow = strongShadow,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
                                 Text(
                                     text = line.text,
                                     style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 18.5.sp,
-                                        lineHeight = 24.sp,
+                                        fontSize = 18.sp,
+                                        lineHeight = 23.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        shadow = Shadow(
-                                            color = Color.Black.copy(alpha = 0.45f),
-                                            offset = Offset(0f, 2f),
-                                            blurRadius = 6f
-                                        )
+                                        shadow = strongShadow
                                     ),
-                                    color = Color.White.copy(alpha = 0.90f),
+                                    color = Color.White.copy(alpha = 0.92f),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }

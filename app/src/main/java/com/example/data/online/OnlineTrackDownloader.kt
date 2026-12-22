@@ -83,9 +83,12 @@ class OnlineTrackDownloader(
         fun reportProgress(pct: Int) {
             val clamped = pct.coerceIn(0, 100)
             onProgress(clamped)
-            if (clamped != lastNotifiedPct && (clamped == 1 || clamped == 100 || clamped - lastNotifiedPct >= 5)) {
+            if (clamped in 1..99 && clamped != lastNotifiedPct && (clamped == 1 || clamped - lastNotifiedPct >= 5)) {
                 lastNotifiedPct = clamped
                 postDownloadProgressNotification(notifId, cleanTitle, clamped)
+            } else if (clamped >= 100) {
+                lastNotifiedPct = 100
+                cancelDownloadNotification(notifId)
             }
         }
 
@@ -595,12 +598,22 @@ class OnlineTrackDownloader(
         }
     }
 
+    private fun cancelDownloadNotification(notificationId: Int) {
+        try {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        } catch (_: Throwable) {
+            // Ignore cancellation errors on restricted OEM ROMs
+        }
+    }
+
     private fun postDownloadFinishedNotification(
         notificationId: Int,
         title: String,
         success: Boolean,
         subtitle: String?
     ) {
+        // Always cancel the ongoing progress notification first so MIUI/Android 13 never leaves a 100% bar stuck
+        cancelDownloadNotification(notificationId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
@@ -618,8 +631,12 @@ class OnlineTrackDownloader(
                 .setContentText(subtitle?.takeIf { it.isNotBlank() } ?: if (success) "Tersimpan di Music/$ENBEES_MUSIC_FOLDER" else "Coba ulangi unduhan")
                 .setAutoCancel(true)
                 .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .setTimeoutAfter(if (success) 4_000L else 8_000L)
                 .setProgress(0, 0, false)
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            // Use a separate completion ID so OEM notification shades don't reuse the old ongoing progress flags
+            val finishedId = notificationId + 500_000
+            NotificationManagerCompat.from(context).notify(finishedId, builder.build())
         } catch (_: SecurityException) {
             // Permission revoked concurrently
         } catch (_: Throwable) {

@@ -19,6 +19,29 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
+enum class SurroundMode(val key: String, val label: String) {
+    OFF("OFF", "Off"),
+    SURROUND_5_1("SURROUND_5_1", "5.1"),
+    SURROUND_7_1("SURROUND_7_1", "7.1");
+
+    companion object {
+        fun fromKey(key: String?): SurroundMode =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: OFF
+    }
+}
+
+enum class SpatialAudioMode(val key: String, val label: String) {
+    OFF("OFF", "Off"),
+    BINAURAL("BINAURAL", "Binaural"),
+    DOLBY_ATMOS("DOLBY_ATMOS", "Dolby Atmos"),
+    SONY_360_RA("SONY_360_RA", "Sony 360 RA");
+
+    companion object {
+        fun fromKey(key: String?): SpatialAudioMode =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: OFF
+    }
+}
+
 data class EqBandUi(
     val index: Int,
     val centerFreqHz: Int,
@@ -37,7 +60,9 @@ data class EqualizerUiState(
     val virtualizerStrength: Int = 180,
     val preAmpDb: Float = 0f,
     val activePresetName: String = "Warm Walnut",
-    val carAudioBoostEnabled: Boolean = false
+    val carAudioBoostEnabled: Boolean = false,
+    val surroundMode: SurroundMode = SurroundMode.OFF,
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.OFF
 ) {
     companion object {
         fun defaultBands(): List<EqBandUi> = listOf(
@@ -246,7 +271,9 @@ class EqualizerManager(
             virtualizerStrength = prefs.virtualizerStrength,
             preAmpDb = prefs.preAmpDb,
             activePresetName = prefs.activePresetName,
-            carAudioBoostEnabled = prefs.carAudioBoostEnabled
+            carAudioBoostEnabled = prefs.carAudioBoostEnabled,
+            surroundMode = SurroundMode.fromKey(prefs.surroundMode),
+            spatialAudioMode = SpatialAudioMode.fromKey(prefs.spatialAudioMode)
         )
         applyHardwareEffectsAsync()
     }
@@ -317,17 +344,27 @@ class EqualizerManager(
     private fun applyHardwareEffectsLocked() {
         val current = _state.value
         val usbExclusiveBypass = AudioEngineBridge.forceBypassDspForUsbExclusive.value
-        val active = current.isEnabled && !current.bitPerfectMode && !usbExclusiveBypass
+        val bypassAll = current.bitPerfectMode || usbExclusiveBypass
+        val eqActive = current.isEnabled && !bypassAll
+        val spatialActive = !bypassAll &&
+            (current.surroundMode != SurroundMode.OFF || current.spatialAudioMode != SpatialAudioMode.OFF)
         var bypassVerified = true
 
         runCatching {
             equalizer?.let { eq ->
-                eq.enabled = active
-                if (active) {
+                val shouldEnableEq = eqActive || spatialActive
+                eq.enabled = shouldEnableEq
+                if (shouldEnableEq) {
                     val range = eq.bandLevelRange
                     current.bands.forEach { band ->
                         if (band.index < eq.numberOfBands) {
-                            val milliBels = (band.gainDb * 100f).roundToInt()
+                            val baseGain = if (eqActive) band.gainDb else 0f
+                            val spatialOffset = if (spatialActive) {
+                                computeSpatialEqOffsetDb(band.centerFreqHz, current.surroundMode, current.spatialAudioMode)
+                            } else {
+                                0f
+                            }
+                            val milliBels = ((baseGain + spatialOffset) * 100f).roundToInt()
                                 .coerceIn(range[0].toInt(), range[1].toInt()).toShort()
                             eq.setBandLevel(band.index.toShort(), milliBels)
                         }
@@ -339,9 +376,10 @@ class EqualizerManager(
 
         runCatching {
             bassBoost?.let { bb ->
-                bb.enabled = active && current.bassBoostStrength > 0
-                if (bb.strengthSupported && active) {
-                    bb.setStrength(current.bassBoostStrength.coerceIn(0, 1000).toShort())
+                val targetBass = if (eqActive) current.bassBoostStrength else 0
+                bb.enabled = !bypassAll && targetBass > 0
+                if (bb.strengthSupported && !bypassAll && targetBass > 0) {
+                    bb.setStrength(targetBass.coerceIn(0, 1000).toShort())
                 }
                 if (usbExclusiveBypass && bb.enabled) bypassVerified = false
             }
@@ -349,9 +387,15 @@ class EqualizerManager(
 
         runCatching {
             virtualizer?.let { virt ->
-                virt.enabled = active && current.virtualizerStrength > 0
-                if (virt.strengthSupported && active) {
-                    virt.setStrength(current.virtualizerStrength.coerceIn(0, 1000).toShort())
+                val baseVirt = if (eqActive) current.virtualizerStrength else 0
+                val targetVirt = if (bypassAll) 0 else computeEffectiveVirtualizerStrength(
+                    baseStrength = baseVirt,
+                    surroundMode = current.surroundMode,
+                    spatialMode = current.spatialAudioMode
+                )
+                virt.enabled = !bypassAll && targetVirt > 0
+                if (virt.strengthSupported && !bypassAll && targetVirt > 0) {
+                    virt.setStrength(targetVirt.coerceIn(0, 1000).toShort())
                 }
                 if (usbExclusiveBypass && virt.enabled) bypassVerified = false
             }
@@ -359,7 +403,7 @@ class EqualizerManager(
 
         runCatching {
             loudnessEnhancer?.let { le ->
-                val baseMb = if (active) (current.preAmpDb * 100f).roundToInt().coerceIn(0, 900) else 0
+                val baseMb = if (eqActive) (current.preAmpDb * 100f).roundToInt().coerceIn(0, 900) else 0
                 val carBoostMb = if (!usbExclusiveBypass && current.carAudioBoostEnabled) CAR_AUDIO_BOOST_MB else 0
                 val targetMb = (baseMb + carBoostMb).coerceIn(0, 950)
                 le.enabled = targetMb > 0
@@ -371,6 +415,22 @@ class EqualizerManager(
         }
 
         AudioEngineBridge.updateDspBypassVerified(if (usbExclusiveBypass) bypassVerified else true)
+    }
+
+    fun setSurroundMode(mode: SurroundMode) {
+        _state.value = _state.value.copy(surroundMode = mode)
+        applyHardwareEffectsAsync()
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setSurroundMode(mode.key)
+        }
+    }
+
+    fun setSpatialAudioMode(mode: SpatialAudioMode) {
+        _state.value = _state.value.copy(spatialAudioMode = mode)
+        applyHardwareEffectsAsync()
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setSpatialAudioMode(mode.key)
+        }
     }
 
     fun setCarAudioBoostEnabled(enabled: Boolean) {
@@ -533,5 +593,66 @@ class EqualizerManager(
 
     companion object {
         const val CAR_AUDIO_BOOST_MB = 500
+
+        internal fun computeEffectiveVirtualizerStrength(
+            baseStrength: Int,
+            surroundMode: SurroundMode,
+            spatialMode: SpatialAudioMode
+        ): Int {
+            val surroundFloor = when (surroundMode) {
+                SurroundMode.OFF -> 0
+                SurroundMode.SURROUND_5_1 -> 650
+                SurroundMode.SURROUND_7_1 -> 950
+            }
+            val spatialFloor = when (spatialMode) {
+                SpatialAudioMode.OFF -> 0
+                SpatialAudioMode.BINAURAL -> 720
+                SpatialAudioMode.DOLBY_ATMOS -> 920
+                SpatialAudioMode.SONY_360_RA -> 880
+            }
+            return maxOf(baseStrength, surroundFloor, spatialFloor).coerceIn(0, 1000)
+        }
+
+        internal fun computeSpatialEqOffsetDb(
+            centerFreqHz: Int,
+            surroundMode: SurroundMode,
+            spatialMode: SpatialAudioMode
+        ): Float {
+            val surroundOffset = when (surroundMode) {
+                SurroundMode.OFF -> 0f
+                SurroundMode.SURROUND_5_1 -> when {
+                    centerFreqHz <= 100 -> 1.2f
+                    centerFreqHz in 2500..6000 -> 0.8f
+                    centerFreqHz > 6000 -> 1.0f
+                    else -> 0f
+                }
+                SurroundMode.SURROUND_7_1 -> when {
+                    centerFreqHz <= 100 -> 1.6f
+                    centerFreqHz in 2500..6000 -> 1.1f
+                    centerFreqHz > 6000 -> 1.8f
+                    else -> 0f
+                }
+            }
+            val spatialOffset = when (spatialMode) {
+                SpatialAudioMode.OFF -> 0f
+                SpatialAudioMode.BINAURAL -> when {
+                    centerFreqHz in 500..2000 -> 0.7f
+                    centerFreqHz > 6000 -> 1.0f
+                    else -> 0f
+                }
+                SpatialAudioMode.DOLBY_ATMOS -> when {
+                    centerFreqHz <= 100 -> 2.0f
+                    centerFreqHz in 2500..6000 -> 1.2f
+                    centerFreqHz > 6000 -> 2.2f
+                    else -> 0f
+                }
+                SpatialAudioMode.SONY_360_RA -> when {
+                    centerFreqHz in 1000..4000 -> 1.3f
+                    centerFreqHz > 6000 -> 2.0f
+                    else -> 0f
+                }
+            }
+            return (surroundOffset + spatialOffset).coerceIn(-3f, 4f)
+        }
     }
 }

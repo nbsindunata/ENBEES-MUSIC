@@ -47,6 +47,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,12 +57,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -95,7 +102,8 @@ fun KaraokeSweepText(
     glowColor: Color,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip
+    overflow: TextOverflow = TextOverflow.Clip,
+    baseShadow: Shadow? = null
 ) {
     var layoutResult by remember(text, style) { mutableStateOf<TextLayoutResult?>(null) }
     val clampedProgress = sweepProgress.coerceIn(0f, 1f)
@@ -141,7 +149,7 @@ fun KaraokeSweepText(
     Box(modifier = modifier) {
         Text(
             text = text,
-            style = style,
+            style = if (baseShadow != null) style.copy(shadow = baseShadow) else style,
             color = dimColor,
             maxLines = maxLines,
             overflow = overflow,
@@ -152,9 +160,9 @@ fun KaraokeSweepText(
                 text = text,
                 style = style.copy(
                     shadow = Shadow(
-                        color = glowColor.copy(alpha = 0.55f),
-                        offset = Offset.Zero,
-                        blurRadius = 18f
+                        color = glowColor.copy(alpha = 0.65f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 14f
                     )
                 ),
                 color = activeColor,
@@ -253,16 +261,49 @@ fun KaraokeLyricsView(
     onOpenManualEdit: () -> Unit,
     onOpenLyricsTools: () -> Unit,
     onToggleTranslate: (List<String>) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    forceDarkBackdrop: Boolean = false
 ) {
     val strings = LocalAppStrings.current
+    val density = LocalDensity.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var viewportHeightPx by remember { mutableStateOf(0) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userPausedAutoScroll by remember { mutableStateOf(false) }
+    var hasInitialCentered by remember(trackTitle, parsedSynced.size, parsedSynced.firstOrNull()?.timeMs) {
+        mutableStateOf(false)
+    }
 
     val activeIndex = remember(parsedSynced, positionMs) {
         LrcParser.findActiveLineIndex(parsedSynced, positionMs)
+    }
+    val effectiveCenterIndex = when {
+        activeIndex >= 0 -> activeIndex
+        parsedSynced.isNotEmpty() -> 0
+        else -> -1
+    }
+
+    val isLightBackdrop = remember(palette.midBg, forceDarkBackdrop) {
+        !forceDarkBackdrop && palette.midBg.luminance() > 0.48f
+    }
+    val activeLyricColor = if (isLightBackdrop) Color(0xFF121010) else Color.White
+    val activeDimColor = if (isLightBackdrop) Color(0xFF3A3432).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.58f)
+    val inactiveLyricColor = if (isLightBackdrop) Color(0xFF24201F) else Color.White.copy(alpha = 0.92f)
+    val activeGlowColor = if (isLightBackdrop) palette.accentGlow else Color.Black.copy(alpha = 0.72f)
+    val lyricShadow = remember(isLightBackdrop) {
+        if (isLightBackdrop) {
+            Shadow(
+                color = Color.White.copy(alpha = 0.55f),
+                offset = Offset(0f, 1f),
+                blurRadius = 4f
+            )
+        } else {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.72f),
+                offset = Offset(0f, 2f),
+                blurRadius = 8f
+            )
+        }
     }
 
     // Track user manual scrolling so they can browse lyrics undisturbed
@@ -275,16 +316,32 @@ fun KaraokeLyricsView(
         }
     }
 
-    // Keep active line positioned smoothly around ~38% down the viewport
-    LaunchedEffect(activeIndex, viewportHeightPx, userPausedAutoScroll) {
-        if (userPausedAutoScroll || activeIndex < 0 || activeIndex >= parsedSynced.size) return@LaunchedEffect
-        val targetOffset = if (viewportHeightPx > 0) {
-            -(viewportHeightPx * 0.34f).toInt()
+    val defaultHalfLinePx = remember(density) { with(density) { 26.dp.toPx() }.toInt() }
+    val centerPaddingDp = remember(viewportHeightPx, density) {
+        if (viewportHeightPx > 0) {
+            with(density) { (viewportHeightPx / 2f).toDp() }
         } else {
-            -220
+            180.dp
         }
+    }
+
+    // Always center the active (white/highlighted) lyric line vertically in the viewport
+    LaunchedEffect(effectiveCenterIndex, parsedSynced.size, viewportHeightPx, userPausedAutoScroll) {
+        if (userPausedAutoScroll || viewportHeightPx <= 0 || effectiveCenterIndex < 0 || effectiveCenterIndex >= parsedSynced.size) {
+            return@LaunchedEffect
+        }
+        val measuredItemHalf = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == effectiveCenterIndex }
+            ?.size
+            ?.div(2)
+            ?: defaultHalfLinePx
         runCatching {
-            listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset)
+            if (!hasInitialCentered) {
+                listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = measuredItemHalf)
+                hasInitialCentered = true
+            } else {
+                listState.animateScrollToItem(index = effectiveCenterIndex, scrollOffset = measuredItemHalf)
+            }
         }
     }
 
@@ -332,28 +389,44 @@ fun KaraokeLyricsView(
                 hasSynced -> {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.12f to Color.Black,
+                                            0.88f to Color.Black,
+                                            1.0f to Color.Transparent
+                                        )
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            },
                         contentPadding = PaddingValues(
                             start = 24.dp,
                             end = 24.dp,
-                            top = 72.dp,
-                            bottom = 140.dp
+                            top = centerPaddingDp,
+                            bottom = centerPaddingDp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         itemsIndexed(parsedSynced, key = { idx, line -> "${line.timeMs}_$idx" }) { idx, line ->
                             val isActive = idx == activeIndex
                             val distance = if (activeIndex >= 0) abs(idx - activeIndex) else idx.coerceAtMost(4)
                             val targetAlpha = when {
                                 isActive -> 1.0f
-                                distance == 1 -> 0.56f
-                                distance == 2 -> 0.36f
-                                distance == 3 -> 0.24f
-                                else -> 0.15f
+                                distance == 1 -> 0.58f
+                                distance == 2 -> 0.38f
+                                distance == 3 -> 0.25f
+                                else -> 0.16f
                             }
                             val lineAlpha by animateFloatAsState(targetAlpha, tween(240), label = "lyric_alpha_$idx")
                             val lineScale by animateFloatAsState(
-                                targetValue = if (isActive) 1.0f else 0.96f,
+                                targetValue = if (isActive) 1.03f else 0.95f,
                                 animationSpec = tween(240),
                                 label = "lyric_scale_$idx"
                             )
@@ -392,9 +465,10 @@ fun KaraokeLyricsView(
                                     )
                                 } else {
                                     MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = 24.sp,
-                                        lineHeight = 30.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontSize = 23.sp,
+                                        lineHeight = 29.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        shadow = lyricShadow
                                     )
                                 }
 
@@ -403,16 +477,17 @@ fun KaraokeLyricsView(
                                         text = line.text,
                                         sweepProgress = sweep,
                                         style = textStyle,
-                                        dimColor = palette.onSurfaceMuted.copy(alpha = 0.52f),
-                                        activeColor = palette.accentSoft,
-                                        glowColor = palette.accentGlow,
+                                        dimColor = activeDimColor,
+                                        activeColor = activeLyricColor,
+                                        glowColor = activeGlowColor,
+                                        baseShadow = lyricShadow,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
                                     Text(
                                         text = line.text,
                                         style = textStyle,
-                                        color = palette.onSurface.copy(alpha = 0.90f),
+                                        color = inactiveLyricColor,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -423,9 +498,14 @@ fun KaraokeLyricsView(
                                         text = translated,
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontSize = if (isActive) 14.5.sp else 13.5.sp,
-                                            lineHeight = 19.sp
+                                            lineHeight = 19.sp,
+                                            shadow = lyricShadow
                                         ),
-                                        color = if (isActive) palette.accentSoft.copy(alpha = 0.85f) else palette.onSurfaceMuted.copy(alpha = 0.72f)
+                                        color = if (isActive) {
+                                            activeLyricColor.copy(alpha = 0.88f)
+                                        } else {
+                                            inactiveLyricColor.copy(alpha = 0.72f)
+                                        }
                                     )
                                 }
                             }
@@ -434,7 +514,7 @@ fun KaraokeLyricsView(
 
                     // Snap-back chip when user manually scrolled away from active line
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = userPausedAutoScroll && activeIndex >= 0,
+                        visible = userPausedAutoScroll && effectiveCenterIndex >= 0,
                         enter = fadeIn(),
                         exit = fadeOut(),
                         modifier = Modifier
@@ -448,8 +528,14 @@ fun KaraokeLyricsView(
                                 .clickable {
                                     userPausedAutoScroll = false
                                     scope.launch {
-                                        val offset = if (viewportHeightPx > 0) -(viewportHeightPx * 0.34f).toInt() else -220
-                                        runCatching { listState.animateScrollToItem(activeIndex, offset) }
+                                        val measuredHalf = listState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.index == effectiveCenterIndex }
+                                            ?.size
+                                            ?.div(2)
+                                            ?: defaultHalfLinePx
+                                        runCatching {
+                                            listState.animateScrollToItem(effectiveCenterIndex, measuredHalf)
+                                        }
                                     }
                                 },
                             shape = RoundedCornerShape(50),
@@ -480,16 +566,17 @@ fun KaraokeLyricsView(
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontSize = 22.sp,
                                     lineHeight = 29.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    shadow = lyricShadow
                                 ),
-                                color = palette.onSurface.copy(alpha = 0.88f)
+                                color = inactiveLyricColor
                             )
                             val translated = if (showTranslatedLyrics) translatedLines[idx] else null
                             if (!translated.isNullOrBlank()) {
                                 Text(
                                     text = translated,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.accentSoft.copy(alpha = 0.78f)
+                                    style = MaterialTheme.typography.bodyMedium.copy(shadow = lyricShadow),
+                                    color = activeLyricColor.copy(alpha = 0.78f)
                                 )
                             }
                         }
