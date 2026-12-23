@@ -2372,6 +2372,234 @@ class ExampleUnitTest {
             )
         }
     }
+
+    @Test
+    fun playerClientMatcher_resolvesProfilesHeadersAndRangeChunkLimits() {
+        val ios = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=IOS&cver=21.26.4&itag=140"
+        )
+        assertEquals("IOS", ios.clientName)
+        assertEquals("21.26.4", ios.clientVersion)
+        assertNull(ios.origin)
+        assertNull(ios.referer)
+        val iosHeaders = ios.mediaHeaders()
+        assertTrue(iosHeaders.containsKey("User-Agent"))
+        assertFalse(iosHeaders.containsKey("Origin"))
+        assertFalse(iosHeaders.containsKey("Referer"))
+
+        val iosRecent = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=IOS&cver=21.29.1"
+        )
+        assertEquals("21.29.1", iosRecent.clientVersion)
+
+        val android = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID&cver=21.26.364"
+        )
+        assertEquals("ANDROID", android.clientName)
+        assertEquals("21.26.364", android.clientVersion)
+        assertNull(android.origin)
+
+        val androidMusic = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID_MUSIC&cver=8.39.42"
+        )
+        assertEquals("ANDROID_MUSIC", androidMusic.clientName)
+        assertEquals("8.39.42", androidMusic.clientVersion)
+        assertNull(androidMusic.origin)
+
+        val androidVr = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID_VR&cver=1.65.10"
+        )
+        assertEquals("ANDROID_VR", androidVr.clientName)
+        assertEquals("1.65.10", androidVr.clientVersion)
+        assertEquals(512L * 1024L, com.example.player.youtube.PlayerClientMatcher.rangeBytesFor(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID_VR&cver=1.65.10"
+        ))
+
+        val androidVrLegacy = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=ANDROID_VR&cver=1.43.32"
+        )
+        assertEquals("1.43.32", androidVrLegacy.clientVersion)
+
+        val visionOs = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=VISIONOS"
+        )
+        assertEquals("VISIONOS", visionOs.clientName)
+        assertEquals(
+            org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(
+                org.schabi.newpipe.extractor.NewPipe.getPreferredLocalization()
+            ),
+            visionOs.userAgent
+        )
+        assertNull(visionOs.origin)
+
+        val webRemix = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=WEB_REMIX&cver=1.20260707.12.00"
+        )
+        assertEquals("WEB_REMIX", webRemix.clientName)
+        assertEquals("https://music.youtube.com", webRemix.origin)
+        assertEquals("https://music.youtube.com/", webRemix.referer)
+        assertEquals("https://music.youtube.com", webRemix.mediaHeaders()["Origin"])
+        assertEquals("https://music.youtube.com/", webRemix.mediaHeaders()["Referer"])
+
+        val web = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=WEB&cver=2.20260708.00.00"
+        )
+        assertEquals("https://www.youtube.com", web.origin)
+
+        val tvHtml5 = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=TVHTML5&cver=7.20260707.07.00"
+        )
+        assertEquals("TVHTML5", tvHtml5.clientName)
+        assertTrue(tvHtml5.userAgent.contains("SamsungBrowser"))
+        assertTrue(tvHtml5.userAgent.contains("Tizen"))
+        assertEquals("https://www.youtube.com", tvHtml5.origin)
+
+        val fallback = com.example.player.youtube.PlayerClientMatcher.forStreamUrl(
+            "https://rr1---sn.googlevideo.com/videoplayback?c=UNKNOWN_CLIENT"
+        )
+        assertEquals("IOS", fallback.clientName)
+
+        assertEquals(
+            512L * 1024L,
+            com.example.player.youtube.PlayerClientMatcher.rangeBytesFor(
+                "https://rr2.googlevideo.com/videoplayback?c=TVHTML5_SIMPLY_EMBEDDED_PLAYER"
+            )
+        )
+        assertEquals(
+            1024L * 1024L,
+            com.example.player.youtube.PlayerClientMatcher.rangeBytesFor(
+                "https://rr2.googlevideo.com/videoplayback?c=IOS"
+            )
+        )
+        assertEquals(
+            Long.MAX_VALUE,
+            com.example.player.youtube.PlayerClientMatcher.rangeBytesFor(
+                "https://api.audius.co/v1/tracks/123/stream"
+            )
+        )
+    }
+
+    @Test
+    fun visitorDataProvider_parsesSwJsDataAndRespectsSessionBoundUnlessRefreshTrue() {
+        val fakeTokenA = "Cgt" + "a".repeat(44)
+        val fakeTokenB = "Cgt" + "b".repeat(44)
+        var swPayload = ")]}'\n[[\"sw\",{\"visitor\":\"$fakeTokenA\"}]]"
+        var requests = 0
+
+        val interceptor = okhttp3.Interceptor { chain ->
+            requests += 1
+            okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(
+                    with(okhttp3.ResponseBody.Companion) {
+                        swPayload.toResponseBody(null)
+                    }
+                )
+                .build()
+        }
+        val testClient = okhttp3.OkHttpClient.Builder().addInterceptor(interceptor).build()
+        val provider = com.example.player.youtube.VisitorDataProvider(
+            httpClient = testClient,
+            swJsDataUrl = "https://www.youtube.com/sw.js_data"
+        )
+
+        val fetchedA = kotlinx.coroutines.runBlocking { provider.ensureVisitorData(refresh = false) }
+        assertEquals(fakeTokenA, fetchedA)
+        assertEquals(1, requests)
+
+        // Cached without refresh -> does not re-fetch
+        val cached = kotlinx.coroutines.runBlocking { provider.ensureVisitorData(refresh = false) }
+        assertEquals(fakeTokenA, cached)
+        assertEquals(1, requests)
+
+        // Session bound -> ensureVisitorData(refresh = false) must NOT overwrite bound token
+        val sessionToken = "Cgt" + "s".repeat(44)
+        provider.bindSessionVisitorData(sessionToken)
+        assertTrue(provider.isSessionBound)
+        swPayload = ")]}'\n{\"nested\":[\"$fakeTokenB\"]}"
+        assertEquals(sessionToken, kotlinx.coroutines.runBlocking { provider.ensureVisitorData(refresh = false) })
+        assertEquals(1, requests)
+
+        // Explicit refresh = true refreshes visitorData
+        val refreshed = kotlinx.coroutines.runBlocking { provider.ensureVisitorData(refresh = true) }
+        assertEquals(fakeTokenB, refreshed)
+        assertFalse(provider.isSessionBound)
+        assertEquals(2, requests)
+    }
+
+    @Test
+    fun sharedYouTubeHttpClient_retriesTransientIoExceptionButNeverRetriesTimeout() {
+        var transientAttempts = 0
+        val result = com.example.player.youtube.SharedYouTubeHttpClient.executeWithRetry(
+            maxRetries = 2,
+            initialBackoffMs = 0L,
+            sleeper = {}
+        ) {
+            transientAttempts++
+            if (transientAttempts < 3) throw IOException("Connection reset")
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertEquals(3, transientAttempts)
+
+        var timeoutAttempts = 0
+        var threwTimeout = false
+        try {
+            com.example.player.youtube.SharedYouTubeHttpClient.executeWithRetry(
+                maxRetries = 3,
+                initialBackoffMs = 0L,
+                sleeper = {}
+            ) {
+                timeoutAttempts++
+                throw java.net.SocketTimeoutException("read timed out")
+            }
+        } catch (_: java.net.SocketTimeoutException) {
+            threwTimeout = true
+        }
+        assertTrue(threwTimeout)
+        assertEquals(1, timeoutAttempts)
+    }
+
+    @Test
+    fun selfHealingEngine_temporary10MinuteClientExcludeExpiresAndFiltersRankedClients() {
+        var nowMs = 1_000_000L
+        val engine = YouTubeSelfHealingEngine(clockMs = { nowMs })
+        engine.excludeClientTemporarily("vidXYZ", "ANDROID_VR")
+
+        assertTrue(engine.isClientExcluded("vidXYZ", "android_vr"))
+        val excludedNow = engine.getExcludedClients("vidXYZ")
+        assertTrue("ANDROID_VR" in excludedNow)
+
+        val rankedWhileExcluded = engine.rankedInnerTubeClientNames(excludedClientNames = excludedNow)
+        assertFalse(YouTubeResolutionStrategy.INNERTUBE_ANDROID_VR in rankedWhileExcluded)
+        assertTrue(YouTubeResolutionStrategy.INNERTUBE_IOS in rankedWhileExcluded)
+
+        // Advance clock by 9m59s -> still excluded
+        nowMs += (10L * 60_000L) - 1_000L
+        assertTrue(engine.isClientExcluded("vidXYZ", "ANDROID_VR"))
+
+        // Advance past 10 minutes -> expired
+        nowMs += 2_000L
+        assertFalse(engine.isClientExcluded("vidXYZ", "ANDROID_VR"))
+        assertTrue(engine.getExcludedClients("vidXYZ").isEmpty())
+
+        // Also verify BackupStreamRegistry removes only backups matching the failed client
+        com.example.player.BackupStreamRegistry.clearAll()
+        val primary = "https://rr1.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140"
+        val sameClientBackup = "https://rr2.googlevideo.com/videoplayback?c=ANDROID_VR&itag=251"
+        val otherClientBackup = "https://rr3.googlevideo.com/videoplayback?c=IOS&itag=140"
+        com.example.player.BackupStreamRegistry.registerBackupStreams(
+            primary,
+            listOf(sameClientBackup, otherClientBackup)
+        )
+        com.example.player.BackupStreamRegistry.removeBackupsForClient(primary, "ANDROID_VR")
+        assertEquals(otherClientBackup, com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
+        assertFalse(com.example.player.BackupStreamRegistry.hasBackup(primary))
+    }
 }
+
 
 

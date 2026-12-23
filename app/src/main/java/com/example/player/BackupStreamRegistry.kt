@@ -61,6 +61,22 @@ object BackupStreamRegistry {
         return within
     }
 
+    fun removeBackupsForClient(currentUri: String, clientName: String?) {
+        val cleanClient = clientName?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: return
+        val list = backupUrlsByMediaUri[currentUri] ?: return
+        synchronized(list) {
+            list.removeAll { candidateUrl ->
+                com.example.player.youtube.PlayerClientMatcher.extractClientNameParam(candidateUrl) == cleanClient
+            }
+        }
+    }
+
+    fun clearRecentBackupSwitch(uri: String) {
+        if (uri.isNotBlank()) {
+            recentBackupSwitchAtMs.remove(uri)
+        }
+    }
+
     fun clear(currentUri: String) {
         backupUrlsByMediaUri.remove(currentUri)
         recentBackupSwitchAtMs.remove(currentUri)

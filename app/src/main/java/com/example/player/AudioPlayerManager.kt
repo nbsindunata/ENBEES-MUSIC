@@ -21,12 +21,16 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.example.player.youtube.PlayerClientMatcher
+import com.example.player.youtube.SharedYouTubeHttpClient
+import com.example.player.youtube.YouTubeMediaDataSource
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -117,6 +121,18 @@ object StreamHeadersRegistry {
         cookie: String? = null
     ) {
         if (url.isBlank()) return
+        if (PlayerClientMatcher.isGoogleVideoUrl(url)) {
+            val profile = PlayerClientMatcher.forStreamUrl(url)
+            userAgentByUrl[url] = profile.userAgent
+            refererByUrl.remove(url)
+            originByUrl.remove(url)
+            cookieByUrl.remove(url)
+            if (!profile.isNative) {
+                profile.referer?.let { refererByUrl[url] = it }
+                profile.origin?.let { originByUrl[url] = it }
+            }
+            return
+        }
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
         if (!userAgent.isNullOrBlank()) {
             userAgentByUrl[url] = userAgent
@@ -142,6 +158,9 @@ object StreamHeadersRegistry {
 
     fun getUserAgent(url: String?): String {
         if (url.isNullOrBlank()) return PLAYBACK_HTTP_USER_AGENT
+        if (PlayerClientMatcher.isGoogleVideoUrl(url)) {
+            return PlayerClientMatcher.forStreamUrl(url).userAgent
+        }
         userAgentByUrl[url]?.let { return it }
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
         return userAgentByHost[host] ?: PLAYBACK_HTTP_USER_AGENT
@@ -149,6 +168,9 @@ object StreamHeadersRegistry {
 
     fun getReferer(url: String?): String? {
         if (url.isNullOrBlank()) return null
+        if (PlayerClientMatcher.isGoogleVideoUrl(url)) {
+            return PlayerClientMatcher.forStreamUrl(url).referer
+        }
         refererByUrl[url]?.let { return it }
         if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
@@ -157,6 +179,9 @@ object StreamHeadersRegistry {
 
     fun getOrigin(url: String?): String? {
         if (url.isNullOrBlank()) return null
+        if (PlayerClientMatcher.isGoogleVideoUrl(url)) {
+            return PlayerClientMatcher.forStreamUrl(url).origin
+        }
         originByUrl[url]?.let { return it }
         if (url.contains("googlevideo.com/videoplayback", ignoreCase = true)) return null
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
@@ -165,6 +190,7 @@ object StreamHeadersRegistry {
 
     fun getCookie(url: String?): String? {
         if (url.isNullOrBlank()) return null
+        if (PlayerClientMatcher.isGoogleVideoUrl(url)) return null
         cookieByUrl[url]?.let { return it }
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
         return cookieByHost[host]
@@ -420,8 +446,13 @@ class AudioPlayerManager(
             if (isCodecReclaimed || hasBackup) return
 
             if (currentTrack != null && currentTrack.isOnlineStream) {
+                val recordedStatus = consumeRecordedHttpFailure(currentUri)
+                    ?: consumeRecordedHttpFailure(stableUri)
+                val extractedStatus = recordedStatus ?: extractHttpStatusCode(error)
+                val effectiveCode = extractedStatus ?: error.errorCode
+                val effectiveMsg = if (effectiveCode == 403) "HTTP 403 Forbidden" else error.message
                 val resumePos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
-                val healingStarted = onRequestStreamHealing(currentTrack, resumePos, error.errorCode, error.message)
+                val healingStarted = onRequestStreamHealing(currentTrack, resumePos, effectiveCode, effectiveMsg)
                 if (healingStarted) {
                     _state.value = _state.value.copy(isSelfHealing = true, errorMessage = null)
                     return
@@ -1770,22 +1801,21 @@ class AudioPlayerManager(
                 .setInitialBitrateEstimate(15_000_000L)
                 .build()
 
-            val okHttpFactory = OkHttpDataSource.Factory(HighThroughputStreamingHttpClient.instance)
-                .setUserAgent(PLAYBACK_HTTP_USER_AGENT)
-            val localDataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, okHttpFactory)
+            val youTubeHttpFactory = YouTubeMediaDataSource.Factory(SharedYouTubeHttpClient.instance)
+            val localDataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, youTubeHttpFactory)
             val lazyHttpCachedFactory: DataSource.Factory by lazy {
                 runCatching {
                     val streamCache = AudioStreamCacheHolder.getOrCreate(appContext)
                     CacheDataSource.Factory()
                         .setCache(streamCache)
-                        .setUpstreamDataSourceFactory(okHttpFactory)
+                        .setUpstreamDataSourceFactory(youTubeHttpFactory)
                         .setCacheWriteDataSinkFactory(
                             CacheDataSink.Factory()
                                 .setCache(streamCache)
                                 .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
                         )
                         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                }.getOrElse { okHttpFactory }
+                }.getOrElse { youTubeHttpFactory }
             }
             val schemeRoutingFactory = DataSource.Factory {
                 SchemeRoutingDataSource(
@@ -1805,6 +1835,26 @@ class AudioPlayerManager(
                     playWhenReady = false
                     volume = 1.0f
                 }
+        }
+
+        private val recordedHttpFailureByUri = ConcurrentHashMap<String, Int>()
+
+        @OptIn(UnstableApi::class)
+        internal fun extractHttpStatusCode(error: PlaybackException): Int? {
+            var cur: Throwable? = error
+            while (cur != null) {
+                if (cur is HttpDataSource.InvalidResponseCodeException) {
+                    return cur.responseCode
+                }
+                cur = cur.cause
+            }
+            val msg = error.message.orEmpty()
+            return if (msg.contains("403")) 403 else null
+        }
+
+        internal fun consumeRecordedHttpFailure(uri: String?): Int? {
+            if (uri.isNullOrBlank()) return null
+            return recordedHttpFailureByUri.remove(uri)
         }
 
         @OptIn(UnstableApi::class)
@@ -1829,6 +1879,18 @@ class AudioPlayerManager(
                 if (streamCache != null) {
                     httpUrlsToEvict.forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
                 }
+            }
+
+            val httpStatus = extractHttpStatusCode(error)
+            if (httpStatus != null) {
+                if (currentUri.isNotBlank()) recordedHttpFailureByUri[currentUri] = httpStatus
+                if (resolvedPlaybackUri.isNotBlank()) recordedHttpFailureByUri[resolvedPlaybackUri] = httpStatus
+            }
+            if (httpStatus == 403 && PlayerClientMatcher.isGoogleVideoUrl(resolvedPlaybackUri)) {
+                val failedClient = PlayerClientMatcher.extractClientNameParam(resolvedPlaybackUri)
+                    ?: PlayerClientMatcher.forStreamUrl(resolvedPlaybackUri).clientName
+                BackupStreamRegistry.removeBackupsForClient(currentUri, failedClient)
+                BackupStreamRegistry.removeBackupsForClient(resolvedPlaybackUri, failedClient)
             }
 
             val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
@@ -1859,6 +1921,8 @@ class AudioPlayerManager(
                     }
                 }
             }
+            BackupStreamRegistry.clearRecentBackupSwitch(currentUri)
+            BackupStreamRegistry.clearRecentBackupSwitch(resolvedPlaybackUri)
 
             val isDecodeError =
                 error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||

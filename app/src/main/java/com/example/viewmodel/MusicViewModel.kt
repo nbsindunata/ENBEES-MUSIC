@@ -1594,7 +1594,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         errorMessage: String?
     ): Boolean {
         val videoId = OnlineStreamRepository.extractVideoIdFromUrl(track.stableId) ?: track.stableId
-        if (!onlineStreamRepository.selfHealingEngine.canAttemptAutoHeal(videoId, maxAttempts = 3)) {
+        if (!onlineStreamRepository.selfHealingEngine.canAttemptAutoHeal(videoId, maxAttempts = 4)) {
             if ((track.isOnlineStream || _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) &&
                 playbackState.value.repeatMode == PlaybackRepeatMode.OFF
             ) {
