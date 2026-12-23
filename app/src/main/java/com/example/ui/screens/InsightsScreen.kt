@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,37 +75,71 @@ fun InsightsScreen(
     onResetSessionTimer: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit
 ) {
-    val accents = LocalEnbeesAccents.current
-    val strings = LocalAppStrings.current
-    val maxPlayedMs = (longestPlayedTracks.maxOfOrNull { it.totalPlayedMs } ?: 1L).coerceAtLeast(1L)
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text(
-                    text = strings.insightsTitle,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = accents.goldSoft
-                )
-                Text(
-                    text = strings.insightsSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        insightsStatsSection(
+            sessionListenedMs = sessionListenedMs,
+            todayListenedMs = todayListenedMs,
+            totalAllTimeMs = totalAllTimeMs,
+            reminderMinutes = reminderMinutes,
+            recentDays = recentDays,
+            longestPlayedTracks = longestPlayedTracks,
+            onSetReminderMinutes = onSetReminderMinutes,
+            onResetSessionTimer = onResetSessionTimer,
+            onPlayTrack = onPlayTrack
+        )
+        item { Spacer(modifier = Modifier.height(84.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.insightsStatsSection(
+    sessionListenedMs: Long,
+    todayListenedMs: Long,
+    totalAllTimeMs: Long,
+    reminderMinutes: Int,
+    recentDays: List<DailyListeningEntity>,
+    longestPlayedTracks: List<TrackEntity>,
+    onSetReminderMinutes: (Int) -> Unit,
+    onResetSessionTimer: () -> Unit,
+    onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit
+) {
+    val maxPlayedMs = (longestPlayedTracks.maxOfOrNull { it.totalPlayedMs } ?: 1L).coerceAtLeast(1L)
+
+    item(key = "stats_section_header") {
+        val accents = LocalEnbeesAccents.current
+        val strings = LocalAppStrings.current
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .testTag("stats_section_header")
+        ) {
+            Text(
+                text = strings.insightsTitle,
+                style = MaterialTheme.typography.displaySmall,
+                color = accents.goldSoft
+            )
+            Text(
+                text = strings.insightsSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+    }
 
         // Hero Banner Card with Live Listening Telemetry
-        item {
+        item(key = "stats_hero_card") {
+            val accents = LocalEnbeesAccents.current
+            val strings = LocalAppStrings.current
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
                 shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                 border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.5f))
             ) {
                 Box(modifier = Modifier.height(176.dp)) {
@@ -151,6 +187,7 @@ fun InsightsScreen(
                             IconButton(
                                 onClick = onResetSessionTimer,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f))
                             ) {
@@ -197,7 +234,9 @@ fun InsightsScreen(
         }
 
         // Listening Reminder Config Card
-        item {
+        item(key = "stats_reminder_card") {
+            val accents = LocalEnbeesAccents.current
+            val strings = LocalAppStrings.current
             EnbeesSurfaceCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -263,7 +302,9 @@ fun InsightsScreen(
 
         // 7-Day Activity Chart
         if (recentDays.isNotEmpty()) {
-            item {
+            item(key = "stats_daily_chart") {
+                val accents = LocalEnbeesAccents.current
+                val strings = LocalAppStrings.current
                 EnbeesSurfaceCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -311,7 +352,9 @@ fun InsightsScreen(
         }
 
         // Longest Played Favorites Leaderboard
-        item {
+        item(key = "stats_leaderboard_heading") {
+            val accents = LocalEnbeesAccents.current
+            val strings = LocalAppStrings.current
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -333,7 +376,8 @@ fun InsightsScreen(
         }
 
         if (longestPlayedTracks.isEmpty()) {
-            item {
+            item(key = "stats_leaderboard_empty") {
+                val strings = LocalAppStrings.current
                 EnbeesSurfaceCard(cornerRadius = 18.dp, contentPadding = 18.dp) {
                     Text(
                         text = strings.longestPlayedEmpty,
@@ -343,7 +387,9 @@ fun InsightsScreen(
                 }
             }
         } else {
-            itemsIndexed(longestPlayedTracks, key = { idx, t -> "${idx}_${t.stableId}" }) { idx, track ->
+            itemsIndexed(longestPlayedTracks, key = { idx, t -> "stats_lb_${idx}_${t.stableId}" }) { idx, track ->
+                val accents = LocalEnbeesAccents.current
+                val strings = LocalAppStrings.current
                 val ratio = (track.totalPlayedMs.toFloat() / maxPlayedMs.toFloat()).coerceIn(0.05f, 1f)
                 Surface(
                     modifier = Modifier
@@ -352,7 +398,7 @@ fun InsightsScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .clickable { onPlayTrack(track, longestPlayedTracks) },
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                     border = BorderStroke(
                         width = if (idx < 3) 1.dp else 0.5.dp,
                         color = if (idx < 3) accents.goldAccent.copy(alpha = 0.55f) else accents.cardBorder
@@ -430,7 +476,4 @@ fun InsightsScreen(
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(84.dp)) }
     }
-}

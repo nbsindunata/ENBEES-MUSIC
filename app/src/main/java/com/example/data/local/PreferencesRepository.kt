@@ -51,6 +51,26 @@ data class UserAudioPreferences(
     val aodStyle: String = "VINYL_SILHOUETTE",
     val surroundMode: String = "OFF",
     val spatialAudioMode: String = "OFF",
+    // Music Taste & Dislikes
+    val hasCompletedTasteOnboarding: Boolean = false,
+    val favoriteGenresCsv: String = "",
+    val favoriteArtistsCsv: String = "",
+    val dislikedTrackIdsCsv: String = "",
+    val dislikedIdentityKeysCsv: String = "",
+    // Spotify 1-Tap OAuth & Taste Sync
+    val spotifyAccessToken: String = "",
+    val spotifyRefreshToken: String = "",
+    val spotifyExpiresAtMs: Long = 0L,
+    val spotifyDisplayName: String = "",
+    val spotifyTopArtistsCsv: String = "",
+    val spotifyTopTracksJson: String = "",
+    // Discord 1-Tap OAuth + Webhook
+    val discordAccessToken: String = "",
+    val discordRefreshToken: String = "",
+    val discordUsername: String = "",
+    val discordWebhookUrl: String = "",
+    val discordAutoShareEnabled: Boolean = true,
+    val discordListeningStatsJson: String = "",
     val isLoaded: Boolean = false
 )
 
@@ -89,6 +109,23 @@ class PreferencesRepository(private val context: Context) {
         val AOD_STYLE = stringPreferencesKey("aod_style")
         val SURROUND_MODE = stringPreferencesKey("surround_mode")
         val SPATIAL_AUDIO_MODE = stringPreferencesKey("spatial_audio_mode")
+        val HAS_COMPLETED_TASTE_ONBOARDING = booleanPreferencesKey("has_completed_taste_onboarding")
+        val FAVORITE_GENRES_CSV = stringPreferencesKey("favorite_genres_csv")
+        val FAVORITE_ARTISTS_CSV = stringPreferencesKey("favorite_artists_csv")
+        val DISLIKED_TRACK_IDS_CSV = stringPreferencesKey("disliked_track_ids_csv")
+        val DISLIKED_IDENTITY_KEYS_CSV = stringPreferencesKey("disliked_identity_keys_csv")
+        val SPOTIFY_ACCESS_TOKEN = stringPreferencesKey("spotify_access_token")
+        val SPOTIFY_REFRESH_TOKEN = stringPreferencesKey("spotify_refresh_token")
+        val SPOTIFY_EXPIRES_AT_MS = longPreferencesKey("spotify_expires_at_ms")
+        val SPOTIFY_DISPLAY_NAME = stringPreferencesKey("spotify_display_name")
+        val SPOTIFY_TOP_ARTISTS_CSV = stringPreferencesKey("spotify_top_artists_csv")
+        val SPOTIFY_TOP_TRACKS_JSON = stringPreferencesKey("spotify_top_tracks_json")
+        val DISCORD_ACCESS_TOKEN = stringPreferencesKey("discord_access_token")
+        val DISCORD_REFRESH_TOKEN = stringPreferencesKey("discord_refresh_token")
+        val DISCORD_USERNAME = stringPreferencesKey("discord_username")
+        val DISCORD_WEBHOOK_URL = stringPreferencesKey("discord_webhook_url")
+        val DISCORD_AUTO_SHARE_ENABLED = booleanPreferencesKey("discord_auto_share_enabled")
+        val DISCORD_LISTENING_STATS_JSON = stringPreferencesKey("discord_listening_stats_json")
     }
 
     private val startupPrefs by lazy {
@@ -103,6 +140,7 @@ class PreferencesRepository(private val context: Context) {
         val resolvedTheme = com.example.ui.theme.AppThemeOption.fromKey(cachedThemeId, cachedDark)
         val cachedLang = startupPrefs.getString(CACHE_KEY_APP_LANGUAGE_CODE, null) ?: "en"
         val cachedHasSelectedLang = startupPrefs.getBoolean(CACHE_KEY_HAS_SELECTED_LANG, false)
+        val cachedHasTaste = startupPrefs.getBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, false)
         val cachedLayout = startupPrefs.getString(CACHE_KEY_PLAYER_LAYOUT, null) ?: "TURNTABLE"
         return UserAudioPreferences(
             darkTheme = resolvedTheme.isDark,
@@ -113,6 +151,7 @@ class PreferencesRepository(private val context: Context) {
             } else {
                 false
             },
+            hasCompletedTasteOnboarding = cachedHasTaste,
             playerLayoutStyle = cachedLayout,
             isLoaded = false
         )
@@ -135,6 +174,12 @@ class PreferencesRepository(private val context: Context) {
     private fun mirrorStartupLayout(layoutKey: String) {
         startupPrefs.edit()
             .putString(CACHE_KEY_PLAYER_LAYOUT, layoutKey)
+            .apply()
+    }
+
+    private fun mirrorStartupTasteCompleted(completed: Boolean) {
+        startupPrefs.edit()
+            .putBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, completed)
             .apply()
     }
 
@@ -181,6 +226,23 @@ class PreferencesRepository(private val context: Context) {
             aodStyle = prefs[Keys.AOD_STYLE] ?: "VINYL_SILHOUETTE",
             surroundMode = prefs[Keys.SURROUND_MODE] ?: "OFF",
             spatialAudioMode = prefs[Keys.SPATIAL_AUDIO_MODE] ?: "OFF",
+            hasCompletedTasteOnboarding = prefs[Keys.HAS_COMPLETED_TASTE_ONBOARDING] ?: false,
+            favoriteGenresCsv = prefs[Keys.FAVORITE_GENRES_CSV] ?: "",
+            favoriteArtistsCsv = prefs[Keys.FAVORITE_ARTISTS_CSV] ?: "",
+            dislikedTrackIdsCsv = prefs[Keys.DISLIKED_TRACK_IDS_CSV] ?: "",
+            dislikedIdentityKeysCsv = prefs[Keys.DISLIKED_IDENTITY_KEYS_CSV] ?: "",
+            spotifyAccessToken = prefs[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
+            spotifyRefreshToken = prefs[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
+            spotifyExpiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT_MS] ?: 0L,
+            spotifyDisplayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
+            spotifyTopArtistsCsv = prefs[Keys.SPOTIFY_TOP_ARTISTS_CSV] ?: "",
+            spotifyTopTracksJson = prefs[Keys.SPOTIFY_TOP_TRACKS_JSON] ?: "",
+            discordAccessToken = prefs[Keys.DISCORD_ACCESS_TOKEN] ?: "",
+            discordRefreshToken = prefs[Keys.DISCORD_REFRESH_TOKEN] ?: "",
+            discordUsername = prefs[Keys.DISCORD_USERNAME] ?: "",
+            discordWebhookUrl = prefs[Keys.DISCORD_WEBHOOK_URL] ?: "",
+            discordAutoShareEnabled = prefs[Keys.DISCORD_AUTO_SHARE_ENABLED] ?: true,
+            discordListeningStatsJson = prefs[Keys.DISCORD_LISTENING_STATS_JSON] ?: "",
             isLoaded = true
         )
     }.onEach { loaded ->
@@ -190,6 +252,7 @@ class PreferencesRepository(private val context: Context) {
             .putBoolean(CACHE_KEY_DARK_THEME, resolved.isDark)
             .putString(CACHE_KEY_APP_LANGUAGE_CODE, loaded.appLanguageCode)
             .putBoolean(CACHE_KEY_HAS_SELECTED_LANG, loaded.hasSelectedInitialLanguage)
+            .putBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, loaded.hasCompletedTasteOnboarding)
             .putString(CACHE_KEY_PLAYER_LAYOUT, loaded.playerLayoutStyle)
             .apply()
     }
@@ -286,6 +349,114 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSpatialAudioMode(modeKey: String) {
         context.enbeesDataStore.edit {
             it[Keys.SPATIAL_AUDIO_MODE] = modeKey
+        }
+    }
+
+    suspend fun saveTastePreferences(
+        genres: List<String>,
+        artists: List<String>,
+        markOnboardingCompleted: Boolean = true
+    ) {
+        if (markOnboardingCompleted) {
+            mirrorStartupTasteCompleted(true)
+        }
+        val cleanGenres = genres.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+        val cleanArtists = artists.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+        context.enbeesDataStore.edit {
+            it[Keys.FAVORITE_GENRES_CSV] = cleanGenres.joinToString(",")
+            it[Keys.FAVORITE_ARTISTS_CSV] = cleanArtists.joinToString(",")
+            if (markOnboardingCompleted) {
+                it[Keys.HAS_COMPLETED_TASTE_ONBOARDING] = true
+            }
+        }
+    }
+
+    suspend fun addDislikedTrack(stableId: String, identityKey: String?) {
+        context.enbeesDataStore.edit { prefs ->
+            val currentIds = prefs[Keys.DISLIKED_TRACK_IDS_CSV]
+                .orEmpty()
+                .split('|')
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            if (stableId.isNotBlank()) currentIds.add(stableId)
+            // Keep bounded size (most recent 400 entries)
+            val trimmedIds = currentIds.toList().takeLast(400)
+            prefs[Keys.DISLIKED_TRACK_IDS_CSV] = trimmedIds.joinToString("|")
+
+            if (!identityKey.isNullOrBlank()) {
+                val currentKeys = prefs[Keys.DISLIKED_IDENTITY_KEYS_CSV]
+                    .orEmpty()
+                    .split('|')
+                    .filter { it.isNotBlank() }
+                    .toMutableSet()
+                currentKeys.add(identityKey)
+                prefs[Keys.DISLIKED_IDENTITY_KEYS_CSV] = currentKeys.toList().takeLast(400).joinToString("|")
+            }
+        }
+    }
+
+    suspend fun saveSpotifySession(
+        accessToken: String,
+        refreshToken: String,
+        expiresAtMs: Long,
+        displayName: String,
+        topArtistsCsv: String,
+        topTracksJson: String
+    ) {
+        context.enbeesDataStore.edit {
+            it[Keys.SPOTIFY_ACCESS_TOKEN] = accessToken
+            it[Keys.SPOTIFY_REFRESH_TOKEN] = refreshToken
+            it[Keys.SPOTIFY_EXPIRES_AT_MS] = expiresAtMs
+            it[Keys.SPOTIFY_DISPLAY_NAME] = displayName
+            it[Keys.SPOTIFY_TOP_ARTISTS_CSV] = topArtistsCsv
+            it[Keys.SPOTIFY_TOP_TRACKS_JSON] = topTracksJson
+        }
+    }
+
+    suspend fun clearSpotifySession() {
+        context.enbeesDataStore.edit {
+            it[Keys.SPOTIFY_ACCESS_TOKEN] = ""
+            it[Keys.SPOTIFY_REFRESH_TOKEN] = ""
+            it[Keys.SPOTIFY_EXPIRES_AT_MS] = 0L
+            it[Keys.SPOTIFY_DISPLAY_NAME] = ""
+            it[Keys.SPOTIFY_TOP_ARTISTS_CSV] = ""
+            it[Keys.SPOTIFY_TOP_TRACKS_JSON] = ""
+        }
+    }
+
+    suspend fun saveDiscordSession(
+        accessToken: String,
+        refreshToken: String,
+        username: String,
+        webhookUrl: String
+    ) {
+        context.enbeesDataStore.edit {
+            it[Keys.DISCORD_ACCESS_TOKEN] = accessToken
+            it[Keys.DISCORD_REFRESH_TOKEN] = refreshToken
+            it[Keys.DISCORD_USERNAME] = username
+            it[Keys.DISCORD_WEBHOOK_URL] = webhookUrl
+        }
+    }
+
+    suspend fun clearDiscordSession() {
+        context.enbeesDataStore.edit {
+            it[Keys.DISCORD_ACCESS_TOKEN] = ""
+            it[Keys.DISCORD_REFRESH_TOKEN] = ""
+            it[Keys.DISCORD_USERNAME] = ""
+            it[Keys.DISCORD_WEBHOOK_URL] = ""
+            it[Keys.DISCORD_LISTENING_STATS_JSON] = ""
+        }
+    }
+
+    suspend fun setDiscordAutoShareEnabled(enabled: Boolean) {
+        context.enbeesDataStore.edit {
+            it[Keys.DISCORD_AUTO_SHARE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDiscordListeningStatsJson(json: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.DISCORD_LISTENING_STATS_JSON] = json
         }
     }
 
@@ -391,6 +562,7 @@ class PreferencesRepository(private val context: Context) {
         private const val CACHE_KEY_DARK_THEME = "dark_theme"
         private const val CACHE_KEY_APP_LANGUAGE_CODE = "app_language_code"
         private const val CACHE_KEY_HAS_SELECTED_LANG = "has_selected_initial_language"
+        private const val CACHE_KEY_HAS_TASTE_ONBOARDING = "has_completed_taste_onboarding"
         private const val CACHE_KEY_PLAYER_LAYOUT = "player_layout_style"
 
         fun readCachedThemeOption(context: Context): com.example.ui.theme.AppThemeOption {

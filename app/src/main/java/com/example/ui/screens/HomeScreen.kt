@@ -89,6 +89,7 @@ fun HomeScreen(
     hiResCount: Int,
     currentTrackUri: String?,
     hasAudioPermission: Boolean,
+    isLibraryLoaded: Boolean = true,
     isSyncing: Boolean,
     searchQuery: String,
     selectedTab: LibraryFilterTab,
@@ -140,7 +141,8 @@ fun HomeScreen(
     onLoadTrendingOnline: () -> Unit = {},
     onSelectOnlineSearchFilter: (OnlineSearchFilterOption) -> Unit = {},
     onToggleOnlinePlatformFilter: (OnlineSourceBrand?) -> Unit = {},
-    onResetOnlineFilters: () -> Unit = {}
+    onResetOnlineFilters: () -> Unit = {},
+    onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -372,7 +374,8 @@ fun HomeScreen(
                 onLoadTrending = onLoadTrendingOnline,
                 onSelectSearchFilter = onSelectOnlineSearchFilter,
                 onTogglePlatformFilter = onToggleOnlinePlatformFilter,
-                onResetFilters = onResetOnlineFilters
+                onResetFilters = onResetOnlineFilters,
+                onNotInterestedTrack = onNotInterestedTrack
             )
             return@Column
         }
@@ -656,7 +659,22 @@ fun HomeScreen(
             }
         }
 
-        if (tracks.isEmpty()) {
+        if (tracks.isEmpty() && !isLibraryLoaded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = accents.goldAccent,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("library_initial_loading_indicator")
+                )
+            }
+        } else if (tracks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

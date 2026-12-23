@@ -3,7 +3,7 @@ package com.example.ui.i18n
 fun indonesianStrings(): AppStrings = AppStrings(
     appName = "Enbees Music",
     navLibrary = "Pustaka",
-    navPlaylists = "Putar",
+    navPlaylists = "Playlist & Stats",
     navEqualizer = "Equalizer",
     navInsights = "Statistik",
     navSettings = "Pengaturan",
@@ -133,7 +133,7 @@ fun indonesianStrings(): AppStrings = AppStrings(
     settingsSubtitle = "Tema, bahasa, preferensi audio & sistem pembaruan Enbees Music",
     appearanceSectionTitle = "Tampilan & Pustaka",
     darkThemeTitle = "Tema Aplikasi",
-    darkThemeDesc = "Pilih dari 10 tema khas Enbees Music",
+    darkThemeDesc = "Pilih dari 16 tema kaca & tipografi khas Enbees Music",
     hiResSortTitle = "Prioritaskan Lagu Hi-Res",
     hiResSortDesc = "Tampilkan FLAC & WAV resolusi tinggi di urutan teratas",
     autoFetchLyricsTitle = "Ambil Lirik Otomatis",
@@ -147,8 +147,8 @@ fun indonesianStrings(): AppStrings = AppStrings(
     googleSignInButton = "Masuk dengan Google",
     googleSignedInActive = "Login Aktif",
     googleSignOutButton = "Keluar",
-    updateSectionTitle = "Sistem Update",
-    updateSectionDesc = "Pantau versi mesin audio, codec Hi-Res, dan pembaruan Enbees Music",
+    updateSectionTitle = "Pembaruan & Fitur",
+    updateSectionDesc = "Lihat versi mesin audio Hi-Res dan fitur unggulan Enbees Music",
     currentVersionLabel = "Versi Terpasang",
     updateChannelLabel = "Kanal Pembaruan",
     channelStable = "Stabil (Resmi)",
@@ -161,16 +161,13 @@ fun indonesianStrings(): AppStrings = AppStrings(
     checkingUpdatesLabel = "Memeriksa integritas versi...",
     upToDateTitle = "Enbees Music Sudah Versi Terbaru",
     upToDateDesc = "Mesin Hi-Res Audio, dekoder FLAC/WAV, dan sistem lirik berjalan pada rilis stabil terkini.",
-    changelogButton = "Catatan Rilis",
-    changelogTitle = "Catatan Rilis Enbees Music",
-    changelogBody = "• Arsitektur Audio Audiophile Murni: Media3 ExoPlayer dengan Bit-Perfect Direct Bypass serta dekoder FLAC 24-bit/192kHz, WAV, ALAC, AIFF, MP3, AAC, OPUS, dan OGG Vorbis.\n" +
-        "• Pemutaran Kilat & Caching 256 MB: OkHttp HTTP/2 paralel tanpa penghemat data dengan jeda awal ~200ms serta pra-unduh otomatis di latar belakang.\n" +
-        "• Streaming Multi-Platform & Auto-Play Genre Serupa: Mendukung YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, dan Hearthis.at — termasuk putar otomatis lagu bergenre serupa saat antrean selesai.\n" +
-        "• Sistem Pemulihan Stream Cerdas (Self-Healing): Mendeteksi error YouTube (403/cipher/codec/bot) dan memindahkan rute pemutaran secara otomatis.\n" +
-        "• Login Google Native Sekali Ketuk: Masuk cepat memakai pemilih akun Google bawaan perangkat langsung dari Pengaturan.\n" +
-        "• Daftar Putar Online & History Play: Tambahkan lagu lokal maupun online lewat tombol '+', simpan playlist online langsung ke perpustakaan, kelola Lagu Online Disukai, dan putar History Play.\n" +
-        "• 10 Tema Eksklusif dengan Tipografi Dinamis: Setiap tema memadukan pasangan font yang selaras dengan karakter estetika tema.\n" +
-        "• Sistem Multi-Bahasa (Default English + Bahasa Pilihan Awal): Pengaturan awal Bahasa Inggris atau Bahasa Indonesia, plus 6 bahasa lengkap di Pengaturan.",
+    changelogButton = "Fitur Unggulan",
+    changelogTitle = "Fitur Unggulan Enbees Music",
+    changelogBody = "• Mesin Audiophile Dual-Path: Media3 ExoPlayer dengan Bit-Perfect Bypass, USB DAC Eksklusif, Surround & Spatial Audio.\n" +
+        "• Streaming Kilat Multi-Platform: Pencarian serentak super cepat bebas iklan dengan Smart Shuffle & Radio Genre Serupa.\n" +
+        "• Terhubung ke Spotify & Discord (1-Ketuk): Sinkronkan riwayat lagu Spotify ke beranda serta tampilkan status putar Discord otomatis.\n" +
+        "• 16 Tema Kaca & Tipografi Unik: Tampilan frosted-glass modern ala iOS dengan pasangan font berbeda di tiap tema.\n" +
+        "• Lirik Real-Time, Kaset 2000an, Poster Lengkung & AOD Vinyl: Desain pemutar variatif dengan lirik sinkron & terjemahan.",
     enbeesTributeEyebrow = "DEDIKASI DARI ENBEES",
     enbeesTributeHeadline = "Fokus Penuh Pada Bit-Perfect.",
     enbeesTributeParagraph1 = "Kami hanya tidak akan membiarkan apa pun mereduksi kemurnian suara. Setiap bit dijaga tetap utuh dari sumber hingga ke telinga Anda.",
@@ -217,13 +214,38 @@ fun indonesianStrings(): AppStrings = AppStrings(
     smartShuffleSaveAction = "Simpan lagu ini",
     smartShuffleRejectAction = "Tolak rekomendasi ini",
     smartShuffleSavedBannerFormat = "\"%s\" disimpan ke koleksi Anda",
-    smartShuffleRejectedBannerFormat = "\"%s\" dihapus & rekomendasi disesuaikan"
+    smartShuffleRejectedBannerFormat = "\"%s\" dihapus & rekomendasi disesuaikan",
+    notInterestedAction = "Tidak Tertarik",
+    notInterestedBannerFormat = "\"%s\" ditandai tidak tertarik & disembunyikan",
+    tasteOnboardingTitle = "Sesuaikan Selera Musik",
+    tasteOnboardingSubtitle = "Pilih genre & penyanyi favorit agar beranda Online dan radio lebih pas dengan selera Anda.",
+    tasteGenresLabel = "Genre Favorit",
+    tasteArtistsLabel = "Penyanyi / Artis Favorit",
+    tasteAddArtistPlaceholder = "Tambah nama penyanyi...",
+    tasteSkipAction = "Lewati",
+    tasteSaveAction = "Terapkan Selera",
+    tasteSettingsTitle = "Selera Musik & Beranda Online",
+    tasteSettingsDesc = "Atur genre & penyanyi untuk saran lagu di pencarian online",
+    tasteEditAction = "Atur Selera",
+    connectedAccountsSectionTitle = "Akun Terhubung",
+    spotifyConnectTitle = "Spotify",
+    spotifyConnectDesc = "Hubungkan 1-ketuk via aplikasi Spotify untuk sinkron lagu favorit & stream bebas iklan di Enbees",
+    spotifyConnectButton = "Hubungkan Spotify",
+    spotifySyncNowButton = "Sinkronkan",
+    spotifyDisconnectButton = "Putuskan",
+    spotifyConnectedFormat = "Terhubung sebagai %s",
+    discordConnectTitle = "Discord",
+    discordConnectDesc = "Tautkan akun Discord 1-ketuk & kirim pembaruan lagu yang didengarkan",
+    discordConnectButton = "Hubungkan Discord",
+    discordAutoShareTitle = "Bagikan Status Dengar",
+    discordAutoShareDesc = "Kirim lagu yang diputar secara otomatis ke Discord",
+    discordDisconnectButton = "Putuskan"
 )
 
 fun englishStrings(): AppStrings = AppStrings(
     appName = "Enbees Music",
     navLibrary = "Library",
-    navPlaylists = "Playlists",
+    navPlaylists = "Playlists & Stats",
     navEqualizer = "Equalizer",
     navInsights = "Insights",
     navSettings = "Settings",
@@ -353,7 +375,7 @@ fun englishStrings(): AppStrings = AppStrings(
     settingsSubtitle = "Theme, language, audio preferences & Enbees Music updates",
     appearanceSectionTitle = "Appearance & Library",
     darkThemeTitle = "App Theme",
-    darkThemeDesc = "Choose from 10 signature palettes",
+    darkThemeDesc = "Choose from 16 frosted-glass palettes & custom fonts",
     hiResSortTitle = "Prioritize Hi-Res Tracks",
     hiResSortDesc = "Pin high-resolution FLAC & WAV tracks at the top",
     autoFetchLyricsTitle = "Auto-Fetch Lyrics",
@@ -367,8 +389,8 @@ fun englishStrings(): AppStrings = AppStrings(
     googleSignInButton = "Continue with Google",
     googleSignedInActive = "Signed In",
     googleSignOutButton = "Sign Out",
-    updateSectionTitle = "Update System",
-    updateSectionDesc = "Inspect audio engine version, Hi-Res codecs & Enbees Music releases",
+    updateSectionTitle = "Updates & Key Features",
+    updateSectionDesc = "View Hi-Res engine version and highlight features of Enbees Music",
     currentVersionLabel = "Installed Version",
     updateChannelLabel = "Update Channel",
     channelStable = "Stable (Official)",
@@ -381,16 +403,13 @@ fun englishStrings(): AppStrings = AppStrings(
     checkingUpdatesLabel = "Verifying release integrity...",
     upToDateTitle = "Enbees Music is Up to Date",
     upToDateDesc = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build.",
-    changelogButton = "Release Notes",
-    changelogTitle = "Enbees Music Release Notes",
-    changelogBody = "• Pure Audiophile Audio Architecture: Media3 ExoPlayer engine with Bit-Perfect Direct Bypass and native 24-bit/192kHz FLAC, WAV, ALAC, AIFF, MP3, AAC, OPUS, and OGG Vorbis decoding.\n" +
-        "• High-Throughput Buffering & 256 MB Cache: Unthrottled OkHttp HTTP/2 streaming pipeline with ~200ms instant start and background pre-buffering.\n" +
-        "• Unified Multi-Platform Online Streaming & Similar Auto-Play: Seamless search across 8 platforms (YouTube, Audius 320kbps, SoundCloud, Internet Archive Hi-Res, JioSaavn 320kbps, ccMixter FLAC, Bandcamp, and Hearthis.at), automatically queuing a similar-genre track when finished.\n" +
-        "• Adaptive Self-Healing YouTube Engine: Automatically detects stream errors (403/cipher/codec/bot) and switches to the healthiest playback route seamlessly.\n" +
-        "• One-Tap Native Google Sign-In: Instant OS Google account picker integrated inside Settings without passwords or cookies.\n" +
-        "• Unified Online/Offline Playlists & History Play: Quick '+' button on every track, one-tap online playlist saving, Liked Online Songs, and History Play.\n" +
-        "• 10 Signature Themes with Theme-Matched Typography: Each theme adapts display and body fonts to match its visual character.\n" +
-        "• Instant Multi-Language System (Default English + First-Install Picker): Choose English or Indonesian on first launch, with 6 languages anytime in Settings.",
+    changelogButton = "Key Features",
+    changelogTitle = "Enbees Music Key Features",
+    changelogBody = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
+        "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +
+        "• 1-Tap Spotify & Discord Sync: Import Spotify favorites into discovery and auto-post live Now Playing updates to Discord.\n" +
+        "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
+        "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation.",
     enbeesTributeEyebrow = "A DEDICATION FROM ENBEES",
     enbeesTributeHeadline = "Dedicated to Bit-Perfect Purity.",
     enbeesTributeParagraph1 = "We simply will not let anything reduce the purity of sound. Every bit is preserved intact from source to your ears.",
@@ -437,5 +456,30 @@ fun englishStrings(): AppStrings = AppStrings(
     smartShuffleSaveAction = "Save track",
     smartShuffleRejectAction = "Reject track",
     smartShuffleSavedBannerFormat = "Saved \"%s\" to your collection",
-    smartShuffleRejectedBannerFormat = "Removed \"%s\" and adapted recommendations"
+    smartShuffleRejectedBannerFormat = "Removed \"%s\" and adapted recommendations",
+    notInterestedAction = "Not Interested",
+    notInterestedBannerFormat = "Marked \"%s\" as not interested",
+    tasteOnboardingTitle = "Tailor Your Music Taste",
+    tasteOnboardingSubtitle = "Pick favorite genres & singers to personalize your Online Discovery home and radio.",
+    tasteGenresLabel = "Favorite Genres",
+    tasteArtistsLabel = "Favorite Artists",
+    tasteAddArtistPlaceholder = "Add artist name...",
+    tasteSkipAction = "Skip",
+    tasteSaveAction = "Apply Taste",
+    tasteSettingsTitle = "Music Taste & Discovery",
+    tasteSettingsDesc = "Customize genres & artists for personalized online discovery",
+    tasteEditAction = "Edit Taste",
+    connectedAccountsSectionTitle = "Connected Accounts",
+    spotifyConnectTitle = "Spotify",
+    spotifyConnectDesc = "1-tap connect via Spotify app to sync favorites & listen ad-free via Enbees",
+    spotifyConnectButton = "Connect Spotify",
+    spotifySyncNowButton = "Sync History",
+    spotifyDisconnectButton = "Disconnect",
+    spotifyConnectedFormat = "Connected as %s",
+    discordConnectTitle = "Discord",
+    discordConnectDesc = "1-tap link Discord & share your live listening updates",
+    discordConnectButton = "Connect Discord",
+    discordAutoShareTitle = "Share Listening Status",
+    discordAutoShareDesc = "Automatically share what you listen to on Discord",
+    discordDisconnectButton = "Disconnect"
 )

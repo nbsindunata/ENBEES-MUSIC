@@ -140,7 +140,8 @@ fun PlayerScreen(
     usbBitPerfectState: com.example.player.usb.UsbBitPerfectState = com.example.player.usb.UsbBitPerfectState(),
     activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat(),
     aodEnabled: Boolean = false,
-    onOpenAod: () -> Unit = {}
+    onOpenAod: () -> Unit = {},
+    onMarkNotInterested: (TrackEntity) -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -494,7 +495,8 @@ fun PlayerScreen(
                         onSeekToMs = onSeekTo,
                         onVolumeChange = onSetMediaVolumeFraction,
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
-                        onOpenQueue = { showQueueSheet = true }
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenLayoutPicker = { showLayoutPickerSheet = true }
                     )
                 }
             }
@@ -595,6 +597,7 @@ fun PlayerScreen(
             },
             onAcceptRecommendation = onAcceptSmartRecommendation,
             onRejectRecommendation = onRejectSmartRecommendation,
+            onMarkNotInterested = onMarkNotInterested,
             activeRadioGenreLabel = activeRadioGenreLabel,
             onDismiss = { showQueueSheet = false }
         )

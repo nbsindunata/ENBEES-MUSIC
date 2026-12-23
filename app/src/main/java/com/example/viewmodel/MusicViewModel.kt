@@ -1,14 +1,18 @@
 package com.example.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -36,6 +40,7 @@ import com.example.data.online.PowerDataOptimizerAiService
 import com.example.data.online.PowerDataUsageSnapshot
 import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.MusicLibraryScanner
+import com.example.player.AudioEngineBridge
 import com.example.player.AudioOutputHelper
 import com.example.player.AudioOutputState
 import com.example.player.AudioPlayerManager
@@ -88,6 +93,7 @@ import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class LibraryFilterTab(val label: String) {
@@ -250,6 +256,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val audioOutputHelper = AudioOutputHelper(application)
     private val googleAuthManager = GoogleAuthManager(application)
 
+    private val playRequestToken = AtomicLong(0L)
+    private var rapidSkipJob: Job? = null
+    @Volatile
+    private var activeOnlineSearchIsTrending: Boolean = false
+
     private var autoPlaySimilarJob: Job? = null
     private var smartShuffleLookaheadJob: Job? = null
     private var smartShuffleInterleaveJob: Job? = null
@@ -319,8 +330,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return if (isFavorite == fav) this else copy(isFavorite = fav)
     }
 
-    private val _hasAudioPermission = MutableStateFlow(false)
+    private val initialAudioPermissionGranted: Boolean = run {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        ContextCompat.checkSelfPermission(application, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private val _hasAudioPermission = MutableStateFlow(initialAudioPermissionGranted)
     val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
+
+    private val _isLibraryLoaded = MutableStateFlow(AudioEngineBridge.cachedLibraryTracks.value.isNotEmpty())
+    val isLibraryLoaded: StateFlow<Boolean> = _isLibraryLoaded.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
@@ -445,9 +468,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, GoogleAccountUiState())
 
     val allTracks: StateFlow<List<TrackEntity>> = trackDao.observeAllTracksHiResFirst()
-        .map { deduplicateTracks(it) }
+        .map { raw ->
+            val deduped = deduplicateTracks(raw)
+            AudioEngineBridge.updateCachedLibraryTracks(deduped)
+            _isLibraryLoaded.value = true
+            deduped
+        }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            AudioEngineBridge.cachedLibraryTracks.value
+        )
 
     val hiResTracks: StateFlow<List<TrackEntity>> = trackDao.observeHiResTracks()
         .map { deduplicateTracks(it) }
@@ -483,16 +515,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.mapTo(HashSet()) { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
-    val onlineTracks: StateFlow<List<TrackEntity>> = combine(_rawOnlineTracks, favoriteStableIds) { list, favIds ->
-        list.map { it.withSyncedFavorite(favIds) }
+    val onlineTracks: StateFlow<List<TrackEntity>> = combine(
+        _rawOnlineTracks,
+        favoriteStableIds,
+        preferences
+    ) { list, favIds, prefs ->
+        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        list.filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
+            .map { it.withSyncedFavorite(favIds) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val onlinePlaylists: StateFlow<List<OnlinePlaylistUi>> = _onlinePlaylists
         .map { list -> list.map { it.toUi() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = combine(_rawSelectedPlaylistTracks, favoriteStableIds) { list, favIds ->
-        list.map { it.withSyncedFavorite(favIds) }
+    val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = combine(
+        _rawSelectedPlaylistTracks,
+        favoriteStableIds,
+        preferences
+    ) { list, favIds, prefs ->
+        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        list.filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
+            .map { it.withSyncedFavorite(favIds) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _downloadingTrackProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -599,7 +645,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 it.folderName.lowercase().contains(q)
         }
     }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            AudioEngineBridge.cachedLibraryTracks.value
+        )
 
     val customPlaylists: StateFlow<List<PlaylistEntity>> = playlistDao.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -666,7 +716,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Playback Transport & Equalizer Bridges
     fun togglePlayPause() = audioPlayerManager.togglePlayPause()
     fun pausePlayback() = audioPlayerManager.pausePlayback()
-    fun skipNext() = audioPlayerManager.skipNext()
+    fun skipNext() {
+        rapidSkipJob?.cancel()
+        audioPlayerManager.skipNext()
+        val snap = playbackState.value
+        val active = snap.currentTrack
+        if (active != null && active.isOnlineStream) {
+            rapidSkipJob = viewModelScope.launch {
+                delay(180L)
+                val latest = playbackState.value
+                val current = latest.currentTrack ?: return@launch
+                if (current.isOnlineStream) {
+                    val remaining = (latest.queue.size - 1 - latest.currentIndex).coerceAtLeast(0)
+                    if (remaining < 8) {
+                        ensureLongSameGenreQueueAhead(
+                            anchor = smartShuffleAnchorTrack ?: current,
+                            minAhead = 8,
+                            targetTotalAhead = 14
+                        )
+                    }
+                }
+            }
+        }
+    }
     fun skipPrevious() = audioPlayerManager.skipPrevious()
     fun seekTo(positionMs: Long) = audioPlayerManager.seekTo(positionMs)
     fun seekToQueueIndex(index: Int) = audioPlayerManager.seekToQueueIndex(index)
@@ -753,6 +825,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         val nextIdx = currentIdx + 1
         if (nextIdx < snapshot.queue.size) {
+            if (readyTrack.isOnlineStream) {
+                val remainingAhead = (snapshot.queue.size - 1 - currentIdx).coerceAtLeast(0)
+                if (remainingAhead < 8) {
+                    ensureLongSameGenreQueueAhead(
+                        anchor = smartShuffleAnchorTrack ?: readyTrack,
+                        minAhead = 8,
+                        targetTotalAhead = 14
+                    )
+                }
+            }
             val nextTrack = snapshot.queue[nextIdx]
             if (nextTrack.isOnlineStream && !nextTrack.uriString.startsWith("http", ignoreCase = true)) {
                 smartShuffleLookaheadJob?.cancel()
@@ -989,13 +1071,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val currentQueue = playbackState.value.queue
         val combinedRecent = (historyTracks + currentQueue).distinctBy { it.stableId }
         val feedback = snapshotFeedbackLists()
+        val prefs = preferences.value
+        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+        val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+        val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+            .distinctBy { it.lowercase() }
         val extraExcluded = buildSet {
             addAll(smartShuffleSessionExcludedIds)
+            addAll(dislikedIds)
             add(seedTrack.stableId)
             add(anchorTrack.stableId)
             currentQueue.forEach { add(it.stableId) }
             historyTracks.forEach { add(it.stableId) }
         }
+        val mergedRejectedKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys
 
         val skipOnlineFetch = !seedTrack.isOnlineStream && !isDeviceOnline()
         val outcome = when {
@@ -1005,28 +1095,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     finishedTrack = seedTrack,
                     recentlyPlayedTracks = combinedRecent,
                     extraExcludedStableIds = extraExcluded,
-                    extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                    extraExcludedIdentityKeys = mergedRejectedKeys,
                     useCachedAiPool = true,
                     anchorTrack = anchorTrack,
                     playlistSeedTracks = playlistSeedTracks,
                     boostedArtists = feedback.boostedArtists,
                     boostedGenres = feedback.boostedGenres,
                     rejectedArtists = feedback.rejectedArtists,
-                    rejectedGenres = feedback.rejectedGenres
+                    rejectedGenres = feedback.rejectedGenres,
+                    preferredUserGenres = userGenres,
+                    preferredUserArtists = userArtists
                 )
             }
             else -> onlineStreamRepository.findNextSmartShuffleTrack(
                 finishedTrack = seedTrack,
                 recentlyPlayedTracks = combinedRecent,
                 extraExcludedStableIds = extraExcluded,
-                extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                extraExcludedIdentityKeys = mergedRejectedKeys,
                 useCachedAiPool = true,
                 anchorTrack = anchorTrack,
                 playlistSeedTracks = playlistSeedTracks,
                 boostedArtists = feedback.boostedArtists,
                 boostedGenres = feedback.boostedGenres,
                 rejectedArtists = feedback.rejectedArtists,
-                rejectedGenres = feedback.rejectedGenres
+                rejectedGenres = feedback.rejectedGenres,
+                preferredUserGenres = userGenres,
+                preferredUserArtists = userArtists
             )
         }
         val onlineSelection: SmartShuffleSelectionResult? = outcome?.selection
@@ -1060,8 +1154,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 val dbRecent = runCatching { trackDao.getRecentlyPlayedTracksLimit20() }.getOrDefault(emptyList())
                 val historyTracks = (sessionRecent + dbRecent + latestSnapshot.queue).distinctBy { it.stableId }
                 val feedback = snapshotFeedbackLists()
+                val prefs = preferences.value
+                val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+                val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+                val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+                val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+                    .distinctBy { it.lowercase() }
                 val excludedIds = buildSet {
                     addAll(smartShuffleSessionExcludedIds)
+                    addAll(dislikedIds)
                     add(anchor.stableId)
                     latestSnapshot.queue.forEach { add(it.stableId) }
                     sessionRecent.forEach { add(it.stableId) }
@@ -1071,13 +1172,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     anchorTrack = anchor,
                     recentlyPlayedTracks = historyTracks,
                     extraExcludedStableIds = excludedIds,
-                    extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                    extraExcludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
                     playlistSeedTracks = smartShufflePlaylistSeeds,
                     boostedArtists = feedback.boostedArtists,
                     boostedGenres = feedback.boostedGenres,
                     rejectedArtists = feedback.rejectedArtists,
                     rejectedGenres = feedback.rejectedGenres,
-                    targetCount = desiredCount
+                    targetCount = desiredCount,
+                    preferredUserGenres = userGenres,
+                    preferredUserArtists = userArtists
                 ) { sel ->
                     val currentNow = playbackState.value
                     if (currentNow.repeatMode != PlaybackRepeatMode.OFF ||
@@ -1124,8 +1227,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val historyTracks = (sessionRecent + last100PlayedTracks.value.take(15)).distinctBy { it.stableId }
         val combinedRecent = (historyTracks + baseOriginals).distinctBy { it.stableId }
         val feedback = snapshotFeedbackLists()
+        val prefs = preferences.value
+        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+        val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+        val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+            .distinctBy { it.lowercase() }
         val extraExcluded = buildSet {
             addAll(smartShuffleSessionExcludedIds)
+            addAll(dislikedIds)
             baseOriginals.forEach { add(it.stableId) }
             historyTracks.forEach { add(it.stableId) }
         }
@@ -1140,13 +1250,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         anchorTrack = anchorTrack,
                         recentlyPlayedTracks = combinedRecent,
                         extraExcludedStableIds = extraExcluded,
-                        extraExcludedIdentityKeys = feedback.rejectedIdentityKeys,
+                        extraExcludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
                         playlistSeedTracks = smartShufflePlaylistSeeds,
                         boostedArtists = feedback.boostedArtists,
                         boostedGenres = feedback.boostedGenres,
                         rejectedArtists = feedback.rejectedArtists,
                         rejectedGenres = feedback.rejectedGenres,
-                        count = count
+                        count = count,
+                        preferredUserGenres = userGenres,
+                        preferredUserArtists = userArtists
                     )
                 }
                 if (offlineOnlySeed) {
@@ -1834,7 +1946,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOnlineMode(enabled: Boolean) {
         _isOnlineMode.value = enabled
-        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value) {
+        if (enabled && _rawOnlineTracks.value.isEmpty() && !_isSearchingOnline.value && onlineSearchJob?.isActive != true) {
             searchOnlineMusic(_onlineQuery.value)
         }
     }
@@ -1891,27 +2003,67 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         onlineSuggestJob?.cancel()
         _onlineSearchSuggestions.value = emptyList()
         onlineSearchJob?.cancel()
+        activeOnlineSearchIsTrending = query.isBlank()
         onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineError.value = null
             var receivedAnyResult = false
+            var prewarmLaunched = false
             try {
-                onlineStreamRepository.searchUnifiedStreaming(query).collect { res ->
+                if (query.isBlank()) {
+                    val prefs = preferences.value
+                    val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+                    val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+                    val res = onlineStreamRepository.searchPersonalizedDiscovery(
+                        favoriteGenres = parseCsvList(prefs.favoriteGenresCsv),
+                        favoriteArtists = parseCsvList(prefs.favoriteArtistsCsv),
+                        dislikedIds = dislikedIds,
+                        dislikedIdentityKeys = dislikedKeys
+                    )
                     res.onSuccess { bundle ->
+                        if (_onlineQuery.value.trim().isNotBlank()) return@onSuccess
                         if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
                             receivedAnyResult = true
                             _rawOnlineTracks.value = bundle.tracks
                             _onlinePlaylists.value = bundle.playlists
                             _onlineError.value = null
                             _isSearchingOnline.value = false
-                        } else if (!receivedAnyResult) {
+                            viewModelScope.launch {
+                                onlineStreamRepository.prewarmYouTubeTracks(bundle.tracks, maxCount = 2)
+                            }
+                        } else {
                             _rawOnlineTracks.value = emptyList()
                             _onlinePlaylists.value = emptyList()
                         }
                     }.onFailure { err ->
-                        if (!receivedAnyResult) {
-                            _onlineError.value = err.localizedMessage
-                                ?: "Failed to load online music. Check your connection."
+                        _onlineError.value = err.localizedMessage
+                            ?: "Failed to load online music. Check your connection."
+                    }
+                } else {
+                    onlineStreamRepository.searchUnifiedStreaming(query).collect { res ->
+                        res.onSuccess { bundle ->
+                            if (!_onlineQuery.value.trim().equals(query, ignoreCase = true)) return@onSuccess
+                            if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
+                                receivedAnyResult = true
+                                _rawOnlineTracks.value = bundle.tracks
+                                _onlinePlaylists.value = bundle.playlists
+                                _onlineError.value = null
+                                _isSearchingOnline.value = false
+                                if (!prewarmLaunched) {
+                                    prewarmLaunched = true
+                                    viewModelScope.launch {
+                                        onlineStreamRepository.prewarmYouTubeTracks(bundle.tracks, maxCount = 2)
+                                    }
+                                }
+                            } else if (!receivedAnyResult) {
+                                _rawOnlineTracks.value = emptyList()
+                                _onlinePlaylists.value = emptyList()
+                            }
+                        }.onFailure { err ->
+                            if (!receivedAnyResult) {
+                                _onlineError.value = err.localizedMessage
+                                    ?: "Failed to load online music. Check your connection."
+                            }
                         }
                     }
                 }
@@ -1956,6 +2108,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val requestUri = track.uriString
         if (_resolvingOnlineTrackUri.value == requestUri && resolveOnlineTrackJob?.isActive == true) return
+        val requestToken = playRequestToken.incrementAndGet()
+        if (activeOnlineSearchIsTrending && onlineSearchJob?.isActive == true) {
+            onlineSearchJob?.cancel()
+            activeOnlineSearchIsTrending = false
+            _isSearchingOnline.value = false
+        }
         resolveOnlineTrackJob?.cancel()
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null
         resetSmartShuffleSession()
@@ -1983,6 +2141,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                if (playRequestToken.get() != requestToken) return@launch
                 withContext(Dispatchers.Main) {
                     result.onSuccess { (resolvedTrack, resolvedQueue) ->
                         try {
@@ -1992,31 +2151,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             startControllerQueue(syncedTrack, syncedQueue, alreadyDeduped = true)
                             onReadyToPlay()
                             preResolveQueueJob?.cancel()
-                            if (dedupedQueue.size < 10) {
-                                ensureLongSameGenreQueueAhead(
-                                    anchor = track,
-                                    minAhead = 10,
-                                    targetTotalAhead = 14
-                                )
-                            }
                             preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
                                 try {
+                                    if (playRequestToken.get() != requestToken) return@launch
                                     onlineStreamRepository.preResolveUpcomingTracks(
                                         selectedTrack = track,
                                         queue = dedupedQueue,
                                         maxCount = 12
                                     ) { nextResolved ->
+                                        if (playRequestToken.get() != requestToken) return@preResolveUpcomingTracks
                                         withContext(Dispatchers.Main) {
-                                            audioPlayerManager.appendResolvedTrackIfMissing(
-                                                nextResolved.withSyncedFavorite(favoriteStableIds.value)
-                                            )
+                                            if (playRequestToken.get() == requestToken) {
+                                                audioPlayerManager.appendResolvedTrackIfMissing(
+                                                    nextResolved.withSyncedFavorite(favoriteStableIds.value)
+                                                )
+                                            }
                                         }
                                     }
-                                    ensureLongSameGenreQueueAhead(
-                                        anchor = track,
-                                        minAhead = 10,
-                                        targetTotalAhead = 14
-                                    )
+                                    if (playRequestToken.get() == requestToken) {
+                                        ensureLongSameGenreQueueAhead(
+                                            anchor = track,
+                                            minAhead = 10,
+                                            targetTotalAhead = 14
+                                        )
+                                    }
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } catch (e: Throwable) {
@@ -2987,7 +3145,60 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Not Interested & Taste Preferences ----
+
+    private fun parseCsvList(csv: String): List<String> =
+        csv.split(',').map { it.trim() }.filter { it.isNotBlank() }
+
+    private fun parsePipeSet(pipeStr: String): Set<String> =
+        pipeStr.split('|').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+
+    private fun isTrackDisliked(
+        track: TrackEntity,
+        dislikedIds: Set<String>,
+        dislikedKeys: Set<String>
+    ): Boolean {
+        if (dislikedIds.isEmpty() && dislikedKeys.isEmpty()) return false
+        if (track.stableId in dislikedIds || track.uriString in dislikedIds) return true
+        val idKey = OnlineStreamRepository.trueIdentityKeyOrNull(track)
+        return idKey != null && idKey in dislikedKeys
+    }
+
+    fun markTrackNotInterested(track: TrackEntity) {
+        recordNegativeSmartFeedback(track)
+        val idKey = OnlineStreamRepository.trueIdentityKeyOrNull(track)
+        audioPlayerManager.removeTrackFromQueue(track.stableId)
+        _rawOnlineTracks.update { list -> list.filterNot { it.stableId == track.stableId || it.uriString == track.uriString } }
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesRepository.addDislikedTrack(track.stableId, idKey)
+        }
+        val title = MetadataParser.displayTitle(track)
+        _statusBanner.value = String.format(activeStrings().notInterestedBannerFormat, title)
+        if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
+            refreshRemainingSmartRecommendationsAfterFeedback()
+        }
+    }
+
+    fun saveTastePreferences(genres: List<String>, artists: List<String>) {
+        viewModelScope.launch {
+            preferencesRepository.saveTastePreferences(
+                genres = genres,
+                artists = artists,
+                markOnboardingCompleted = true
+            )
+            if (_onlineQuery.value.isBlank() && isOnlineMode.value) {
+                searchOnlineMusic("")
+            }
+            _statusBanner.value = if (isIndonesianLocale()) {
+                "Preferensi genre & artis diterapkan ke Beranda Online"
+            } else {
+                "Genre & artist preferences applied to Online Discovery"
+            }
+        }
+    }
+
     override fun onCleared() {
+        rapidSkipJob?.cancel()
         translateLyricsJob?.cancel()
         audioOutputHelper.stopMonitoring()
         googleAuthManager.release()

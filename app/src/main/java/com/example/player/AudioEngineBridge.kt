@@ -1,12 +1,18 @@
 package com.example.player
 
+import com.example.data.local.TrackEntity
 import com.example.player.usb.ActiveTrackAudioFormat
 import com.example.player.usb.UsbBitPerfectState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 object AudioEngineBridge {
+    const val EXTRA_OPEN_NOW_PLAYING = "enbees_open_now_playing"
+    const val HEADSET_AUTO_RESUME_WINDOW_MS = 30_000L
+    const val IDLE_EMPTY_GRACE_MS = 5 * 60_000L
+
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
 
@@ -27,6 +33,19 @@ object AudioEngineBridge {
 
     private val _onDriverOrFormatChanged = MutableStateFlow(0L)
     val onDriverOrFormatChanged: StateFlow<Long> = _onDriverOrFormatChanged.asStateFlow()
+
+    private val _cachedLibraryTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
+    val cachedLibraryTracks: StateFlow<List<TrackEntity>> = _cachedLibraryTracks.asStateFlow()
+
+    private val _pendingOpenNowPlaying = MutableStateFlow(false)
+    val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
+
+    private val _lastWasNowPlayingVisible = MutableStateFlow(false)
+    val lastWasNowPlayingVisible: StateFlow<Boolean> = _lastWasNowPlayingVisible.asStateFlow()
+
+    private val skipNextCounter = AtomicLong(0L)
+    private val _sessionSkipNextRequests = MutableStateFlow(0L)
+    val sessionSkipNextRequests: StateFlow<Long> = _sessionSkipNextRequests.asStateFlow()
 
     fun updateAudioSessionId(sessionId: Int) {
         if (sessionId > 0) {
@@ -62,5 +81,38 @@ object AudioEngineBridge {
             _dspBypassVerified.value = verified
             _onDriverOrFormatChanged.value = System.nanoTime()
         }
+    }
+
+    fun updateCachedLibraryTracks(tracks: List<TrackEntity>) {
+        _cachedLibraryTracks.value = tracks
+    }
+
+    fun requestOpenNowPlaying() {
+        _pendingOpenNowPlaying.value = true
+    }
+
+    fun consumeOpenNowPlaying() {
+        _pendingOpenNowPlaying.value = false
+    }
+
+    fun setLastNowPlayingVisible(visible: Boolean) {
+        _lastWasNowPlayingVisible.value = visible
+    }
+
+    fun requestSkipNextFromSession() {
+        _sessionSkipNextRequests.value = skipNextCounter.incrementAndGet()
+    }
+
+    fun shouldAutoResumeAfterDisconnect(
+        pausedByNoisyAtMs: Long,
+        nowElapsedMs: Long,
+        windowMs: Long = HEADSET_AUTO_RESUME_WINDOW_MS
+    ): Boolean {
+        if (pausedByNoisyAtMs <= 0L || nowElapsedMs < pausedByNoisyAtMs) return false
+        return (nowElapsedMs - pausedByNoisyAtMs) <= windowMs
+    }
+
+    fun shouldStopServiceOnTaskRemoved(mediaItemCount: Int): Boolean {
+        return mediaItemCount <= 0
     }
 }

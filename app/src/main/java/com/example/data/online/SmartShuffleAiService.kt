@@ -160,7 +160,9 @@ class SmartShuffleAiService {
         rejectedGenres: List<String> = emptyList(),
         rejectedIdentityKeys: Set<String> = emptySet(),
         metadataHint: String = "",
-        seedReleaseYear: Int? = null
+        seedReleaseYear: Int? = null,
+        preferredUserGenres: List<String> = emptyList(),
+        preferredUserArtists: List<String> = emptyList()
     ): Result<SmartShuffleAiPlan> {
         val parsedSeed = MetadataParser.parse(seedTrack)
         val cleanTitle = parsedSeed.trueTitle.ifBlank { seedTrack.title.trim() }
@@ -198,7 +200,7 @@ class SmartShuffleAiService {
 
         val prompt = buildString {
             appendLine("You are an expert universal musicologist and radio curator for Enbees Music (similar to Spotify Song Radio & Smart Shuffle across ALL genres worldwide).")
-            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 12 seamless follow-up songs + 4 genre-matched search queries.")
+            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 12 seamless, HIGH-HYPE / POPULAR charting follow-up songs + 4 genre-matched search queries.")
             appendLine()
             appendLine("Primary Seed Song (Analyze carefully — NEVER assume a default genre!):")
             appendLine("- Title: $cleanTitle")
@@ -219,6 +221,12 @@ class SmartShuffleAiService {
                 appendLine("Playlist Context Tracks (keep the radio cohesive with the user's current playlist):")
                 appendLine(playlistContextLines)
             }
+            if (preferredUserGenres.isNotEmpty()) {
+                appendLine("- Listener Taste Profile Genres (tie-breaker only if compatible with seed): ${preferredUserGenres.distinct().take(6).joinToString(", ")}")
+            }
+            if (preferredUserArtists.isNotEmpty()) {
+                appendLine("- Listener Taste Profile Artists (favor if matching seed genre/language): ${preferredUserArtists.distinct().take(6).joinToString(", ")}")
+            }
             if (boostedArtists.isNotEmpty()) {
                 appendLine("- Listener Liked (+) Artists to favor more: ${boostedArtists.distinct().take(6).joinToString(", ")}")
             }
@@ -237,20 +245,21 @@ class SmartShuffleAiService {
             appendLine("- Continuous Radio Round: $round")
             appendLine()
             appendLine("Strict Universal Curation Rules:")
-            appendLine("1. Support EVERY genre in the world accurately (e.g., Rock, Slow Rock, Alternative, Metal, Punk, Pop, Indie, Jazz, City Pop, K-Pop, J-Pop, Lo-Fi, Hip-Hop, Rap, R&B, Soul, Funk, Dangdut, Koplo, Reggae, Folk, Acoustic, Classical, EDM, Blues, Country, Latin, Arabic, Gospel, Ambient, Soundtracks). Never default to a single genre.")
-            appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk', '90s R&B Soul Ballad', 'Modern Dangdut Koplo').")
-            appendLine("3. Set detectedReleaseYear to the seed song's exact 4-digit original release year (verify against Catalog Metadata Hint if provided). Prioritize recommendations released within roughly ±6 years of the seed song's release year (max ±10 years only if needed for variety), and include each song's original 4-digit releaseYear.")
-            appendLine("4. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 12 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, tempo, and mood (NO random jumps like Slow Rock -> Dangdut, Indonesian -> English, Jazz -> Metal, 2008 -> 1978, or non-Indian -> Bollywood/Bhojpuri).")
-            appendLine("5. Order recommendations from closest immediate Song Radio matches (#1-#6: iconic peer artists from the same release-year neighborhood) to cohesive fresh discoveries (#7-#12). Include varied peer artists (max 2 songs by the seed artist).")
-            appendLine("6. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region incorporating the matching era/year so live YouTube search returns more exact-genre real songs (e.g., 'lagu slow rock indonesia 2005 2010', '80s japanese city pop 1982 1986', '90s grunge rock classics 1991 1996').")
-            appendLine("7. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, live, acoustic duplicates, or karaoke unless the seed song itself is one).")
-            appendLine("8. STRICT ZERO DUPLICATES: NEVER include the seed song, the same song twice, alternate versions (live/acoustic/remaster/lyric/video) of the same song, or anything from the Excluded list below.")
+            appendLine("1. Support EVERY genre in the world accurately (e.g., Alternative R&B, Dark Synth-Pop, Rock, Slow Rock, Alternative, Metal, Punk, Pop, Indie, Jazz, City Pop, K-Pop, J-Pop, Lo-Fi, Hip-Hop, Rap, Soul, Funk, Dangdut, Koplo, Reggae, Folk, Acoustic, Classical, EDM, Blues, Country, Latin, Arabic, Gospel, Ambient). Never default to a single genre.")
+            appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., 'Alternative R&B & Dark Synth-Pop', '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk').")
+            appendLine("3. Set detectedReleaseYear to the seed song's exact 4-digit original release year. Prioritize HIGH-HYPE, trending, viral, or acclaimed charting songs in that exact subgenre released within roughly ±6 years (max ±10 years if needed).")
+            appendLine("4. NEVER match tracks merely by sharing a word in the title (for example, if the seed title is 'One Of The Girls', do NOT recommend unrelated pop songs titled 'One' or 'Girl'; recommend true Alternative R&B / Dark Synth-Pop peer hits like SZA, The Weeknd, Don Toliver, Brent Faiyaz, Chase Atlantic, Frank Ocean, Daniel Caesar).")
+            appendLine("5. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 12 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, sonic vibe, and mood.")
+            appendLine("6. Order recommendations from highest-rated viral/iconic Song Radio matches (#1-#6) to cohesive acclaimed peers (#7-#12). Include varied peer artists (max 2 songs by the seed artist).")
+            appendLine("7. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region incorporating charting hits + matching era so live YouTube search returns popular exact-genre songs (e.g., 'alternative rnb hits dark synth pop 2023 2024', 'lagu slow rock indonesia 2005 2010').")
+            appendLine("8. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, or karaoke unless the seed song itself is one).")
+            appendLine("9. STRICT ZERO DUPLICATES: NEVER include the seed song, the same song twice, alternate versions (live/acoustic/remaster/lyric/video) of the same song, or anything from the Excluded list below.")
             if (!allowIndianBollywood) {
-                appendLine("9. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks (e.g., T-Series, Arijit Singh, Pawan Singh, etc.) because the seed song is NOT Indian/Hindi.")
+                appendLine("10. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks because the seed song is NOT Indian/Hindi.")
             }
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()
-                appendLine("Excluded Recently Played / Queued Songs:")
+                appendLine("Excluded Recently Played / Queued / Disliked Songs:")
                 appendLine(recentExclusionLines)
             }
         }

@@ -266,6 +266,8 @@ class AudioPlayerManager(
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var sessionSkipObserverJob: Job? = null
+    private var lastHandledSessionSkipRequest: Long = AudioEngineBridge.sessionSkipNextRequests.value
     private var queueTracks: List<TrackEntity> = emptyList()
     private var controllerWindowStartIndex: Int = 0
     private var controllerWindowSize: Int = 0
@@ -298,8 +300,9 @@ class AudioPlayerManager(
                 c.volume = 1.0f
             }
             val buffering = c?.playbackState == Player.STATE_BUFFERING
-            _state.value = _state.value.copy(isPlaying = isPlaying, isBuffering = buffering)
-            if (isPlaying || buffering) {
+            val effectivePlaying = isPlaying || (c?.playWhenReady == true && buffering)
+            _state.value = _state.value.copy(isPlaying = effectivePlaying, isBuffering = buffering)
+            if (effectivePlaying || buffering) {
                 startProgressLoop()
             } else {
                 stopProgressLoop()
@@ -434,6 +437,17 @@ class AudioPlayerManager(
     }
 
     fun connect() {
+        if (sessionSkipObserverJob?.isActive != true) {
+            lastHandledSessionSkipRequest = AudioEngineBridge.sessionSkipNextRequests.value
+            sessionSkipObserverJob = scope.launch(Dispatchers.Main) {
+                AudioEngineBridge.sessionSkipNextRequests.collect { seq ->
+                    if (seq > lastHandledSessionSkipRequest) {
+                        lastHandledSessionSkipRequest = seq
+                        skipNext()
+                    }
+                }
+            }
+        }
         if (controllerFuture != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
@@ -533,6 +547,8 @@ class AudioPlayerManager(
     }
 
     fun disconnect() {
+        sessionSkipObserverJob?.cancel()
+        sessionSkipObserverJob = null
         flushAccumulatedListeningTime()
         stopProgressLoop()
         controller?.removeListener(playerListener)
@@ -563,7 +579,7 @@ class AudioPlayerManager(
             val seenUris = HashSet<String>(tracks.size * 2)
             val hasOnlineInQueue = tracks.any { it.isOnlineStream }
             val runFuzzySameSongCheck = !skipFuzzyDedup &&
-                ((hasOnlineInQueue && tracks.size <= 80) || (!hasOnlineInQueue && tracks.size <= 40))
+                ((hasOnlineInQueue && tracks.size <= 25) || (!hasOnlineInQueue && tracks.size <= 20))
             val dedupedTracks = ArrayList<TrackEntity>(tracks.size)
             for (t in tracks) {
                 val isTarget = t.stableId == targetTrack.stableId || t.uriString == targetTrack.uriString
@@ -707,20 +723,24 @@ class AudioPlayerManager(
             c.prepare()
             if (wasPlaying) c.play()
         } else {
-            val itemCount = c.mediaItemCount
-            if (currCtrlIdx + 1 < itemCount) {
-                c.removeMediaItems(currCtrlIdx + 1, itemCount)
-            }
-            if (currCtrlIdx > 0) {
-                c.removeMediaItems(0, currCtrlIdx)
-            }
-            val before = windowedTracks.take(localCurrIdx)
-            if (before.isNotEmpty()) {
-                c.addMediaItems(0, before.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
-            }
-            val after = windowedTracks.drop(localCurrIdx + 1)
-            if (after.isNotEmpty()) {
-                c.addMediaItems(after.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
+            val expectedIds = windowedTracks.map { it.stableId }
+            val existingIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
+            if (expectedIds != existingIds) {
+                val itemCount = c.mediaItemCount
+                if (currCtrlIdx + 1 < itemCount) {
+                    c.removeMediaItems(currCtrlIdx + 1, itemCount)
+                }
+                if (currCtrlIdx > 0) {
+                    c.removeMediaItems(0, currCtrlIdx)
+                }
+                val before = windowedTracks.take(localCurrIdx)
+                if (before.isNotEmpty()) {
+                    c.addMediaItems(0, before.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
+                }
+                val after = windowedTracks.drop(localCurrIdx + 1)
+                if (after.isNotEmpty()) {
+                    c.addMediaItems(after.map { it.toMediaItem(isSmartRecommendation = it.stableId in smartRecommendedIds) })
+                }
             }
         }
 
@@ -976,10 +996,8 @@ class AudioPlayerManager(
             return
         }
         if (track.uriString.isBlank()) return
-        if (queueTracks.any {
-                it.stableId == track.stableId || it.uriString == track.uriString || isSameCoreSong(it, track)
-            }
-        ) return
+        if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return
+        if (queueTracks.size <= 30 && queueTracks.any { isSameCoreSong(it, track) }) return
         val newSmartIds = if (isSmartRecommendation) {
             _state.value.smartRecommendedIds + track.stableId
         } else {
@@ -1071,6 +1089,16 @@ class AudioPlayerManager(
             return
         }
         val wasCurrent = _state.value.currentTrack?.let { it.uriString == uriString || it.stableId == uriString } == true
+        if (wasCurrent) {
+            val nextIdx = idx.coerceIn(0, newQueue.lastIndex)
+            playQueue(
+                tracks = newQueue,
+                startIndex = nextIdx,
+                smartRecommendedIds = newSmartIds,
+                shuffleMode = _state.value.shuffleMode
+            )
+            return
+        }
         val localIdx = idx - controllerWindowStartIndex
         if (c != null && localIdx in 0 until c.mediaItemCount) {
             c.removeMediaItem(localIdx)
@@ -1078,25 +1106,12 @@ class AudioPlayerManager(
         } else if (idx < controllerWindowStartIndex) {
             controllerWindowStartIndex = (controllerWindowStartIndex - 1).coerceAtLeast(0)
         }
-        if (wasCurrent) {
-            val nextIdx = idx.coerceIn(0, newQueue.lastIndex)
-            val nextTrack = newQueue[nextIdx]
-            _state.value = _state.value.copy(
-                queue = newQueue,
-                currentTrack = nextTrack,
-                currentIndex = nextIdx,
-                smartRecommendedIds = newSmartIds,
-                durationMs = nextTrack.durationMs,
-                positionMs = 0L
-            )
-        } else {
-            val newCurrIdx = newQueue.indexOfFirst { it.stableId == _state.value.currentTrack?.stableId }
-            _state.value = _state.value.copy(
-                queue = newQueue,
-                currentIndex = newCurrIdx,
-                smartRecommendedIds = newSmartIds
-            )
-        }
+        val newCurrIdx = newQueue.indexOfFirst { it.stableId == _state.value.currentTrack?.stableId }
+        _state.value = _state.value.copy(
+            queue = newQueue,
+            currentIndex = newCurrIdx,
+            smartRecommendedIds = newSmartIds
+        )
     }
 
     private fun stopProgressLoop() {
@@ -1204,6 +1219,14 @@ class AudioPlayerManager(
 
     companion object {
         private const val TAG = "AudioPlayerManager"
+        const val STREAM_MIN_BUFFER_MS = 20_000
+        const val STREAM_MIN_BUFFER_LOW_RAM_MS = 15_000
+        const val STREAM_MAX_BUFFER_MS = 50_000
+        const val STREAM_MAX_BUFFER_LOW_RAM_MS = 35_000
+        const val STREAM_PLAYBACK_BUFFER_MS = 1_500
+        const val STREAM_PLAYBACK_BUFFER_LOW_RAM_MS = 1_800
+        const val STREAM_REBUFFER_MS = 3_000
+        const val STREAM_REBUFFER_MS_LOW_RAM = 3_500
         private const val EXTRA_URI_STRING = "enbees_uri"
         private const val EXTRA_CANONICAL_URI = "enbees_canonical_uri"
         private const val EXTRA_MEDIA_STORE_ID = "enbees_ms_id"
@@ -1733,12 +1756,12 @@ class AudioPlayerManager(
             }.getOrDefault(false)
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    if (isLowRam) 10_000 else 15_000,
-                    if (isLowRam) 30_000 else 45_000,
-                    if (isLowRam) 250 else 200,
-                    if (isLowRam) 750 else 600
+                    if (isLowRam) STREAM_MIN_BUFFER_LOW_RAM_MS else STREAM_MIN_BUFFER_MS,
+                    if (isLowRam) STREAM_MAX_BUFFER_LOW_RAM_MS else STREAM_MAX_BUFFER_MS,
+                    if (isLowRam) STREAM_PLAYBACK_BUFFER_LOW_RAM_MS else STREAM_PLAYBACK_BUFFER_MS,
+                    if (isLowRam) STREAM_REBUFFER_MS_LOW_RAM else STREAM_REBUFFER_MS
                 )
-                .setTargetBufferBytes(if (isLowRam) 12 * 1024 * 1024 else 20 * 1024 * 1024)
+                .setTargetBufferBytes(if (isLowRam) 16 * 1024 * 1024 else 28 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(if (isLowRam) 10_000 else 20_000, false)
                 .build()

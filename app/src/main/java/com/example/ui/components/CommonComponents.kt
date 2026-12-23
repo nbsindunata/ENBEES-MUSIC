@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -69,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -184,6 +186,15 @@ fun EnbeesSurfaceCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
+    val defaultFrostedBg = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+        alpha = if (isDarkSurface) 0.72f else 0.82f
+    )
+    val defaultGlassBorder = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.11f)
+    } else {
+        accents.cardBorder.copy(alpha = 0.75f)
+    }
     val shape = RoundedCornerShape(cornerRadius)
     val baseModifier = modifier
         .fillMaxWidth()
@@ -192,8 +203,8 @@ fun EnbeesSurfaceCard(
     Surface(
         modifier = baseModifier,
         shape = shape,
-        color = containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(borderWidth, borderColor ?: accents.cardBorder)
+        color = containerColor ?: defaultFrostedBg,
+        border = BorderStroke(borderWidth, borderColor ?: defaultGlassBorder)
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -357,10 +368,12 @@ fun TrackRowItem(
     isResolvingStream: Boolean = false,
     downloadProgress: Int? = null,
     isDownloaded: Boolean = false,
-    onDownloadClick: (() -> Unit)? = null
+    onDownloadClick: (() -> Unit)? = null,
+    onNotInterested: (() -> Unit)? = null
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
     var menuExpanded by remember { mutableStateOf(false) }
     val onlinePlatform = remember(track.folderName) {
         if (isOnlineStream) OnlineSourceBrand.fromFolderName(track.folderName) else null
@@ -374,13 +387,19 @@ fun TrackRowItem(
             .testTag("track_item_${track.stableId.hashCode()}"),
         shape = RoundedCornerShape(16.dp),
         color = if (isCurrentTrack) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDarkSurface) 0.72f else 0.82f)
         },
         border = BorderStroke(
-            width = if (isCurrentTrack) 1.dp else 0.5.dp,
-            color = if (isCurrentTrack) accents.goldAccent.copy(alpha = 0.7f) else accents.cardBorder
+            width = if (isCurrentTrack) 1.dp else 0.6.dp,
+            color = if (isCurrentTrack) {
+                accents.goldAccent.copy(alpha = 0.75f)
+            } else if (isDarkSurface) {
+                Color.White.copy(alpha = 0.09f)
+            } else {
+                accents.cardBorder.copy(alpha = 0.7f)
+            }
         )
     ) {
         Row(
@@ -493,59 +512,57 @@ fun TrackRowItem(
                 }
             }
 
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("fav_button_${track.stableId.hashCode()}")
-            ) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
-                    tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            IconButton(
-                onClick = onAddToPlaylist,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("add_to_playlist_${track.stableId.hashCode()}")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PlaylistAdd,
-                    contentDescription = strings.addToPlaylist,
-                    tint = accents.goldSoft
-                )
-            }
-
-            if (isOnlineStream && onDownloadClick != null) {
+            if (!isOnlineStream) {
                 IconButton(
-                    onClick = { if (downloadProgress == null) onDownloadClick() },
+                    onClick = onToggleFavorite,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("download_track_${track.stableId.hashCode()}")
+                        .testTag("fav_button_${track.stableId.hashCode()}")
                 ) {
-                    if (downloadProgress != null) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = accents.goldAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                            contentDescription = if (isDownloaded) strings.downloadedOffline else strings.downloadOffline,
-                            tint = if (isDownloaded) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                        tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+
+                IconButton(
+                    onClick = onAddToPlaylist,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_to_playlist_${track.stableId.hashCode()}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlaylistAdd,
+                        contentDescription = strings.addToPlaylist,
+                        tint = accents.goldSoft
+                    )
+                }
+            } else if (downloadProgress != null) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = accents.goldAccent
+                )
+            } else if (isDownloaded) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = strings.downloadedOffline,
+                    tint = accents.goldAccent,
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(16.dp)
+                )
             }
 
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("track_more_menu_${track.stableId.hashCode()}")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
@@ -557,6 +574,27 @@ fun TrackRowItem(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
+                    if (isOnlineStream) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (track.isFavorite) "${strings.smartFavoritesTitle} ✓" else strings.smartFavoritesTitle
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                    tint = if (track.isFavorite) accents.goldAccent else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleFavorite()
+                            },
+                            modifier = Modifier.testTag("fav_button_${track.stableId.hashCode()}")
+                        )
+                    }
                     if (isOnlineStream && onDownloadClick != null) {
                         DropdownMenuItem(
                             text = {
@@ -580,7 +618,8 @@ fun TrackRowItem(
                             onClick = {
                                 menuExpanded = false
                                 if (downloadProgress == null) onDownloadClick()
-                            }
+                            },
+                            modifier = Modifier.testTag("download_track_${track.stableId.hashCode()}")
                         )
                     }
                     DropdownMenuItem(
@@ -589,7 +628,8 @@ fun TrackRowItem(
                         onClick = {
                             menuExpanded = false
                             onAddToPlaylist()
-                        }
+                        },
+                        modifier = if (isOnlineStream) Modifier.testTag("add_to_playlist_${track.stableId.hashCode()}") else Modifier
                     )
                     DropdownMenuItem(
                         text = { Text(strings.audioTechDetails) },
@@ -599,6 +639,23 @@ fun TrackRowItem(
                             onShowDetails()
                         }
                     )
+                    if (onNotInterested != null) {
+                        DropdownMenuItem(
+                            text = { Text(strings.notInterestedAction) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Block,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onNotInterested()
+                            },
+                            modifier = Modifier.testTag("not_interested_button_${track.stableId.hashCode()}")
+                        )
+                    }
                     if (onEditTags != null && !isOnlineStream) {
                         DropdownMenuItem(
                             text = { Text(strings.editTrackInfo) },
@@ -648,17 +705,21 @@ fun MiniPlayerBar(
     val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val progress by animateFloatAsState(targetValue = rawProgress, label = "mini_progress")
 
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onOpenNowPlaying)
             .testTag("mini_player_bar"),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.45f)),
-        tonalElevation = 6.dp
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDarkSurface) 0.80f else 0.88f),
+        border = BorderStroke(
+            width = 0.85.dp,
+            color = if (isDarkSurface) accents.goldAccent.copy(alpha = 0.36f) else accents.goldAccent.copy(alpha = 0.45f)
+        ),
+        tonalElevation = 4.dp
     ) {
         Column {
             Row(

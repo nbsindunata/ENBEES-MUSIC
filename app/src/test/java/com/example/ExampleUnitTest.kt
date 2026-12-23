@@ -1436,11 +1436,20 @@ class ExampleUnitTest {
             )
         )
 
-        // Phantom BT / Wired headset key guard
-        assertTrue(
+        // Lock-screen / intentional Next keys are never blocked by the connect window; only repeats are ignored
+        assertFalse(
             com.example.player.PlaybackService.shouldIgnorePhantomMediaKey(
                 keyCode = android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
                 repeatCount = 0,
+                nowElapsedMs = 5_000L,
+                lastDeviceConnectedAtMs = 4_200L,
+                lastHeadsetHookAtMs = 0L
+            )
+        )
+        assertTrue(
+            com.example.player.PlaybackService.shouldIgnorePhantomMediaKey(
+                keyCode = android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+                repeatCount = 1,
                 nowElapsedMs = 5_000L,
                 lastDeviceConnectedAtMs = 4_200L,
                 lastHeadsetHookAtMs = 0L

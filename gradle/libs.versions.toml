@@ -43,9 +43,11 @@ googleid = "1.1.1"
 media3 = "1.5.1"
 newpipeExtractor = "v0.26.5"
 desugarJdkLibsNio = "2.0.4"
+browser = "1.8.0"
 
 
 [libraries]
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

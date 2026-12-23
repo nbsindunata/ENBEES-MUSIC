@@ -249,7 +249,35 @@ data class AppStrings(
     val smartShuffleSaveAction: String = "Save recommendation",
     val smartShuffleRejectAction: String = "Remove recommendation",
     val smartShuffleSavedBannerFormat: String = "Saved \"%s\" to your library & playlist",
-    val smartShuffleRejectedBannerFormat: String = "Removed \"%s\" and tuned away from similar picks"
+    val smartShuffleRejectedBannerFormat: String = "Removed \"%s\" and tuned away from similar picks",
+    // Not Interested
+    val notInterestedAction: String = "Not Interested",
+    val notInterestedBannerFormat: String = "Marked \"%s\" as not interested",
+    // Taste Onboarding & Settings
+    val tasteOnboardingTitle: String = "Tailor Your Music Taste",
+    val tasteOnboardingSubtitle: String = "Pick favorite genres & artists to personalize your Online Discovery home and radio.",
+    val tasteGenresLabel: String = "Favorite Genres",
+    val tasteArtistsLabel: String = "Favorite Artists",
+    val tasteAddArtistPlaceholder: String = "Add an artist name...",
+    val tasteSkipAction: String = "Skip for Now",
+    val tasteSaveAction: String = "Save Preferences",
+    val tasteSettingsTitle: String = "Music Taste & Discovery",
+    val tasteSettingsDesc: String = "Choose favorite genres & artists for personalized discovery",
+    val tasteEditAction: String = "Edit Taste",
+    // 1-Tap Spotify & Discord
+    val connectedAccountsSectionTitle: String = "Connected Accounts",
+    val spotifyConnectTitle: String = "Spotify",
+    val spotifyConnectDesc: String = "1-tap link to sync your top tracks & listen ad-free via Enbees",
+    val spotifyConnectButton: String = "Connect Spotify",
+    val spotifySyncNowButton: String = "Sync History",
+    val spotifyDisconnectButton: String = "Disconnect",
+    val spotifyConnectedFormat: String = "Connected as %s",
+    val discordConnectTitle: String = "Discord",
+    val discordConnectDesc: String = "1-tap link Discord & share live listening updates",
+    val discordConnectButton: String = "Connect Discord",
+    val discordAutoShareTitle: String = "Share Listening Status",
+    val discordAutoShareDesc: String = "Automatically share what you play via Discord",
+    val discordDisconnectButton: String = "Disconnect"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

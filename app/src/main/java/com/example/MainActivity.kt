@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -10,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.local.PreferencesRepository
 import com.example.data.online.configureAppCheck
+import com.example.player.AudioEngineBridge
 import com.example.ui.EnbeesApp
 
 class MainActivity : ComponentActivity() {
@@ -18,6 +20,7 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(startupTheme.previewBg.toArgb()))
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        handleOpenNowPlayingIntent(intent)
         val barStyle = if (startupTheme.isDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)
         } else {
@@ -29,6 +32,19 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             EnbeesApp(initialTheme = startupTheme)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenNowPlayingIntent(intent)
+    }
+
+    private fun handleOpenNowPlayingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(AudioEngineBridge.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+            intent.removeExtra(AudioEngineBridge.EXTRA_OPEN_NOW_PLAYING)
+            AudioEngineBridge.requestOpenNowPlaying()
         }
     }
 }

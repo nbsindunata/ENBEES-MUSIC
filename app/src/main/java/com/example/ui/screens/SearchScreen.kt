@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -110,7 +111,8 @@ fun SearchScreen(
     onLoadTrending: () -> Unit,
     onSelectSearchFilter: (OnlineSearchFilterOption) -> Unit,
     onTogglePlatformFilter: (OnlineSourceBrand?) -> Unit,
-    onResetFilters: () -> Unit
+    onResetFilters: () -> Unit,
+    onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -543,8 +545,7 @@ fun SearchScreen(
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
                                     runCatching {
-                                        val targetQueue = if (smartShuffleEnabled) listOf(track) else tracks
-                                        onPlayTrack(track, targetQueue)
+                                        onPlayTrack(track, listOf(track))
                                     }
                                 },
                                 onToggleFavorite = { onToggleFavorite(track) },
@@ -554,7 +555,8 @@ fun SearchScreen(
                                 isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId,
                                 downloadProgress = downloadingTrackProgress[track.stableId],
                                 isDownloaded = track.stableId in downloadedTrackIds,
-                                onDownloadClick = { onDownloadTrack(track) }
+                                onDownloadClick = { onDownloadTrack(track) },
+                                onNotInterested = { onNotInterestedTrack(track) }
                             )
                         }
                     }
@@ -596,7 +598,8 @@ fun SearchScreen(
                 onShowDetails = onShowDetails,
                 downloadingTrackProgress = downloadingTrackProgress,
                 downloadedTrackIds = downloadedTrackIds,
-                onDownloadTrack = onDownloadTrack
+                onDownloadTrack = onDownloadTrack,
+                onNotInterestedTrack = onNotInterestedTrack
             )
         }
     }
@@ -647,7 +650,8 @@ private fun OnlinePlaylistSuggestionCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(7.dp)
-                        .size(30.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(32.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onSaveClick)
                         .testTag("save_online_playlist_${playlist.id}"),
@@ -709,7 +713,8 @@ private fun OnlinePlaylistBottomSheetContent(
     onShowDetails: (TrackEntity) -> Unit,
     downloadingTrackProgress: Map<String, Int>,
     downloadedTrackIds: Set<String>,
-    onDownloadTrack: (TrackEntity) -> Unit
+    onDownloadTrack: (TrackEntity) -> Unit,
+    onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -870,7 +875,8 @@ private fun OnlinePlaylistBottomSheetContent(
                         isResolvingStream = resolvingTrackUri == track.uriString || resolvingTrackUri == track.stableId,
                         downloadProgress = downloadingTrackProgress[track.stableId],
                         isDownloaded = track.stableId in downloadedTrackIds,
-                        onDownloadClick = { onDownloadTrack(track) }
+                        onDownloadClick = { onDownloadTrack(track) },
+                        onNotInterested = { onNotInterestedTrack(track) }
                     )
                 }
             }

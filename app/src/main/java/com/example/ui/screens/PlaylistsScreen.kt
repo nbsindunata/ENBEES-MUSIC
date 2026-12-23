@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.DailyListeningEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
 import com.example.ui.components.EnbeesSurfaceCard
@@ -95,14 +98,33 @@ fun PlaylistsScreen(
     onAddToPlaylist: (TrackEntity) -> Unit,
     onShowDetails: (TrackEntity) -> Unit,
     onEditTags: (TrackEntity) -> Unit,
-    onDownloadTrack: (TrackEntity) -> Unit
+    onDownloadTrack: (TrackEntity) -> Unit,
+    sessionListenedMs: Long = 0L,
+    todayListenedMs: Long = 0L,
+    totalAllTimeMs: Long = 0L,
+    reminderMinutes: Int = 60,
+    recentDays: List<DailyListeningEntity> = emptyList(),
+    longestPlayedTracks: List<TrackEntity> = emptyList(),
+    onSetReminderMinutes: (Int) -> Unit = {},
+    onResetSessionTimer: () -> Unit = {},
+    scrollToStatsNonce: Int = 0
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
+    val listState = rememberLazyListState()
 
     var selectedSmartType by remember { mutableStateOf<SmartPlaylistType?>(null) }
     var selectedCustomPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToStatsNonce) {
+        if (scrollToStatsNonce > 0) {
+            selectedSmartType = null
+            selectedCustomPlaylist = null
+            val statsIndex = 3 + customPlaylists.size.coerceAtLeast(1)
+            listState.animateScrollToItem(statsIndex)
+        }
+    }
 
     if (selectedSmartType != null || selectedCustomPlaylist != null) {
         BackHandler {
@@ -178,6 +200,7 @@ fun PlaylistsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -291,7 +314,7 @@ fun PlaylistsScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .clickable { selectedCustomPlaylist = pl },
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                     border = BorderStroke(0.75.dp, accents.cardBorder)
                 ) {
                     Row(
@@ -353,6 +376,18 @@ fun PlaylistsScreen(
                 }
             }
         }
+
+        insightsStatsSection(
+            sessionListenedMs = sessionListenedMs,
+            todayListenedMs = todayListenedMs,
+            totalAllTimeMs = totalAllTimeMs,
+            reminderMinutes = reminderMinutes,
+            recentDays = recentDays,
+            longestPlayedTracks = longestPlayedTracks,
+            onSetReminderMinutes = onSetReminderMinutes,
+            onResetSessionTimer = onResetSessionTimer,
+            onPlayTrack = onPlayTrack
+        )
 
         item { Spacer(modifier = Modifier.height(84.dp)) }
     }
@@ -417,7 +452,7 @@ private fun SmartPlaylistCard(
             .clickable(onClick = onOpen)
             .testTag("smart_playlist_${type.name.lowercase()}"),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.80f),
         border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.45f))
     ) {
         Column(
@@ -442,7 +477,10 @@ private fun SmartPlaylistCard(
                         tint = accents.goldAccent
                     )
                 }
-                IconButton(onClick = onPlay) {
+                IconButton(
+                    onClick = onPlay,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = "Putar ${type.title}",
@@ -498,7 +536,10 @@ private fun PlaylistDetailContent(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Kembali",
@@ -585,7 +626,10 @@ private fun PlaylistDetailContent(
                             onDownloadClick = if (track.isOnlineStream) { { onDownloadTrack(track) } } else null
                         )
                         if (isRemovable) {
-                            IconButton(onClick = { onRemoveFromPlaylist(track) }) {
+                            IconButton(
+                                onClick = { onRemoveFromPlaylist(track) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.RemoveCircleOutline,
                                     contentDescription = "Keluarkan dari daftar putar",

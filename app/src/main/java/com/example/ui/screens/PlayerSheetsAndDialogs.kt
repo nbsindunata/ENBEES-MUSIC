@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -514,6 +515,7 @@ fun ActiveQueueBottomSheet(
     onSelectIndex: (Int) -> Unit,
     onAcceptRecommendation: (TrackEntity) -> Unit,
     onRejectRecommendation: (TrackEntity) -> Unit,
+    onMarkNotInterested: (TrackEntity) -> Unit = {},
     activeRadioGenreLabel: String = "",
     onDismiss: () -> Unit
 ) {
@@ -707,6 +709,19 @@ fun ActiveQueueBottomSheet(
                                         imageVector = Icons.Filled.Remove,
                                         contentDescription = strings.smartShuffleRejectAction,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { onMarkNotInterested(item) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("queue_not_interested_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Block,
+                                        contentDescription = strings.notInterestedAction,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                                     )
                                 }
                             }

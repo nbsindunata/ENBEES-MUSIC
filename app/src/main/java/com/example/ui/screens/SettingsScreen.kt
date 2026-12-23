@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lyrics
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.data.local.UserAudioPreferences
 import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.EnbeesIcons
@@ -118,7 +120,8 @@ fun SettingsScreen(
     onToggleFloat32Pcm: (Boolean) -> Unit = {},
     onToggleAod: (Boolean) -> Unit = {},
     onSelectAodStyle: (String) -> Unit = {},
-    onPreviewAod: () -> Unit = {}
+    onPreviewAod: () -> Unit = {},
+    onOpenTasteEditor: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
@@ -193,7 +196,7 @@ fun SettingsScreen(
                         .clickable { showThemePickerDialog = true }
                         .testTag("settings_theme_selector"),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
                     border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
                 ) {
                     Row(
@@ -496,7 +499,7 @@ fun SettingsScreen(
                     .clickable { showLanguagePickerDialog = true }
                     .testTag("settings_language_selector"),
                 shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                 border = BorderStroke(0.75.dp, accents.cardBorder)
             ) {
                 Row(
@@ -645,6 +648,83 @@ fun SettingsScreen(
             }
         }
 
+        // Music Taste & Discovery Card
+        item {
+            val savedGenres = remember(preferences.favoriteGenresCsv) {
+                preferences.favoriteGenresCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            }
+            val savedArtists = remember(preferences.favoriteArtistsCsv) {
+                preferences.favoriteArtistsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            }
+            EnbeesSurfaceCard(
+                modifier = Modifier
+                    .clickable { onOpenTasteEditor() }
+                    .testTag("settings_taste_selector")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MusicNote,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.tasteSettingsTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accents.goldSoft
+                        )
+                        Text(
+                            text = strings.tasteSettingsDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenTasteEditor,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_taste_edit_button")
+                    ) {
+                        Text(
+                            text = strings.tasteEditAction,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.goldSoft
+                        )
+                    }
+                }
+
+                if (savedGenres.isNotEmpty() || savedArtists.isNotEmpty()) {
+                    val summaryParts = buildList {
+                        if (savedGenres.isNotEmpty()) {
+                            add("${strings.tasteGenresLabel}: ${savedGenres.take(4).joinToString(", ")}")
+                        }
+                        if (savedArtists.isNotEmpty()) {
+                            add("${strings.tasteArtistsLabel}: ${savedArtists.take(4).joinToString(", ")}")
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = accents.hiResGoldBg,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = summaryParts.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = accents.goldSoft,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
         item {
             EnbeesSurfaceCard(modifier = Modifier.testTag("settings_power_data_card")) {
                 Row(

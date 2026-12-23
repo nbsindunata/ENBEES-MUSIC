@@ -8,18 +8,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val DisplaySerifFont = FontFamily(
-    Font(R.font.cormorant_garamond, FontWeight.Normal),
-    Font(R.font.cormorant_garamond, FontWeight.SemiBold),
-    Font(R.font.cormorant_garamond, FontWeight.Bold)
-)
-
-val BodySansFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
-)
+val DisplaySerifFont = singleWeightFamily(R.font.cormorant_garamond)
+val BodySansFont = singleWeightFamily(R.font.plus_jakarta_sans)
 
 val TechnicalMonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
@@ -36,6 +26,20 @@ val OutfitFont = singleWeightFamily(R.font.outfit)
 val FrauncesFont = singleWeightFamily(R.font.fraunces)
 val CinzelFont = singleWeightFamily(R.font.cinzel)
 val QuicksandFont = singleWeightFamily(R.font.quicksand)
+val BodoniModaFont = singleWeightFamily(R.font.bodoni_moda)
+val DmSerifDisplayFont = singleWeightFamily(R.font.dm_serif_display)
+val BebasNeueFont = singleWeightFamily(R.font.bebas_neue)
+val BricolageGrotesqueFont = singleWeightFamily(R.font.bricolage_grotesque)
+val InstrumentSerifFont = singleWeightFamily(R.font.instrument_serif)
+val ChakraPetchFont = singleWeightFamily(R.font.chakra_petch)
+val PhilosopherFont = singleWeightFamily(R.font.philosopher)
+val ManropeFont = singleWeightFamily(R.font.manrope)
+val SoraFont = singleWeightFamily(R.font.sora)
+val UrbanistFont = singleWeightFamily(R.font.urbanist)
+val DmSansFont = singleWeightFamily(R.font.dm_sans)
+val FigtreeFont = singleWeightFamily(R.font.figtree)
+val LexendFont = singleWeightFamily(R.font.lexend)
+val NunitoFont = singleWeightFamily(R.font.nunito)
 
 private fun singleWeightFamily(resId: Int): FontFamily = FontFamily(
     Font(resId, FontWeight.Normal),
@@ -51,35 +55,35 @@ fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.IVORY_CHAMPAGNE -> CinzelFont
     AppThemeOption.OBSIDIAN_FORGE -> OswaldFont
     AppThemeOption.MIDNIGHT_SAPPHIRE -> SyneFont
-    AppThemeOption.CRIMSON_ONYX -> OswaldFont
-    AppThemeOption.CHRONOGRAPH_OLIVE -> SpaceGroteskFont
-    AppThemeOption.PEARL_SAGE -> LoraFont
-    AppThemeOption.IMPERIAL_JADE -> PlayfairDisplayFont
-    AppThemeOption.OBSIDIAN_GOLD -> CinzelFont
-    AppThemeOption.AMETHYST_NOIR -> PlayfairDisplayFont
-    AppThemeOption.OCEANIC_TEAL -> SyneFont
-    AppThemeOption.SUNSET_TERRACOTTA -> FrauncesFont
+    AppThemeOption.CRIMSON_ONYX -> BebasNeueFont
+    AppThemeOption.CHRONOGRAPH_OLIVE -> ChakraPetchFont
+    AppThemeOption.PEARL_SAGE -> InstrumentSerifFont
+    AppThemeOption.IMPERIAL_JADE -> PhilosopherFont
+    AppThemeOption.OBSIDIAN_GOLD -> BodoniModaFont
+    AppThemeOption.AMETHYST_NOIR -> DmSerifDisplayFont
+    AppThemeOption.OCEANIC_TEAL -> BricolageGrotesqueFont
+    AppThemeOption.SUNSET_TERRACOTTA -> LoraFont
     AppThemeOption.ARCTIC_PLATINUM -> SpaceGroteskFont
-    AppThemeOption.HONEY_AMBER -> LoraFont
+    AppThemeOption.HONEY_AMBER -> DisplaySerifFont
 }
 
 fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.ESPRESSO_GOLD -> BodySansFont
     AppThemeOption.ROSEWOOD_QUARTZ -> QuicksandFont
     AppThemeOption.VELVET_BURGUNDY -> LoraFont
-    AppThemeOption.IVORY_CHAMPAGNE -> BodySansFont
+    AppThemeOption.IVORY_CHAMPAGNE -> DmSansFont
     AppThemeOption.OBSIDIAN_FORGE -> SpaceGroteskFont
-    AppThemeOption.MIDNIGHT_SAPPHIRE -> MontserratFont
+    AppThemeOption.MIDNIGHT_SAPPHIRE -> ManropeFont
     AppThemeOption.CRIMSON_ONYX -> OutfitFont
-    AppThemeOption.CHRONOGRAPH_OLIVE -> MontserratFont
-    AppThemeOption.PEARL_SAGE -> QuicksandFont
-    AppThemeOption.IMPERIAL_JADE -> OutfitFont
-    AppThemeOption.OBSIDIAN_GOLD -> BodySansFont
-    AppThemeOption.AMETHYST_NOIR -> OutfitFont
-    AppThemeOption.OCEANIC_TEAL -> MontserratFont
-    AppThemeOption.SUNSET_TERRACOTTA -> BodySansFont
-    AppThemeOption.ARCTIC_PLATINUM -> OutfitFont
-    AppThemeOption.HONEY_AMBER -> QuicksandFont
+    AppThemeOption.CHRONOGRAPH_OLIVE -> UrbanistFont
+    AppThemeOption.PEARL_SAGE -> FigtreeFont
+    AppThemeOption.IMPERIAL_JADE -> SoraFont
+    AppThemeOption.OBSIDIAN_GOLD -> MontserratFont
+    AppThemeOption.AMETHYST_NOIR -> LexendFont
+    AppThemeOption.OCEANIC_TEAL -> NunitoFont
+    AppThemeOption.SUNSET_TERRACOTTA -> OutfitFont
+    AppThemeOption.ARCTIC_PLATINUM -> DmSansFont
+    AppThemeOption.HONEY_AMBER -> UrbanistFont
 }
 
 fun buildThemeTypography(

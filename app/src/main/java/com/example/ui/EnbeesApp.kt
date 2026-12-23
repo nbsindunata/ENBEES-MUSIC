@@ -32,17 +32,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Equalizer
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -94,6 +93,7 @@ import com.example.ui.components.ListeningReminderDialog
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.LocalTrackArtworkLoader
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.TasteSelectionDialog
 import com.example.ui.components.TrackArtworkLoader
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -101,7 +101,6 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.AodVinylScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
@@ -109,6 +108,7 @@ import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.enbeesClassicBackdrop
+import com.example.player.AudioEngineBridge
 import com.example.viewmodel.MusicViewModel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -125,7 +125,6 @@ private object EnbeesRoutes {
     const val LIBRARY = "library"
     const val PLAYLISTS = "playlists"
     const val EQUALIZER = "equalizer"
-    const val INSIGHTS = "insights"
     const val SETTINGS = "settings"
 }
 
@@ -251,10 +250,15 @@ fun EnbeesApp(
             val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
             val pendingMediaDeletePermission by viewModel.pendingMediaDeletePermission.collectAsStateWithLifecycle()
             val activeRadioGenreLabel by viewModel.activeRadioGenreLabel.collectAsStateWithLifecycle()
+            val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
+            val pendingOpenNowPlaying by AudioEngineBridge.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
-            var showNowPlaying by remember { mutableStateOf(false) }
+            var showNowPlaying by remember { mutableStateOf(AudioEngineBridge.lastWasNowPlayingVisible.value) }
             var showAodScreen by remember { mutableStateOf(false) }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
+            var tasteOnboardingDismissed by remember { mutableStateOf(false) }
+            var showEditTasteDialog by remember { mutableStateOf(false) }
+            var scrollToStatsNonce by remember { mutableStateOf(0) }
             var trackForPlaylistDialog by remember { mutableStateOf<TrackEntity?>(null) }
             var trackForDetailsDialog by remember { mutableStateOf<TrackEntity?>(null) }
             var trackForEditTagsDialog by remember { mutableStateOf<TrackEntity?>(null) }
@@ -302,6 +306,17 @@ fun EnbeesApp(
                 contract = ActivityResultContracts.StartIntentSenderForResult()
             ) { result ->
                 viewModel.onMediaDeletePermissionResult(result.resultCode == Activity.RESULT_OK)
+            }
+
+            LaunchedEffect(pendingOpenNowPlaying, playbackState.currentTrack) {
+                if (pendingOpenNowPlaying && playbackState.currentTrack != null) {
+                    showNowPlaying = true
+                    AudioEngineBridge.consumeOpenNowPlaying()
+                }
+            }
+
+            LaunchedEffect(showNowPlaying) {
+                AudioEngineBridge.setLastNowPlayingVisible(showNowPlaying)
             }
 
             LaunchedEffect(pendingMediaDeletePermission) {
@@ -355,7 +370,6 @@ fun EnbeesApp(
                     EnbeesNavItem(EnbeesRoutes.LIBRARY, strings.navLibrary, EnbeesIcons.LibraryFilled, EnbeesIcons.Library),
                     EnbeesNavItem(EnbeesRoutes.PLAYLISTS, strings.navPlaylists, EnbeesIcons.Playlists, EnbeesIcons.Playlists),
                     EnbeesNavItem(EnbeesRoutes.EQUALIZER, strings.navEqualizer, EnbeesIcons.Equalizer, EnbeesIcons.Equalizer),
-                    EnbeesNavItem(EnbeesRoutes.INSIGHTS, strings.navInsights, EnbeesIcons.Insights, EnbeesIcons.Insights),
                     EnbeesNavItem(EnbeesRoutes.SETTINGS, strings.navSettings, EnbeesIcons.Settings, EnbeesIcons.Settings)
                 )
             }
@@ -401,8 +415,12 @@ fun EnbeesApp(
                                         onSkipNext = viewModel::skipNext
                                     )
                                 }
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.12f)
+                                )
                                 NavigationBar(
-                                    containerColor = accents.bgGradientBottom.copy(alpha = 0.92f),
+                                    containerColor = accents.bgGradientBottom.copy(alpha = 0.74f),
                                     tonalElevation = 0.dp
                                 ) {
                                     navItems.forEach { item ->
@@ -445,7 +463,7 @@ fun EnbeesApp(
                     ) {
                         if (useNavigationRail && !showNowPlaying) {
                             NavigationRail(
-                                containerColor = accents.bgGradientBottom.copy(alpha = 0.90f),
+                                containerColor = accents.bgGradientBottom.copy(alpha = 0.76f),
                                 modifier = Modifier.fillMaxHeight()
                             ) {
                                 navItems.forEach { item ->
@@ -482,6 +500,7 @@ fun EnbeesApp(
                                         hiResCount = hiResTracks.size,
                                         currentTrackUri = activeTrackIdentifier,
                                         hasAudioPermission = hasAudioPermission,
+                                        isLibraryLoaded = isLibraryLoaded,
                                         isSyncing = isSyncing,
                                         searchQuery = searchQuery,
                                         selectedTab = selectedLibraryTab,
@@ -514,7 +533,10 @@ fun EnbeesApp(
                                         onShowDetails = { trackForDetailsDialog = it },
                                         onEditTags = { trackForEditTagsDialog = it },
                                         onRemoveTrack = { trackForRemoveDialog = it },
-                                        onOpenInsights = { navController.navigateTopLevel(EnbeesRoutes.INSIGHTS) },
+                                        onOpenInsights = {
+                                            scrollToStatsNonce++
+                                            navController.navigateTopLevel(EnbeesRoutes.PLAYLISTS)
+                                        },
                                         isOnlineMode = isOnlineMode,
                                         onlineQuery = onlineQuery,
                                         onlineTracks = filteredOnlineTracks,
@@ -560,7 +582,8 @@ fun EnbeesApp(
                                         smartShuffleEnabled = preferences.smartShuffleEnabled,
                                         downloadingTrackProgress = downloadingTrackProgress,
                                         downloadedTrackIds = downloadedTrackIds,
-                                        onDownloadOnlineTrack = viewModel::downloadOnlineTrack
+                                        onDownloadOnlineTrack = viewModel::downloadOnlineTrack,
+                                        onNotInterestedTrack = viewModel::markTrackNotInterested
                                     )
                                 }
 
@@ -595,7 +618,16 @@ fun EnbeesApp(
                                         onAddToPlaylist = { trackForPlaylistDialog = it },
                                         onShowDetails = { trackForDetailsDialog = it },
                                         onEditTags = { trackForEditTagsDialog = it },
-                                        onDownloadTrack = viewModel::downloadOnlineTrack
+                                        onDownloadTrack = viewModel::downloadOnlineTrack,
+                                        sessionListenedMs = playbackState.sessionListenedMs,
+                                        todayListenedMs = todayListenedMs,
+                                        totalAllTimeMs = totalAllTimeMs,
+                                        reminderMinutes = preferences.reminderMinutes,
+                                        recentDays = recentDays,
+                                        longestPlayedTracks = longestPlayed,
+                                        onSetReminderMinutes = viewModel::setReminderMinutes,
+                                        onResetSessionTimer = viewModel::resetSessionTimer,
+                                        scrollToStatsNonce = scrollToStatsNonce
                                     )
                                 }
 
@@ -614,24 +646,6 @@ fun EnbeesApp(
                                         onDeleteCustomPreset = viewModel::deleteCustomEqPreset,
                                         onSelectSurroundMode = viewModel::setSurroundMode,
                                         onSelectSpatialAudioMode = viewModel::setSpatialAudioMode
-                                    )
-                                }
-
-                                composable(EnbeesRoutes.INSIGHTS) {
-                                    InsightsScreen(
-                                        sessionListenedMs = playbackState.sessionListenedMs,
-                                        todayListenedMs = todayListenedMs,
-                                        totalAllTimeMs = totalAllTimeMs,
-                                        reminderMinutes = preferences.reminderMinutes,
-                                        recentDays = recentDays,
-                                        longestPlayedTracks = longestPlayed,
-                                        onSetReminderMinutes = viewModel::setReminderMinutes,
-                                        onResetSessionTimer = viewModel::resetSessionTimer,
-                                        onPlayTrack = { track, queue ->
-                                            viewModel.playAnyTrack(track, queue) {
-                                                showNowPlaying = true
-                                            }
-                                        }
                                     )
                                 }
 
@@ -665,7 +679,8 @@ fun EnbeesApp(
                                         onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
                                         onToggleAod = viewModel::setAodEnabled,
                                         onSelectAodStyle = viewModel::setAodStyle,
-                                        onPreviewAod = { showAodScreen = true }
+                                        onPreviewAod = { showAodScreen = true },
+                                        onOpenTasteEditor = { showEditTasteDialog = true }
                                     )
                                 }
                             }
@@ -749,7 +764,8 @@ fun EnbeesApp(
                         usbBitPerfectState = usbBitPerfectState,
                         activeTrackAudioFormat = activeTrackAudioFormat,
                         aodEnabled = preferences.aodEnabled,
-                        onOpenAod = { showAodScreen = true }
+                        onOpenAod = { showAodScreen = true },
+                        onMarkNotInterested = viewModel::markTrackNotInterested
                     )
                 }
 
@@ -769,11 +785,44 @@ fun EnbeesApp(
                 }
             }
 
-            if (preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed) {
+            val shouldShowLanguagePicker = preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed
+            if (shouldShowLanguagePicker) {
                 InitialLanguagePickerDialog(
                     onSelectLanguage = { lang ->
                         initialLanguageDismissed = true
                         viewModel.selectInitialLanguage(lang)
+                    }
+                )
+            }
+
+            val savedTasteGenres = remember(preferences.favoriteGenresCsv) {
+                preferences.favoriteGenresCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            }
+            val savedTasteArtists = remember(preferences.favoriteArtistsCsv) {
+                preferences.favoriteArtistsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            }
+            val shouldShowTasteOnboarding = preferences.isLoaded &&
+                !shouldShowLanguagePicker &&
+                !preferences.hasCompletedTasteOnboarding &&
+                !tasteOnboardingDismissed
+
+            if (shouldShowTasteOnboarding || showEditTasteDialog) {
+                val onboardingMode = shouldShowTasteOnboarding && !showEditTasteDialog
+                TasteSelectionDialog(
+                    initialGenres = savedTasteGenres,
+                    initialArtists = savedTasteArtists,
+                    isOnboarding = onboardingMode,
+                    onSave = { genres, artists ->
+                        if (onboardingMode) tasteOnboardingDismissed = true
+                        showEditTasteDialog = false
+                        viewModel.saveTastePreferences(genres, artists)
+                    },
+                    onSkipOrDismiss = {
+                        if (onboardingMode) {
+                            tasteOnboardingDismissed = true
+                            viewModel.saveTastePreferences(savedTasteGenres, savedTasteArtists)
+                        }
+                        showEditTasteDialog = false
                     }
                 )
             }
