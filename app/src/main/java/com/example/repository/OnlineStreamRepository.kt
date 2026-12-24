@@ -618,10 +618,34 @@ class OnlineStreamRepository(
                     list
                 }
             }
+            .let { list ->
+                if (cleanQuery.isNotBlank()) {
+                    list
+                } else {
+                    val catalog = list.filter {
+                        OnlinePlatform.fromTrack(it) in setOf(
+                            OnlinePlatform.YOUTUBE,
+                            OnlinePlatform.JIOSAAVN
+                        )
+                    }
+                    catalog.ifEmpty {
+                        list.filter { OnlinePlatform.fromTrack(it) == OnlinePlatform.BANDCAMP }
+                    }.ifEmpty { list }
+                }
+            }
 
         val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
         val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
             .distinctBy { "${it.platform.name}:${it.id}" }
+            .let { list ->
+                if (cleanQuery.isNotBlank()) {
+                    list
+                } else {
+                    list.filter {
+                        it.platform in setOf(OnlinePlatform.YOUTUBE, OnlinePlatform.JIOSAAVN)
+                    }.ifEmpty { list }
+                }
+            }
 
         return OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
     }
@@ -828,8 +852,7 @@ class OnlineStreamRepository(
             val bundles = discoveryQueries.flatMap { q ->
                 listOf(
                     async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
+                    async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } }
                 )
             }.awaitAll().filterNotNull()
 
@@ -4451,7 +4474,7 @@ class OnlineStreamRepository(
         album = album,
         durationMs = durationMs,
         folderName = "$ONLINE_PLATFORM_PREFIX${platform.name}",
-        filePath = artworkUrl,
+        filePath = artworkUrl.takeUnless { it.contains("waveform", ignoreCase = true) }.orEmpty(),
         mimeType = mimeType,
         formatLabel = formatLabel,
         sampleRateHz = sampleRateHz,
@@ -4780,6 +4803,10 @@ class OnlineStreamRepository(
                 .any { lowerText.contains(it) && !queryLower.contains(it) }
             val isLongMixMismatch = (!queryWantsLongMix && track.durationMs > 900_000L) || hasLongMixTag
 
+            val hasSpamSignal = listOf(".com", ".net", ".xyz", "www.", "http://", "https://")
+                .any { lowerText.contains(it) }
+            if (hasSpamSignal) return -60
+
             if (unmatchedNonOriginalCount > 0 || isLongMixMismatch) {
                 val basePenalty = unmatchedNonOriginalCount.coerceAtLeast(1) * 20
                 val mixPenalty = if (isLongMixMismatch) 15 else 0
@@ -4801,7 +4828,7 @@ class OnlineStreamRepository(
                         artistLower.contains("vevo") ||
                         artistLower.contains("official") ||
                         (queryTokens.isNotEmpty() && artistTokens.any { aTok -> queryTokens.any { it == aTok } }) ||
-                        track.folderName.uppercase() in setOf("ONLINE:JIOSAAVN", "ONLINE:AUDIUS", "ONLINE:ARCHIVE")
+                        track.folderName.uppercase() == "ONLINE:JIOSAAVN"
                     )
 
             return when {
@@ -4820,9 +4847,9 @@ class OnlineStreamRepository(
         fun sortTrendingPopularHiResFirst(tracks: List<TrackEntity>): List<TrackEntity> {
             if (tracks.size <= 1) return tracks
             return tracks.sortedWith(
-                compareByDescending<TrackEntity> { computeOriginalityScore(it, "") >= 0 }
+                compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
+                    .thenByDescending { it.filePath.startsWith("http", ignoreCase = true) }
                     .then(AUDIO_QUALITY_COMPARATOR)
-                    .thenByDescending { computeOriginalityScore(it, "") }
             )
         }
 

@@ -618,7 +618,10 @@ fun SearchScreen(
             }
         } else {
             val featuredTracks = tracks
-                .filter { it.filePath.startsWith("http", ignoreCase = true) }
+                .filter {
+                    it.filePath.startsWith("http", ignoreCase = true) &&
+                        !it.filePath.contains("waveform", ignoreCase = true)
+                }
                 .ifEmpty { tracks }
                 .take(5)
             val featuredIds = featuredTracks.map { it.stableId }.toSet()
