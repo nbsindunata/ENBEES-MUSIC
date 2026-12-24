@@ -87,6 +87,9 @@ import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.backgroundGradientColorsFor
+import com.example.ui.theme.bodyFontForTheme
+import com.example.ui.theme.displayFontForTheme
+import com.example.ui.theme.shapesForTheme
 import com.example.viewmodel.GoogleAccountUiState
 import com.example.viewmodel.UpdateCheckStatus
 import java.text.SimpleDateFormat
@@ -1215,16 +1218,17 @@ fun SettingsScreen(
                     items(AppThemeOption.entries, key = { it.name }) { option ->
                         val info = remember(option, currentLang) { themeDisplayInfo(option, currentLang) }
                         val isSelected = option == activeTheme
+                        val optionShape = shapesForTheme(option).medium
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(optionShape)
                                 .clickable {
                                     onSelectTheme(option)
                                     showThemePickerDialog = false
                                 }
                                 .testTag("theme_option_${option.name.lowercase()}"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = optionShape,
                             color = if (isSelected) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(
                                 width = if (isSelected) 1.dp else 0.5.dp,
@@ -1246,7 +1250,9 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = info.title,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = displayFontForTheme(option)
+                                            ),
                                             color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1265,7 +1271,9 @@ fun SettingsScreen(
                                     }
                                     Text(
                                         text = info.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = bodyFontForTheme(option)
+                                        ),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis

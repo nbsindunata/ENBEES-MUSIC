@@ -16,12 +16,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+
+/** The visual character of a theme beyond its palette: backdrop motif and corner language. */
+enum class ThemePersonality {
+    SIGNATURE_RINGS,
+    ROYAL_FRAME,
+    CLASSIC_GLOW,
+    VELVET_BLOOM,
+    FORGE_HATCH,
+    OCEAN_WAVES,
+    CHRONOGRAPH_TICKS,
+    BOTANICAL,
+    GILDED_LINES,
+    FACETS,
+    HORIZON
+}
 
 enum class AppThemeOption(
     val isDark: Boolean,
@@ -29,6 +47,18 @@ enum class AppThemeOption(
     val previewPrimary: Color,
     val previewSecondary: Color
 ) {
+    ENBEES_SIGNATURE(
+        isDark = true,
+        previewBg = Color(0xFF0B0908),
+        previewPrimary = Color(0xFFD4AF37),
+        previewSecondary = Color(0xFFF0D98C)
+    ),
+    ROYAL_MANUSCRIPT(
+        isDark = false,
+        previewBg = Color(0xFFF3E7CF),
+        previewPrimary = Color(0xFF6E1423),
+        previewSecondary = Color(0xFFA97B1F)
+    ),
     ESPRESSO_GOLD(
         isDark = true,
         previewBg = EspressoBackground,
@@ -126,7 +156,24 @@ enum class AppThemeOption(
         previewSecondary = Color(0xFF5E3406)
     );
 
+    val personality: ThemePersonality
+        get() = when (this) {
+            ENBEES_SIGNATURE -> ThemePersonality.SIGNATURE_RINGS
+            ROYAL_MANUSCRIPT -> ThemePersonality.ROYAL_FRAME
+            ESPRESSO_GOLD, IVORY_CHAMPAGNE, HONEY_AMBER -> ThemePersonality.CLASSIC_GLOW
+            ROSEWOOD_QUARTZ, VELVET_BURGUNDY -> ThemePersonality.VELVET_BLOOM
+            AMETHYST_NOIR -> ThemePersonality.FACETS
+            OBSIDIAN_FORGE, CRIMSON_ONYX -> ThemePersonality.FORGE_HATCH
+            MIDNIGHT_SAPPHIRE, OCEANIC_TEAL, ARCTIC_PLATINUM -> ThemePersonality.OCEAN_WAVES
+            CHRONOGRAPH_OLIVE -> ThemePersonality.CHRONOGRAPH_TICKS
+            PEARL_SAGE, IMPERIAL_JADE -> ThemePersonality.BOTANICAL
+            OBSIDIAN_GOLD -> ThemePersonality.GILDED_LINES
+            SUNSET_TERRACOTTA -> ThemePersonality.HORIZON
+        }
+
     fun toggledCounterpart(): AppThemeOption = when (this) {
+        ENBEES_SIGNATURE -> ROYAL_MANUSCRIPT
+        ROYAL_MANUSCRIPT -> ENBEES_SIGNATURE
         ESPRESSO_GOLD -> IVORY_CHAMPAGNE
         IVORY_CHAMPAGNE -> ESPRESSO_GOLD
         VELVET_BURGUNDY -> ROSEWOOD_QUARTZ
@@ -140,14 +187,14 @@ enum class AppThemeOption(
         OCEANIC_TEAL -> ARCTIC_PLATINUM
         MIDNIGHT_SAPPHIRE -> ARCTIC_PLATINUM
         ARCTIC_PLATINUM -> OCEANIC_TEAL
-        else -> if (isDark) IVORY_CHAMPAGNE else ESPRESSO_GOLD
+        else -> if (isDark) ROYAL_MANUSCRIPT else ENBEES_SIGNATURE
     }
 
     companion object {
         fun fromKey(key: String?, darkFallback: Boolean = true): AppThemeOption {
             val match = entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
             if (match != null) return match
-            return if (darkFallback) ESPRESSO_GOLD else IVORY_CHAMPAGNE
+            return if (darkFallback) ENBEES_SIGNATURE else ROYAL_MANUSCRIPT
         }
     }
 }
@@ -871,7 +918,100 @@ private val HoneyAmberSpec = ThemeSpec(
     )
 )
 
+
+private val EnbeesSignatureSpec = ThemeSpec(
+    colorScheme = darkColorScheme(
+        primary = Color(0xFFD4AF37),
+        onPrimary = Color(0xFF201503),
+        primaryContainer = Color(0xFF3A2C10),
+        onPrimaryContainer = Color(0xFFF0D98C),
+        secondary = Color(0xFFB98A4A),
+        onSecondary = Color(0xFF241503),
+        secondaryContainer = Color(0xFF2E2114),
+        onSecondaryContainer = Color(0xFFE8D3A8),
+        tertiary = Color(0xFFE0A83C),
+        onTertiary = Color(0xFF2A1A02),
+        tertiaryContainer = Color(0xFF40300F),
+        onTertiaryContainer = Color(0xFFF5DE9E),
+        background = Color(0xFF0B0908),
+        onBackground = Color(0xFFF5EBDD),
+        surface = Color(0xFF171210),
+        onSurface = Color(0xFFF5EBDD),
+        surfaceVariant = Color(0xFF2A201A),
+        onSurfaceVariant = Color(0xFFC9B49A),
+        surfaceContainerLowest = Color(0xFF070505),
+        surfaceContainerLow = Color(0xFF120D0A),
+        surfaceContainer = Color(0xFF1D1611),
+        surfaceContainerHigh = Color(0xFF261C15),
+        surfaceContainerHighest = Color(0xFF31241A),
+        outline = Color(0xFF5A4630),
+        outlineVariant = Color(0xFF3A2C20),
+        error = Color(0xFFE5736B),
+        errorContainer = Color(0xFF4A1E1A)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFD4AF37),
+        goldSoft = Color(0xFFF0D98C),
+        hiResGoldBg = Color(0xFF3A2C10),
+        hiResGoldText = Color(0xFFF0D98C),
+        cardBorder = Color(0xFF453322),
+        espressoDepth = Color(0xFF0B0908),
+        tributeBody = Color(0xFFEDE0CC),
+        bgGradientTop = Color(0xFF211710),
+        bgGradientMid = Color(0xFF120D0A),
+        bgGradientBottom = Color(0xFF070505),
+        bgAmbientGlow = Color(0xFFD4AF37)
+    )
+)
+
+private val RoyalManuscriptSpec = ThemeSpec(
+    colorScheme = lightColorScheme(
+        primary = Color(0xFF6E1423),
+        onPrimary = Color(0xFFFFF6E3),
+        primaryContainer = Color(0xFFEAD9AE),
+        onPrimaryContainer = Color(0xFF4A2E12),
+        secondary = Color(0xFFA97B1F),
+        onSecondary = Color(0xFFFFF8E8),
+        secondaryContainer = Color(0xFFF0DFB2),
+        onSecondaryContainer = Color(0xFF5C3A14),
+        tertiary = Color(0xFF355E3B),
+        onTertiary = Color(0xFFF2F7EC),
+        tertiaryContainer = Color(0xFFDCE8CF),
+        onTertiaryContainer = Color(0xFF23402A),
+        background = Color(0xFFF3E7CF),
+        onBackground = Color(0xFF2E1D12),
+        surface = Color(0xFFFBF3DF),
+        onSurface = Color(0xFF2E1D12),
+        surfaceVariant = Color(0xFFE7D6B4),
+        onSurfaceVariant = Color(0xFF6B4E2E),
+        surfaceContainerLowest = Color(0xFFFAF0D8),
+        surfaceContainerLow = Color(0xFFF7EBD2),
+        surfaceContainer = Color(0xFFF1E0BC),
+        surfaceContainerHigh = Color(0xFFEAD3A8),
+        surfaceContainerHighest = Color(0xFFE0C48F),
+        outline = Color(0xFFB99B62),
+        outlineVariant = Color(0xFFD8BE8A),
+        error = Color(0xFF9E2B25),
+        errorContainer = Color(0xFFF3D2C8)
+    ),
+    accents = EnbeesAccents(
+        goldAccent = Color(0xFFA97B1F),
+        goldSoft = Color(0xFF5C3A14),
+        hiResGoldBg = Color(0xFFEAD9AE),
+        hiResGoldText = Color(0xFF6E1423),
+        cardBorder = Color(0xFFC9AE77),
+        espressoDepth = Color(0xFFFBF3DF),
+        tributeBody = Color(0xFF3A2818),
+        bgGradientTop = Color(0xFFFAF0D8),
+        bgGradientMid = Color(0xFFF3E3C2),
+        bgGradientBottom = Color(0xFFEAD3A8),
+        bgAmbientGlow = Color(0xFFB8860B)
+    )
+)
+
 private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
+    AppThemeOption.ENBEES_SIGNATURE -> EnbeesSignatureSpec
+    AppThemeOption.ROYAL_MANUSCRIPT -> RoyalManuscriptSpec
     AppThemeOption.ESPRESSO_GOLD -> EspressoGoldSpec
     AppThemeOption.ROSEWOOD_QUARTZ -> RosewoodQuartzSpec
     AppThemeOption.VELVET_BURGUNDY -> VelvetBurgundySpec
@@ -914,12 +1054,17 @@ val LocalEnbeesAccents = staticCompositionLocalOf {
     EspressoGoldSpec.accents
 }
 
+val LocalAppThemeOption = staticCompositionLocalOf {
+    AppThemeOption.ENBEES_SIGNATURE
+}
+
 /**
  * Applies a subtle, classic multi-stop vertical gradient with a delicate ambient glow
  * tailored to the currently active Enbees theme.
  */
 fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
     val accents = LocalEnbeesAccents.current
+    val themeOption = LocalAppThemeOption.current
     val isDark = accents.bgGradientBottom.luminance() < 0.45f
     val topGlowAlpha = if (isDark) 0.11f else 0.13f
     val bottomGlowAlpha = if (isDark) 0.05f else 0.06f
@@ -954,8 +1099,259 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
             drawRect(brush = linear)
             drawRect(brush = topAmbient)
             drawRect(brush = lowerAmbient)
+            drawThemeOrnament(
+                personality = themeOption.personality,
+                color = accents.goldAccent,
+                alpha = if (isDark) 0.13f else 0.16f
+            )
         }
     }
+}
+
+
+/**
+ * Subtle background motif that gives each theme family its own impression:
+ * vinyl rings for Signature, a double manuscript frame for Royal, engraved
+ * gold rules for Obsidian Gold, waves, ticks, hatch, blooms and so on.
+ * Kept at very low alpha so content always stays readable.
+ */
+private fun DrawScope.drawThemeOrnament(
+    personality: ThemePersonality,
+    color: Color,
+    alpha: Float
+) {
+    val w = size.width
+    val h = size.height
+    val minDim = size.minDimension
+    val line = color.copy(alpha = alpha)
+    val faint = color.copy(alpha = alpha * 0.55f)
+    when (personality) {
+        ThemePersonality.SIGNATURE_RINGS -> {
+            val center = Offset(w * 0.92f, h * 0.05f)
+            listOf(0.30f, 0.44f, 0.58f, 0.72f).forEachIndexed { index, fraction ->
+                drawCircle(
+                    color = if (index % 2 == 0) line else faint,
+                    radius = minDim * fraction,
+                    center = center,
+                    style = Stroke(width = 1.4f)
+                )
+            }
+            drawCircle(color = line, radius = minDim * 0.035f, center = center)
+        }
+        ThemePersonality.ROYAL_FRAME -> {
+            val outer = 14.dp.toPx()
+            val inner = 21.dp.toPx()
+            drawRect(
+                color = line,
+                topLeft = Offset(outer, outer),
+                size = Size(w - outer * 2, h - outer * 2),
+                style = Stroke(width = 1.6f)
+            )
+            drawRect(
+                color = faint,
+                topLeft = Offset(inner, inner),
+                size = Size(w - inner * 2, h - inner * 2),
+                style = Stroke(width = 1f)
+            )
+            val corner = 34.dp.toPx()
+            val corners = listOf(
+                Offset(outer, outer) to Offset(1f, 1f),
+                Offset(w - outer, outer) to Offset(-1f, 1f),
+                Offset(outer, h - outer) to Offset(1f, -1f),
+                Offset(w - outer, h - outer) to Offset(-1f, -1f)
+            )
+            corners.forEach { (origin, dir) ->
+                drawLine(line, origin, Offset(origin.x + corner * dir.x, origin.y), strokeWidth = 3f)
+                drawLine(line, origin, Offset(origin.x, origin.y + corner * dir.y), strokeWidth = 3f)
+                drawCircle(
+                    color = line,
+                    radius = 3.2f,
+                    center = Offset(origin.x + 10.dp.toPx() * dir.x, origin.y + 10.dp.toPx() * dir.y)
+                )
+            }
+        }
+        ThemePersonality.GILDED_LINES -> {
+            repeat(7) { index ->
+                val y = h * (0.08f + index * 0.045f)
+                drawLine(
+                    color = if (index % 2 == 0) line else faint,
+                    start = Offset(w * 0.08f, y),
+                    end = Offset(w * 0.92f, y),
+                    strokeWidth = if (index == 3) 2f else 1f
+                )
+            }
+            val cx = w * 0.5f
+            val cy = h * 0.215f
+            val r = minDim * 0.045f
+            drawLine(line, Offset(cx, cy - r), Offset(cx + r, cy), strokeWidth = 1.6f)
+            drawLine(line, Offset(cx + r, cy), Offset(cx, cy + r), strokeWidth = 1.6f)
+            drawLine(line, Offset(cx, cy + r), Offset(cx - r, cy), strokeWidth = 1.6f)
+            drawLine(line, Offset(cx - r, cy), Offset(cx, cy - r), strokeWidth = 1.6f)
+        }
+        ThemePersonality.OCEAN_WAVES -> {
+            repeat(3) { index ->
+                val radius = minDim * (0.55f + index * 0.22f)
+                drawArc(
+                    color = if (index % 2 == 0) line else faint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.5f - radius, h * 1.02f - radius),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.5f)
+                )
+            }
+        }
+        ThemePersonality.FORGE_HATCH -> {
+            repeat(9) { index ->
+                val offset = index * minDim * 0.07f
+                drawLine(
+                    color = if (index % 2 == 0) line else faint,
+                    start = Offset(offset, 0f),
+                    end = Offset(0f, offset),
+                    strokeWidth = 1.4f
+                )
+            }
+        }
+        ThemePersonality.CHRONOGRAPH_TICKS -> {
+            val center = Offset(w * 0.88f, h * 0.10f)
+            val radius = minDim * 0.34f
+            repeat(24) { index ->
+                val angle = Math.toRadians(index * 15.0)
+                val long = index % 6 == 0
+                val innerR = radius * if (long) 0.86f else 0.93f
+                drawLine(
+                    color = if (long) line else faint,
+                    start = Offset(
+                        center.x + (innerR * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (innerR * kotlin.math.sin(angle)).toFloat()
+                    ),
+                    end = Offset(
+                        center.x + (radius * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (radius * kotlin.math.sin(angle)).toFloat()
+                    ),
+                    strokeWidth = if (long) 2.2f else 1.2f
+                )
+            }
+            drawCircle(color = faint, radius = radius, center = center, style = Stroke(width = 1.2f))
+        }
+        ThemePersonality.BOTANICAL -> {
+            val centers = listOf(
+                Offset(w * 0.10f, h * 0.88f) to 0.16f,
+                Offset(w * 0.22f, h * 0.94f) to 0.11f,
+                Offset(w * 0.90f, h * 0.12f) to 0.13f
+            )
+            centers.forEach { (center, fraction) ->
+                repeat(5) { petal ->
+                    val angle = Math.toRadians(petal * 72.0 - 90.0)
+                    val petalCenter = Offset(
+                        center.x + (minDim * fraction * 0.55f * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (minDim * fraction * 0.55f * kotlin.math.sin(angle)).toFloat()
+                    )
+                    drawCircle(
+                        color = faint,
+                        radius = minDim * fraction * 0.42f,
+                        center = petalCenter,
+                        style = Stroke(width = 1.3f)
+                    )
+                }
+                drawCircle(color = line, radius = 3f, center = center)
+            }
+        }
+        ThemePersonality.VELVET_BLOOM -> {
+            drawCircle(color = faint, radius = minDim * 0.42f, center = Offset(w * 0.92f, h * 0.08f))
+            drawCircle(color = faint, radius = minDim * 0.30f, center = Offset(w * 0.04f, h * 0.92f))
+            drawCircle(
+                color = line,
+                radius = minDim * 0.42f,
+                center = Offset(w * 0.92f, h * 0.08f),
+                style = Stroke(width = 1.2f)
+            )
+        }
+        ThemePersonality.FACETS -> {
+            repeat(6) { index ->
+                val startX = w * (0.55f + index * 0.09f)
+                drawLine(
+                    color = if (index % 2 == 0) line else faint,
+                    start = Offset(startX, h),
+                    end = Offset(w, h - (w - startX)),
+                    strokeWidth = 1.3f
+                )
+            }
+        }
+        ThemePersonality.HORIZON -> {
+            repeat(4) { index ->
+                val y = h * (0.82f + index * 0.045f)
+                drawLine(
+                    color = if (index % 2 == 0) line else faint,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = 1.5f
+                )
+            }
+            drawCircle(
+                color = line,
+                radius = minDim * 0.09f,
+                center = Offset(w * 0.82f, h * 0.80f),
+                style = Stroke(width = 1.5f)
+            )
+        }
+        ThemePersonality.CLASSIC_GLOW -> Unit
+    }
+}
+
+/** Corner language per theme: pill-soft for Signature, bookish-small for Royal, angular for Forge. */
+fun shapesForTheme(option: AppThemeOption): Shapes = when (option.personality) {
+    ThemePersonality.SIGNATURE_RINGS -> Shapes(
+        extraSmall = RoundedCornerShape(14.dp),
+        small = RoundedCornerShape(20.dp),
+        medium = RoundedCornerShape(28.dp),
+        large = RoundedCornerShape(36.dp),
+        extraLarge = RoundedCornerShape(44.dp)
+    )
+    ThemePersonality.ROYAL_FRAME -> Shapes(
+        extraSmall = RoundedCornerShape(3.dp),
+        small = RoundedCornerShape(5.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(16.dp)
+    )
+    ThemePersonality.FORGE_HATCH -> Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(16.dp)
+    )
+    ThemePersonality.GILDED_LINES -> Shapes(
+        extraSmall = RoundedCornerShape(4.dp),
+        small = RoundedCornerShape(8.dp),
+        medium = RoundedCornerShape(12.dp),
+        large = RoundedCornerShape(18.dp),
+        extraLarge = RoundedCornerShape(24.dp)
+    )
+    ThemePersonality.VELVET_BLOOM, ThemePersonality.BOTANICAL -> Shapes(
+        extraSmall = RoundedCornerShape(12.dp),
+        small = RoundedCornerShape(18.dp),
+        medium = RoundedCornerShape(26.dp),
+        large = RoundedCornerShape(34.dp),
+        extraLarge = RoundedCornerShape(42.dp)
+    )
+    ThemePersonality.OCEAN_WAVES, ThemePersonality.HORIZON -> Shapes(
+        extraSmall = RoundedCornerShape(10.dp),
+        small = RoundedCornerShape(16.dp),
+        medium = RoundedCornerShape(24.dp),
+        large = RoundedCornerShape(32.dp),
+        extraLarge = RoundedCornerShape(40.dp)
+    )
+    ThemePersonality.CHRONOGRAPH_TICKS, ThemePersonality.FACETS -> Shapes(
+        extraSmall = RoundedCornerShape(6.dp),
+        small = RoundedCornerShape(10.dp),
+        medium = RoundedCornerShape(16.dp),
+        large = RoundedCornerShape(22.dp),
+        extraLarge = RoundedCornerShape(28.dp)
+    )
+    ThemePersonality.CLASSIC_GLOW -> EnbeesShapes
 }
 
 val EnbeesShapes = Shapes(
@@ -988,11 +1384,14 @@ fun EnbeesAudioTheme(
         }
     }
 
-    CompositionLocalProvider(LocalEnbeesAccents provides spec.accents) {
+    CompositionLocalProvider(
+        LocalEnbeesAccents provides spec.accents,
+        LocalAppThemeOption provides themeOption
+    ) {
         MaterialTheme(
             colorScheme = spec.colorScheme,
             typography = typographyForTheme(themeOption),
-            shapes = EnbeesShapes,
+            shapes = shapesForTheme(themeOption),
             content = content
         )
     }

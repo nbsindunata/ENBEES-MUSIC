@@ -11,11 +11,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +32,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -66,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +80,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +96,7 @@ import com.example.ui.components.AudioDetailsDialog
 import com.example.ui.components.ConfirmRemoveTrackDialog
 import com.example.ui.components.EditTrackTagsDialog
 import com.example.ui.components.ListeningReminderDialog
+import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.LocalTrackArtworkLoader
 import com.example.ui.components.MiniPlayerBar
@@ -105,6 +114,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.ThemePersonality
 import com.example.ui.theme.enbeesClassicBackdrop
 import com.example.player.AudioEngineBridge
 import com.example.viewmodel.MusicViewModel
@@ -157,7 +167,7 @@ private suspend fun SnackbarHostState.showTimedSnackbar(
 @Composable
 fun EnbeesApp(
     viewModel: MusicViewModel = viewModel(),
-    initialTheme: AppThemeOption = AppThemeOption.ESPRESSO_GOLD
+    initialTheme: AppThemeOption = AppThemeOption.ENBEES_SIGNATURE
 ) {
     val context = LocalContext.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
@@ -251,6 +261,11 @@ fun EnbeesApp(
             val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by AudioEngineBridge.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
+            var showIntroSplash by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) {
+                delay(1250L)
+                showIntroSplash = false
+            }
             var showNowPlaying by remember { mutableStateOf(AudioEngineBridge.lastWasNowPlayingVisible.value) }
             var showAodScreen by remember { mutableStateOf(false) }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
@@ -805,6 +820,17 @@ fun EnbeesApp(
                         onDismiss = { showAodScreen = false }
                     )
                 }
+
+                AnimatedVisibility(
+                    visible = showIntroSplash,
+                    enter = fadeIn(animationSpec = tween(durationMillis = 220)),
+                    exit = fadeOut(animationSpec = tween(durationMillis = 380))
+                ) {
+                    EnbeesIntroSplash(
+                        theme = activeTheme,
+                        onSkip = { showIntroSplash = false }
+                    )
+                }
             }
 
             val shouldShowLanguagePicker = preferences.isLoaded && !preferences.hasSelectedInitialLanguage && !initialLanguageDismissed
@@ -899,6 +925,132 @@ fun EnbeesApp(
                         trackForRemoveDialog = null
                     },
                     onDismiss = { trackForRemoveDialog = null }
+                )
+            }
+        }
+    }
+}
+
+
+/**
+ * Fresh opening display: a short themed intro over the already-composed app.
+ * The active theme drives the mood — Signature gets vinyl rings and bold
+ * spaced type, Royal Manuscript a framed parchment title, Gilded Inscription
+ * engraved gold rules — via the shared themed backdrop. Tap to skip; it
+ * dismisses itself after about a second and never blocks startup work.
+ */
+@Composable
+private fun EnbeesIntroSplash(
+    theme: AppThemeOption,
+    onSkip: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 780))
+    }
+    val p = progress.value
+    val isRoyal = theme.personality == ThemePersonality.ROYAL_FRAME
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(accents.bgGradientMid)
+            .enbeesClassicBackdrop()
+            .clickable(onClick = onSkip)
+            .testTag("enbees_intro_splash"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier
+                .padding(horizontal = 40.dp)
+                .graphicsLayer {
+                    alpha = p
+                    translationY = (1f - p) * 26f
+                }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(168.dp)
+                        .graphicsLayer {
+                            rotationZ = if (theme.personality == ThemePersonality.SIGNATURE_RINGS) {
+                                p * 28f
+                            } else {
+                                0f
+                            }
+                            scaleX = 0.88f + 0.12f * p
+                            scaleY = 0.88f + 0.12f * p
+                        }
+                        .border(
+                            width = 1.dp,
+                            color = accents.goldAccent.copy(alpha = 0.65f),
+                            shape = CircleShape
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .size(146.dp)
+                        .border(
+                            width = 0.75.dp,
+                            color = accents.goldAccent.copy(alpha = 0.35f),
+                            shape = CircleShape
+                        )
+                )
+                EnbeesBrandLogo(
+                    modifier = Modifier.size(118.dp),
+                    cornerRadius = 59.dp,
+                    borderAlpha = 0.8f
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (isRoyal) "Enbees Music" else "ENBEES MUSIC",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        letterSpacing = if (isRoyal) 1.sp else 5.sp
+                    ),
+                    color = accents.goldSoft,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width((54 * p).dp)
+                            .height(1.dp)
+                            .background(accents.goldAccent.copy(alpha = 0.8f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .graphicsLayer { rotationZ = 45f }
+                            .background(accents.goldAccent)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width((54 * p).dp)
+                            .height(1.dp)
+                            .background(accents.goldAccent.copy(alpha = 0.8f))
+                    )
+                }
+                Text(
+                    text = when (theme.personality) {
+                        ThemePersonality.ROYAL_FRAME -> "NASKAH • EMAS • BIT-PERFECT"
+                        ThemePersonality.GILDED_LINES -> "UKIRAN EMAS • BIT-PERFECT"
+                        ThemePersonality.SIGNATURE_RINGS -> "SIGNATURE • HI-RES • BIT-PERFECT"
+                        else -> "HI-RES • BIT-PERFECT"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
         }

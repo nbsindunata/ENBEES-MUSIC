@@ -20,7 +20,7 @@ private val Context.enbeesDataStore: DataStore<Preferences> by preferencesDataSt
 
 data class UserAudioPreferences(
     val darkTheme: Boolean = true,
-    val selectedThemeId: String = "ESPRESSO_GOLD",
+    val selectedThemeId: String = "ENBEES_SIGNATURE",
     val eqEnabled: Boolean = true,
     val bitPerfectMode: Boolean = false,
     val activePresetName: String = "Warm Walnut",
@@ -136,7 +136,7 @@ class PreferencesRepository(private val context: Context) {
         val hasTheme = startupPrefs.contains(CACHE_KEY_SELECTED_THEME_ID)
         val cachedDark = startupPrefs.getBoolean(CACHE_KEY_DARK_THEME, true)
         val cachedThemeId = startupPrefs.getString(CACHE_KEY_SELECTED_THEME_ID, null)
-            ?: if (cachedDark) "ESPRESSO_GOLD" else "IVORY_CHAMPAGNE"
+            ?: if (cachedDark) "ENBEES_SIGNATURE" else "ROYAL_MANUSCRIPT"
         val resolvedTheme = com.example.ui.theme.AppThemeOption.fromKey(cachedThemeId, cachedDark)
         val cachedLang = startupPrefs.getString(CACHE_KEY_APP_LANGUAGE_CODE, null) ?: "en"
         val cachedHasSelectedLang = startupPrefs.getBoolean(CACHE_KEY_HAS_SELECTED_LANG, false)
@@ -189,7 +189,7 @@ class PreferencesRepository(private val context: Context) {
             ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
         val isDarkFallback = prefs[Keys.DARK_THEME] ?: true
         val savedTheme = prefs[Keys.SELECTED_THEME_ID]
-            ?: if (isDarkFallback) "ESPRESSO_GOLD" else "IVORY_CHAMPAGNE"
+            ?: if (isDarkFallback) "ENBEES_SIGNATURE" else "ROYAL_MANUSCRIPT"
         val savedLanguageCode = prefs[Keys.APP_LANGUAGE_CODE]
         val hasSelectedInitialLang = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE]
             ?: (savedLanguageCode != null)

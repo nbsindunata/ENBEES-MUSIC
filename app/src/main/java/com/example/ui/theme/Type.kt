@@ -49,6 +49,8 @@ private fun singleWeightFamily(resId: Int): FontFamily = FontFamily(
 )
 
 fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
+    AppThemeOption.ENBEES_SIGNATURE -> OutfitFont
+    AppThemeOption.ROYAL_MANUSCRIPT -> CinzelFont
     AppThemeOption.ESPRESSO_GOLD -> DisplaySerifFont
     AppThemeOption.ROSEWOOD_QUARTZ -> FrauncesFont
     AppThemeOption.VELVET_BURGUNDY -> PlayfairDisplayFont
@@ -59,7 +61,7 @@ fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.CHRONOGRAPH_OLIVE -> ChakraPetchFont
     AppThemeOption.PEARL_SAGE -> InstrumentSerifFont
     AppThemeOption.IMPERIAL_JADE -> PhilosopherFont
-    AppThemeOption.OBSIDIAN_GOLD -> BodoniModaFont
+    AppThemeOption.OBSIDIAN_GOLD -> CinzelFont
     AppThemeOption.AMETHYST_NOIR -> DmSerifDisplayFont
     AppThemeOption.OCEANIC_TEAL -> BricolageGrotesqueFont
     AppThemeOption.SUNSET_TERRACOTTA -> LoraFont
@@ -68,6 +70,8 @@ fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
 }
 
 fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
+    AppThemeOption.ENBEES_SIGNATURE -> BodySansFont
+    AppThemeOption.ROYAL_MANUSCRIPT -> LoraFont
     AppThemeOption.ESPRESSO_GOLD -> BodySansFont
     AppThemeOption.ROSEWOOD_QUARTZ -> QuicksandFont
     AppThemeOption.VELVET_BURGUNDY -> LoraFont

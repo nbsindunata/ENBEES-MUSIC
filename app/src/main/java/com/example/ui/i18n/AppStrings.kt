@@ -333,6 +333,16 @@ fun themeDisplayInfo(
     val darkTag = if (isEn) "Dark" else "Gelap"
     val lightTag = if (isEn) "Light" else "Terang"
     return when (theme) {
+        com.example.ui.theme.AppThemeOption.ENBEES_SIGNATURE -> ThemeDisplayInfo(
+            title = "Enbees Signature",
+            subtitle = if (isEn) "Vinyl-black glass, champagne gold rings & bold type" else "Kaca hitam vinyl, cincin emas sampanye & huruf tegas",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.ROYAL_MANUSCRIPT -> ThemeDisplayInfo(
+            title = if (isEn) "Royal Manuscript" else "Naskah Kerajaan",
+            subtitle = if (isEn) "Aged parchment, burgundy ink & gilded double frame" else "Perkamen tua, tinta burgundy & bingkai emas ganda",
+            isDarkLabel = lightTag
+        )
         com.example.ui.theme.AppThemeOption.ESPRESSO_GOLD -> ThemeDisplayInfo(
             title = "Espresso & Champagne",
             subtitle = if (isEn) "Deep walnut with warm #D4AF37 gold accents" else "Coklat espresso pekat dengan aksen emas hangat",
@@ -384,8 +394,8 @@ fun themeDisplayInfo(
             isDarkLabel = darkTag
         )
         com.example.ui.theme.AppThemeOption.OBSIDIAN_GOLD -> ThemeDisplayInfo(
-            title = "Studio Turntable Gold",
-            subtitle = if (isEn) "Pure #050506 obsidian studio & brushed champagne gold" else "Obsidian studio #050506 murni berpadu emas sampanye",
+            title = if (isEn) "Gilded Inscription" else "Ukiran Emas",
+            subtitle = if (isEn) "Engraved gold lettering on pure obsidian stone" else "Tulisan emas terukir di atas batu obsidian pekat",
             isDarkLabel = darkTag
         )
         com.example.ui.theme.AppThemeOption.AMETHYST_NOIR -> ThemeDisplayInfo(

@@ -222,10 +222,12 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun appThemeOption_hasSixteenDistinctThemesAndSafeFallbacks() {
-        assertEquals(16, AppThemeOption.entries.size)
-        assertEquals(AppThemeOption.ESPRESSO_GOLD, AppThemeOption.fromKey("unknown", darkFallback = true))
-        assertEquals(AppThemeOption.IVORY_CHAMPAGNE, AppThemeOption.fromKey("unknown", darkFallback = false))
+    fun appThemeOption_hasEighteenDistinctThemesAndSafeFallbacks() {
+        assertEquals(18, AppThemeOption.entries.size)
+        assertEquals(AppThemeOption.ENBEES_SIGNATURE, AppThemeOption.fromKey("unknown", darkFallback = true))
+        assertEquals(AppThemeOption.ROYAL_MANUSCRIPT, AppThemeOption.fromKey("unknown", darkFallback = false))
+        assertEquals(AppThemeOption.ROYAL_MANUSCRIPT, AppThemeOption.ENBEES_SIGNATURE.toggledCounterpart())
+        assertEquals(AppThemeOption.ENBEES_SIGNATURE, AppThemeOption.ROYAL_MANUSCRIPT.toggledCounterpart())
         assertEquals(AppThemeOption.MIDNIGHT_SAPPHIRE, AppThemeOption.fromKey("midnight_sapphire"))
         assertEquals(AppThemeOption.OBSIDIAN_GOLD, AppThemeOption.fromKey("obsidian_gold"))
         assertEquals(AppThemeOption.ROSEWOOD_QUARTZ, AppThemeOption.VELVET_BURGUNDY.toggledCounterpart())
@@ -248,7 +250,7 @@ class ExampleUnitTest {
                     assertTrue("Theme title '${info.title}' must not contain '$word'", !lowerTitle.contains(word))
                 }
             }
-            assertEquals(16, titles.size)
+            assertEquals(18, titles.size)
         }
     }
 
