@@ -1,6 +1,0 @@
-{
-  "name": "Enbees Music",
-  "description": "Pemutar musik offline Hi-Res (FLAC, WAV) dengan desain minimalis coklat dan emas, equalizer & preset custom, lirik online tersinkronisasi, daftar putar cerdas, multibahasa, dan pengingat durasi dengar.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
