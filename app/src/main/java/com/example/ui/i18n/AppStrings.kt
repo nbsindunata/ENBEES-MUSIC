@@ -22,275 +22,291 @@ enum class AppLanguage(
     }
 }
 
-data class AppStrings(
-    val appName: String,
+/**
+ * UI strings for one language.
+ *
+ * Deliberately a plain class with mutable properties and English defaults,
+ * NOT a data class: with 246 fields the generated mega-constructor (plus
+ * the synthetic defaults mask) overflowed the DEX invoke-direct/range
+ * argument limit and the Android verifier rejected StringsIdEnKt at
+ * startup with VerifyError (v1.1.53-v1.1.55 force-close on splash).
+ * Language factories below assign properties inside apply { } instead of
+ * passing hundreds of constructor arguments. Do not convert back to a
+ * data class or a giant primary constructor.
+ */
+class AppStrings {
+    var appName: String = "Enbees Music"
     // Navigation
-    val navLibrary: String,
-    val navPlaylists: String,
-    val navEqualizer: String,
-    val navInsights: String,
-    val navSettings: String,
+    var navLibrary: String = "Library"
+    var navPlaylists: String = "Playlists"
+    var navEqualizer: String = "Equalizer"
+    var navInsights: String = "Insights"
+    var navSettings: String = "Settings"
     // Common
-    val save: String,
-    val cancel: String,
-    val close: String,
-    val play: String,
-    val pause: String,
-    val next: String,
-    val previous: String,
-    val back: String,
-    val undo: String,
-    val songsCountFormat: String,
+    var save: String = "Save"
+    var cancel: String = "Cancel"
+    var close: String = "Close"
+    var play: String = "Play"
+    var pause: String = "Pause"
+    var next: String = "Next"
+    var previous: String = "Previous"
+    var back: String = "Back"
+    var undo: String = "Undo"
+    var songsCountFormat: String = "%d tracks"
     // Library
-    val librarySubtitleFormat: String,
-    val searchPlaceholder: String,
-    val importAction: String,
-    val prioritizeHiRes: String,
-    val tabAll: String,
-    val tabHiRes: String,
-    val tabAlbums: String,
-    val tabArtists: String,
-    val tabFolders: String,
-    val permissionTitle: String,
-    val permissionDesc: String,
-    val grantAudioAccess: String,
-    val chooseFileManually: String,
-    val emptyLibraryTitle: String,
-    val emptyLibraryDesc: String,
-    val importFlacWav: String,
-    val rescan: String,
-    val addToPlaylist: String,
-    val audioTechDetails: String,
-    val editTrackInfo: String,
-    val removeFromList: String,
-    val confirmRemoveTitle: String,
-    val confirmRemoveBodyFormat: String,
-    val sortLabel: String,
-    val sortQualityDesc: String,
-    val sortTitleAsc: String,
-    val sortTitleDesc: String,
-    val sortArtistAsc: String,
-    val sortAlbumAsc: String,
-    val sortRecentDesc: String,
-    val sortDurationDesc: String,
-    val sortMostPlayedDesc: String,
+    var librarySubtitleFormat: String = "%d Tracks • %d Hi-Res Lossless"
+    var searchPlaceholder: String = "Search tracks, artists, FLAC, WAV..."
+    var importAction: String = "Import"
+    var prioritizeHiRes: String = "Hi-Res Priority"
+    var tabAll: String = "All"
+    var tabHiRes: String = "Hi-Res"
+    var tabAlbums: String = "Albums"
+    var tabArtists: String = "Artists"
+    var tabFolders: String = "Folders"
+    var permissionTitle: String = "Automatic Music Library Sync"
+    var permissionDesc: String = "Allow Enbees Music to scan FLAC, WAV, ALAC, MP3 files and music folders on your device automatically."
+    var grantAudioAccess: String = "Grant Audio Access"
+    var chooseFileManually: String = "Pick Files Manually"
+    var emptyLibraryTitle: String = "Music Library is Empty"
+    var emptyLibraryDesc: String = "Store FLAC, WAV, or MP3 files on your device and tap Sync, or use Import to pick audio files directly."
+    var importFlacWav: String = "Import FLAC / WAV"
+    var rescan: String = "Rescan"
+    var addToPlaylist: String = "Add to Playlist"
+    var audioTechDetails: String = "Audio Technical Specs"
+    var editTrackInfo: String = "Edit Track Info (Artist/Title)"
+    var removeFromList: String = "Remove from List"
+    var confirmRemoveTitle: String = "Remove from List?"
+    var confirmRemoveBodyFormat: String = "\"%s\" will be removed from your Enbees Music library and playlists. The original audio file on your device remains untouched."
+    var sortLabel: String = "Sort"
+    var sortQualityDesc: String = "Hi-Res Quality"
+    var sortTitleAsc: String = "Title (A–Z)"
+    var sortTitleDesc: String = "Title (Z–A)"
+    var sortArtistAsc: String = "Artist (A–Z)"
+    var sortAlbumAsc: String = "Album (A–Z)"
+    var sortRecentDesc: String = "Recently Added"
+    var sortDurationDesc: String = "Longest Duration"
+    var sortMostPlayedDesc: String = "Most Played"
     // Online Stream
-    val modeLocalLibrary: String,
-    val modeOnlineStream: String,
-    val onlineSearchPlaceholder: String,
-    val onlineSearchAction: String,
-    val onlineEmptyHint: String,
-    val onlineTrendingLabel: String,
-    val onlineTracksResultsLabel: String,
-    val onlinePlaylistSuggestions: String,
-    val onlinePlayAll: String,
-    val onlinePlaylistEmpty: String,
-    val onlineRetry: String,
-    val savePlaylistAction: String,
-    val playlistSavedFormat: String,
-    val autoPlaySimilarHint: String,
-    val selfHealingStreamHint: String,
-    val smartShuffleLabel: String = "Smart Shuffle",
-    val downloadOffline: String = "Download",
-    val downloadedOffline: String = "Saved Offline",
-    val downloadingProgressFormat: String = "Downloading %d%%",
-    val downloadCompleteFormat: String = "Saved to Music/Enbees Music: %s",
-    val downloadFailedFormat: String = "Download failed: %s",
+    var modeLocalLibrary: String = "Local Library"
+    var modeOnlineStream: String = "Online Home"
+    var onlineSearchPlaceholder: String = "Search songs, artists, genres online..."
+    var onlineSearchAction: String = "Search"
+    var onlineEmptyHint: String = "Tap the search pill to find a song or artist, or load popular tracks to start exploring."
+    var onlineTrendingLabel: String = "Popular Tracks • Highest Hi-Res Quality"
+    var onlineTracksResultsLabel: String = "Cross-Platform Results"
+    var onlinePlaylistSuggestions: String = "Suggested Online Playlists"
+    var onlinePlayAll: String = "Play All"
+    var onlinePlaylistEmpty: String = "No playable tracks found in this playlist."
+    var onlineRetry: String = "Retry"
+    var savePlaylistAction: String = "Save to Playlists"
+    var playlistSavedFormat: String = "Playlist \"%s\" saved to Your Playlists"
+    var autoPlaySimilarHint: String = "Smart Shuffle • %s"
+    var selfHealingStreamHint: String = "Self-healing audio stream route..."
+    var smartShuffleLabel: String = "Smart Shuffle"
+    var downloadOffline: String = "Download"
+    var downloadedOffline: String = "Saved Offline"
+    var downloadingProgressFormat: String = "Downloading %d%%"
+    var downloadCompleteFormat: String = "Saved to Music/Enbees Music: %s"
+    var downloadFailedFormat: String = "Download failed: %s"
     // Playlists
-    val playlistsTitle: String,
-    val playlistsSubtitle: String,
-    val customPlaylistsHeading: String,
-    val createAction: String,
-    val noCustomPlaylistTitle: String,
-    val noCustomPlaylistDesc: String,
-    val newPlaylistTitle: String,
-    val playlistNameLabel: String,
-    val emptyPlaylistTitle: String,
-    val emptyPlaylistDesc: String,
-    val smartLongestTitle: String,
-    val smartLongestSub: String,
-    val smartHiResTitle: String,
-    val smartHiResSub: String,
-    val smartFavoritesTitle: String,
-    val smartFavoritesSub: String,
-    val smartMostPlayedTitle: String,
-    val smartMostPlayedSub: String,
-    val smartRecentTitle: String,
-    val smartRecentSub: String,
-    val smartHistory100Title: String,
-    val smartHistory100Sub: String,
-    val smartLikedOnlineTitle: String,
-    val smartLikedOnlineSub: String,
+    var playlistsTitle: String = "Smart Playlists"
+    var playlistsSubtitle: String = "Automatically curated by Hi-Res format & listening time"
+    var customPlaylistsHeading: String = "Your Playlist Collection"
+    var createAction: String = "Create"
+    var noCustomPlaylistTitle: String = "No Custom Playlists Yet"
+    var noCustomPlaylistDesc: String = "Tap Create to build your own mood playlist, or add any track via the three-dot menu."
+    var newPlaylistTitle: String = "New Playlist"
+    var playlistNameLabel: String = "Playlist name"
+    var emptyPlaylistTitle: String = "Playlist is Empty"
+    var emptyPlaylistDesc: String = "Play tracks in your Library to populate smart playlists or add tracks manually."
+    var smartLongestTitle: String = "Longest Played"
+    var smartLongestSub: String = "Favorites ranked by total listening time"
+    var smartHiResTitle: String = "Hi-Res & Lossless"
+    var smartHiResSub: String = "Studio-grade FLAC, WAV, ALAC"
+    var smartFavoritesTitle: String = "Favorites"
+    var smartFavoritesSub: String = "Tracks you marked as favorite"
+    var smartMostPlayedTitle: String = "Most Played"
+    var smartMostPlayedSub: String = "Ranked by total play count"
+    var smartRecentTitle: String = "Recently Synced"
+    var smartRecentSub: String = "Latest additions to your library"
+    var smartHistory100Title: String = "History Play"
+    var smartHistory100Sub: String = "Your recently played local & online tracks"
+    var smartLikedOnlineTitle: String = "Liked Online Songs"
+    var smartLikedOnlineSub: String = "Your favorite online streaming tracks"
     // Equalizer
-    val eqTitle: String,
-    val eqBitPerfectActive: String,
-    val eqConnectedFormat: String,
-    val eqReadyHint: String,
-    val bitPerfectTitle: String,
-    val bitPerfectDesc: String,
-    val eqCurveTitle: String,
-    val eqCustomSlotsTitle: String,
-    val eqCustomSlotsDesc: String,
-    val eqAddPreset: String,
-    val eqGeneralPresetsTitle: String,
-    val eqAnalogEffectsTitle: String,
-    val eqSaveDialogTitle: String,
-    val eqSaveDialogLabel: String,
+    var eqTitle: String = "Audiophile DSP"
+    var eqBitPerfectActive: String = "Bit-Perfect Bypass Mode Active"
+    var eqConnectedFormat: String = "Connected to Audio Engine (%s)"
+    var eqReadyHint: String = "Ready • Play music to engage real-time DSP"
+    var bitPerfectTitle: String = "Bit-Perfect Direct Bypass"
+    var bitPerfectDesc: String = "Bypass DSP processing to preserve pure FLAC/WAV signal"
+    var eqCurveTitle: String = "Frequency Response Curve"
+    var eqCustomSlotsTitle: String = "Custom Slots (Auto-Save)"
+    var eqCustomSlotsDesc: String = "Select Custom 1 or Custom 2 to tailor your own curve"
+    var eqAddPreset: String = "Add"
+    var eqGeneralPresetsTitle: String = "General & Audiophile Presets"
+    var eqAnalogEffectsTitle: String = "Analog Drive & Spatial Stage"
+    var eqSaveDialogTitle: String = "Save Equalizer Preset"
+    var eqSaveDialogLabel: String = "Custom preset name"
     // Insights
-    val insightsTitle: String,
-    val insightsSubtitle: String,
-    val activeSessionNow: String,
-    val todayLabel: String,
-    val totalLibraryLabel: String,
-    val reminderTitle: String,
-    val reminderActiveFormat: String,
-    val reminderOff: String,
-    val reminderOffOption: String,
-    val dailyActivityTitle: String,
-    val longestPlayedHeading: String,
-    val longestPlayedEmpty: String,
-    val playsCountFormat: String,
+    var insightsTitle: String = "Duration & Favorites"
+    var insightsSubtitle: String = "Listening break reminders & longest-played track rankings"
+    var activeSessionNow: String = "Active Session Now"
+    var todayLabel: String = "Today"
+    var totalLibraryLabel: String = "Library Total"
+    var reminderTitle: String = "Listening Duration Reminder"
+    var reminderActiveFormat: String = "Remind me to rest my ears every %d minutes of continuous playback."
+    var reminderOff: String = "Listening break reminder is turned off."
+    var reminderOffOption: String = "Off"
+    var dailyActivityTitle: String = "Daily Listening Activity"
+    var longestPlayedHeading: String = "Longest-Played Favorite Tracks"
+    var longestPlayedEmpty: String = "Start playing your music — your automatic longest-played favorites will appear here."
+    var playsCountFormat: String = "%dx plays"
     // Now Playing & Lyrics
-    val lyricsAvailable: String,
-    val sleepTimer: String,
-    val lyricsNone: String,
-    val lyricsSourceFormat: String,
-    val lyricsEmptyTitle: String,
-    val lyricsEmptyDesc: String,
-    val fetchOnlineLyrics: String,
-    val manualLyricsButton: String,
-    val autoFetchingLyricsHint: String,
+    var lyricsAvailable: String = "LYRICS READY"
+    var sleepTimer: String = "Sleep Timer"
+    var lyricsNone: String = "No lyrics yet"
+    var lyricsSourceFormat: String = "Source: %s"
+    var lyricsEmptyTitle: String = "Add Song Lyrics"
+    var lyricsEmptyDesc: String = "Fetch synced lyrics online from LRCLIB or import a local .lrc file."
+    var fetchOnlineLyrics: String = "Fetch Online Lyrics"
+    var manualLyricsButton: String = "Paste / Write Manual Lyrics"
+    var autoFetchingLyricsHint: String = "Auto-fetching lyrics..."
     // Settings & Native Google Sign-In
-    val settingsTitle: String,
-    val settingsSubtitle: String,
-    val appearanceSectionTitle: String,
-    val darkThemeTitle: String,
-    val darkThemeDesc: String,
-    val hiResSortTitle: String,
-    val hiResSortDesc: String,
-    val autoFetchLyricsTitle: String,
-    val autoFetchLyricsDesc: String,
-    val languageSectionTitle: String,
-    val languageSectionDesc: String,
-    val firstLaunchLangTitle: String,
-    val firstLaunchLangSubtitle: String,
-    val googleSignInTitle: String,
-    val googleSignInSubtitle: String,
-    val googleSignInButton: String,
-    val googleSignedInActive: String,
-    val googleSignOutButton: String,
-    val updateSectionTitle: String,
-    val updateSectionDesc: String,
-    val currentVersionLabel: String,
-    val updateChannelLabel: String,
-    val channelStable: String,
-    val channelBeta: String,
-    val autoCheckUpdatesTitle: String,
-    val autoCheckUpdatesDesc: String,
-    val lastCheckedLabel: String,
-    val neverChecked: String,
-    val checkUpdatesButton: String,
-    val checkingUpdatesLabel: String,
-    val upToDateTitle: String,
-    val upToDateDesc: String,
-    val changelogButton: String,
-    val changelogTitle: String,
-    val changelogBody: String,
+    var settingsTitle: String = "Settings"
+    var settingsSubtitle: String = "Theme, language, audio preferences & Enbees Music updates"
+    var appearanceSectionTitle: String = "Appearance & Library"
+    var darkThemeTitle: String = "App Theme"
+    var darkThemeDesc: String = "Choose from 16 frosted-glass palettes & custom fonts"
+    var hiResSortTitle: String = "Prioritize Hi-Res Tracks"
+    var hiResSortDesc: String = "Pin high-resolution FLAC & WAV tracks at the top"
+    var autoFetchLyricsTitle: String = "Auto-Fetch Lyrics"
+    var autoFetchLyricsDesc: String = "Automatically search online lyrics when playing tracks without saved lyrics"
+    var languageSectionTitle: String = "App Language"
+    var languageSectionDesc: String = "Tap to choose your preferred language"
+    var firstLaunchLangTitle: String = "Welcome to Enbees Music"
+    var firstLaunchLangSubtitle: String = "Choose your preferred starting language. More languages can be changed anytime in Settings."
+    var googleSignInTitle: String = "Google Account"
+    var googleSignInSubtitle: String = "Tap to choose a Google account on your device with one touch."
+    var googleSignInButton: String = "Continue with Google"
+    var googleSignedInActive: String = "Signed In"
+    var googleSignOutButton: String = "Sign Out"
+    var updateSectionTitle: String = "Updates & Key Features"
+    var updateSectionDesc: String = "View Hi-Res engine version and highlight features of Enbees Music"
+    var currentVersionLabel: String = "Installed Version"
+    var updateChannelLabel: String = "Update Channel"
+    var channelStable: String = "Stable (Official)"
+    var channelBeta: String = "Audiophile Preview"
+    var autoCheckUpdatesTitle: String = "Automatic Update Check"
+    var autoCheckUpdatesDesc: String = "Verify latest release integrity when opening Settings"
+    var lastCheckedLabel: String = "Last checked"
+    var neverChecked: String = "Not checked yet"
+    var checkUpdatesButton: String = "Check for Updates"
+    var checkingUpdatesLabel: String = "Verifying release integrity..."
+    var upToDateTitle: String = "Enbees Music is Up to Date"
+    var upToDateDesc: String = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build."
+    var changelogButton: String = "Key Features"
+    var changelogTitle: String = "Enbees Music Key Features"
+    var changelogBody: String = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
+        "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +
+        "• 1-Tap Spotify & Discord Sync: Import Spotify favorites into discovery and auto-post live Now Playing updates to Discord.\n" +
+        "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
+        "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation."
     // Dramatic Tribute from Enbees
-    val enbeesTributeEyebrow: String,
-    val enbeesTributeHeadline: String,
-    val enbeesTributeParagraph1: String,
-    val enbeesTributeParagraph2: String,
-    val enbeesTributeClosing: String,
-    val enbeesSignature: String,
-    val enbeesPledgeBadge: String,
+    var enbeesTributeEyebrow: String = "A DEDICATION FROM ENBEES"
+    var enbeesTributeHeadline: String = "Dedicated to Bit-Perfect Purity."
+    var enbeesTributeParagraph1: String = "We simply will not let anything reduce the purity of sound. Every bit is preserved intact from source to your ears."
+    var enbeesTributeParagraph2: String = "For listeners who wish to dive deeper into each detail, we also provide options to explore and refine every nuance at will."
+    var enbeesTributeClosing: String = "Hear music as it was meant to be — pure, honest, and completely yours to explore."
+    var enbeesSignature: String = "Enbees"
+    var enbeesPledgeBadge: String = "— Enbees | Bit-Perfect Purity"
     // Online Search Filters
-    val filterAll: String = "All",
-    val filterTracksOnly: String = "Tracks",
-    val filterPlaylistsOnly: String = "Playlists",
-    val filterHiResLossless: String = "Hi-Res / Lossless",
-    val filterDownloaded: String = "Downloaded",
-    val resetFilterAction: String = "Reset Filter",
-    val noFilteredResultsHint: String = "No results match the selected filter.",
-    val loadTrendingOnlineAction: String = "Load Trending Songs",
+    var filterAll: String = "All"
+    var filterTracksOnly: String = "Tracks"
+    var filterPlaylistsOnly: String = "Playlists"
+    var filterHiResLossless: String = "Hi-Res / Lossless"
+    var filterDownloaded: String = "Downloaded"
+    var resetFilterAction: String = "Reset Filter"
+    var noFilteredResultsHint: String = "No results match the selected filter."
+    var loadTrendingOnlineAction: String = "Load Trending Songs"
     // Online home (discovery) merged with search
-    val onlineHomeTitle: String = "Online Home",
-    val onlineHomeSubtitle: String = "Featured, trending and playlists — tap search to find anything",
-    val onlineFeaturedLabel: String = "Featured",
-    val onlineQuickPicksLabel: String = "Quick picks",
+    var onlineHomeTitle: String = "Online Home"
+    var onlineHomeSubtitle: String = "Featured, trending and playlists — tap search to find anything"
+    var onlineFeaturedLabel: String = "Featured"
+    var onlineQuickPicksLabel: String = "Quick picks"
     // Power & Data Saver + AI Optimizer
-    val powerDataSectionTitle: String = "Battery & Data Optimization",
-    val powerDataSaverTitle: String = "Power & Data Saver",
-    val powerDataSaverDesc: String = "Only use mobile data during search, streaming & downloads. Stop idle background work.",
-    val optimizeWithAiButton: String = "Optimize with AI",
-    val optimizingWithAiLabel: String = "Analyzing battery & data usage...",
-    val aiOptimizationDoneBanner: String = "AI power & data profile applied",
+    var powerDataSectionTitle: String = "Battery & Data Optimization"
+    var powerDataSaverTitle: String = "Power & Data Saver"
+    var powerDataSaverDesc: String = "Only use mobile data during search, streaming & downloads. Stop idle background work."
+    var optimizeWithAiButton: String = "Optimize with AI"
+    var optimizingWithAiLabel: String = "Analyzing battery & data usage..."
+    var aiOptimizationDoneBanner: String = "AI power & data profile applied"
     // AI Lyrics Timing Re-Sync
-    val aiSyncLyricsAction: String = "AI Resync",
-    val aiSyncingLyricsHint: String = "Syncing lyric timing with AI...",
-    val aiSyncAutoCalibrate: String = "Auto Calibrate Timing",
-    val aiSyncTooEarly: String = "Lyrics Appear Too Early",
-    val aiSyncTooLate: String = "Lyrics Appear Too Late",
-    val lyricsShiftedEarlierFormat: String = "Lyrics shifted %.1fs earlier",
-    val lyricsShiftedLaterFormat: String = "Lyrics shifted +%.1fs later",
-    val aiSyncCompleteMsg: String = "Lyric timing synchronized with AI",
+    var aiSyncLyricsAction: String = "AI Resync"
+    var aiSyncingLyricsHint: String = "Syncing lyric timing with AI..."
+    var aiSyncAutoCalibrate: String = "Auto Calibrate Timing"
+    var aiSyncTooEarly: String = "Lyrics Appear Too Early"
+    var aiSyncTooLate: String = "Lyrics Appear Too Late"
+    var lyricsShiftedEarlierFormat: String = "Lyrics shifted %.1fs earlier"
+    var lyricsShiftedLaterFormat: String = "Lyrics shifted +%.1fs later"
+    var aiSyncCompleteMsg: String = "Lyric timing synchronized with AI"
     // Bluetooth / Car Audio Boost
-    val audioSettingsSectionTitle: String = "Audio & Bluetooth",
-    val carAudioBoostLabel: String = "Car / BT Boost",
-    val carAudioBoostTitle: String = "Bluetooth / Car Audio Boost",
-    val carAudioBoostDesc: String = "Add clean +5 dB LoudnessEnhancer preamp boost for Bluetooth & car head units",
+    var audioSettingsSectionTitle: String = "Audio & Bluetooth"
+    var carAudioBoostLabel: String = "Car / BT Boost"
+    var carAudioBoostTitle: String = "Bluetooth / Car Audio Boost"
+    var carAudioBoostDesc: String = "Add clean +5 dB LoudnessEnhancer preamp boost for Bluetooth & car head units"
     // Public Backup & Permanently Deleted Songs
-    val permanentDeleteNoticeFormat: String = "Permanently deleted \"%s\"",
-    val backupSectionTitle: String = "Backup & Deleted History",
-    val backupSectionDesc: String = "Playlists and deleted song history auto-sync to Documents/EnbeesMusic/enbees_backup.json",
-    val backupRestoreAction: String = "Import Backup JSON",
-    val backupRestoreSuccessFormat: String = "Restored %d playlists & %d deleted-song rules",
+    var permanentDeleteNoticeFormat: String = "Permanently deleted \"%s\""
+    var backupSectionTitle: String = "Backup & Deleted History"
+    var backupSectionDesc: String = "Playlists and deleted song history auto-sync to Documents/EnbeesMusic/enbees_backup.json"
+    var backupRestoreAction: String = "Import Backup JSON"
+    var backupRestoreSuccessFormat: String = "Restored %d playlists & %d deleted-song rules"
     // Spotify-Style Smart Shuffle & Queue
-    val shuffleModeNormal: String = "Normal",
-    val shuffleModeRegular: String = "Shuffle",
-    val shuffleModeSmart: String = "Smart Shuffle",
-    val queueSheetTitle: String = "Playing Queue",
-    val smartShuffleRecBadge: String = "Smart Pick",
-    val smartShuffleSaveAction: String = "Save recommendation",
-    val smartShuffleRejectAction: String = "Remove recommendation",
-    val smartShuffleSavedBannerFormat: String = "Saved \"%s\" to your library & playlist",
-    val smartShuffleRejectedBannerFormat: String = "Removed \"%s\" and tuned away from similar picks",
+    var shuffleModeNormal: String = "Normal"
+    var shuffleModeRegular: String = "Shuffle"
+    var shuffleModeSmart: String = "Smart Shuffle"
+    var queueSheetTitle: String = "Playing Queue"
+    var smartShuffleRecBadge: String = "Smart Pick"
+    var smartShuffleSaveAction: String = "Save recommendation"
+    var smartShuffleRejectAction: String = "Remove recommendation"
+    var smartShuffleSavedBannerFormat: String = "Saved \"%s\" to your library & playlist"
+    var smartShuffleRejectedBannerFormat: String = "Removed \"%s\" and tuned away from similar picks"
     // Not Interested
-    val notInterestedAction: String = "Not Interested",
-    val notInterestedBannerFormat: String = "Marked \"%s\" as not interested",
+    var notInterestedAction: String = "Not Interested"
+    var notInterestedBannerFormat: String = "Marked \"%s\" as not interested"
     // Taste Onboarding & Settings
-    val tasteOnboardingTitle: String = "Tailor Your Music Taste",
-    val tasteOnboardingSubtitle: String = "Pick favorite genres & artists to personalize your Online Discovery home and radio.",
-    val tasteGenresLabel: String = "Favorite Genres",
-    val tasteArtistsLabel: String = "Favorite Artists",
-    val tasteAddArtistPlaceholder: String = "Add an artist name...",
-    val tasteSkipAction: String = "Skip for Now",
-    val tasteSaveAction: String = "Save Preferences",
-    val tasteSettingsTitle: String = "Music Taste & Discovery",
-    val tasteSettingsDesc: String = "Choose favorite genres & artists for personalized discovery",
-    val tasteEditAction: String = "Edit Taste",
+    var tasteOnboardingTitle: String = "Tailor Your Music Taste"
+    var tasteOnboardingSubtitle: String = "Pick favorite genres & artists to personalize your Online Discovery home and radio."
+    var tasteGenresLabel: String = "Favorite Genres"
+    var tasteArtistsLabel: String = "Favorite Artists"
+    var tasteAddArtistPlaceholder: String = "Add an artist name..."
+    var tasteSkipAction: String = "Skip for Now"
+    var tasteSaveAction: String = "Save Preferences"
+    var tasteSettingsTitle: String = "Music Taste & Discovery"
+    var tasteSettingsDesc: String = "Choose favorite genres & artists for personalized discovery"
+    var tasteEditAction: String = "Edit Taste"
     // 1-Tap Spotify & Discord
-    val connectedAccountsSectionTitle: String = "Connected Accounts",
-    val spotifyConnectTitle: String = "Spotify",
-    val spotifyConnectDesc: String = "1-tap link to sync your top tracks & listen ad-free via Enbees",
-    val spotifyConnectButton: String = "Connect Spotify",
-    val spotifySyncNowButton: String = "Sync History",
-    val spotifyDisconnectButton: String = "Disconnect",
-    val spotifyConnectedFormat: String = "Connected as %s",
-    val discordConnectTitle: String = "Discord",
-    val discordConnectDesc: String = "1-tap link Discord & share live listening updates",
-    val discordConnectButton: String = "Connect Discord",
-    val discordAutoShareTitle: String = "Share Listening Status",
-    val discordAutoShareDesc: String = "Automatically share what you play via Discord",
-    val discordDisconnectButton: String = "Disconnect",
+    var connectedAccountsSectionTitle: String = "Connected Accounts"
+    var spotifyConnectTitle: String = "Spotify"
+    var spotifyConnectDesc: String = "1-tap link to sync your top tracks & listen ad-free via Enbees"
+    var spotifyConnectButton: String = "Connect Spotify"
+    var spotifySyncNowButton: String = "Sync History"
+    var spotifyDisconnectButton: String = "Disconnect"
+    var spotifyConnectedFormat: String = "Connected as %s"
+    var discordConnectTitle: String = "Discord"
+    var discordConnectDesc: String = "1-tap link Discord & share live listening updates"
+    var discordConnectButton: String = "Connect Discord"
+    var discordAutoShareTitle: String = "Share Listening Status"
+    var discordAutoShareDesc: String = "Automatically share what you play via Discord"
+    var discordDisconnectButton: String = "Disconnect"
     // In-app update (download + install from Settings)
-    val updateAvailableTitle: String = "Update available",
-    val updateDownloadInstallButton: String = "Download & Install",
-    val updateDownloadingLabel: String = "Downloading update",
-    val updateReadyTitle: String = "Update ready to install",
-    val updateInstallButton: String = "Install Now",
-    val updateErrorTitle: String = "Update failed"
-)
+    var updateAvailableTitle: String = "Update available"
+    var updateDownloadInstallButton: String = "Download & Install"
+    var updateDownloadingLabel: String = "Downloading update"
+    var updateReadyTitle: String = "Update ready to install"
+    var updateInstallButton: String = "Install Now"
+    var updateErrorTitle: String = "Update failed"
+}
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }
 
