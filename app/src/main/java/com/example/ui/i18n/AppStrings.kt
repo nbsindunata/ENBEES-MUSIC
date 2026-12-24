@@ -282,7 +282,14 @@ data class AppStrings(
     val discordConnectButton: String = "Connect Discord",
     val discordAutoShareTitle: String = "Share Listening Status",
     val discordAutoShareDesc: String = "Automatically share what you play via Discord",
-    val discordDisconnectButton: String = "Disconnect"
+    val discordDisconnectButton: String = "Disconnect",
+    // In-app update (download + install from Settings)
+    val updateAvailableTitle: String = "Update available",
+    val updateDownloadInstallButton: String = "Download & Install",
+    val updateDownloadingLabel: String = "Downloading update",
+    val updateReadyTitle: String = "Update ready to install",
+    val updateInstallButton: String = "Install Now",
+    val updateErrorTitle: String = "Update failed"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

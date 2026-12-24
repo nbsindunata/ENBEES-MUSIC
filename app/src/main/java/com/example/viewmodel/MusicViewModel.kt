@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -10,9 +11,11 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -88,6 +91,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -142,7 +150,34 @@ sealed interface UpdateCheckStatus {
     data object Idle : UpdateCheckStatus
     data object Checking : UpdateCheckStatus
     data class UpToDate(val checkedAtMs: Long) : UpdateCheckStatus
+    data class Available(
+        val versionName: String,
+        val versionCode: Int?,
+        val notes: String,
+        val apkUrl: String,
+        val apkSizeBytes: Long
+    ) : UpdateCheckStatus
+    data class Downloading(
+        val versionName: String,
+        val progressPercent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateCheckStatus
+    data class ReadyToInstall(
+        val versionName: String,
+        val apkPath: String
+    ) : UpdateCheckStatus
+    data class Error(val message: String) : UpdateCheckStatus
 }
+
+private data class RemoteUpdate(
+    val versionName: String,
+    val versionCode: Int?,
+    val notes: String,
+    val apkUrl: String,
+    val apkSizeBytes: Long,
+    val publishedAtMs: Long
+)
 
 enum class PlaybackRepeatMode {
     OFF,
@@ -3111,14 +3146,335 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates() {
-        if (_updateCheckStatus.value is UpdateCheckStatus.Checking) return
+        val current = _updateCheckStatus.value
+        if (current is UpdateCheckStatus.Checking || current is UpdateCheckStatus.Downloading) return
         viewModelScope.launch {
             _updateCheckStatus.value = UpdateCheckStatus.Checking
-            delay(850)
+            val result = withContext(Dispatchers.IO) {
+                runCatching { fetchLatestRemoteUpdate() }
+            }
             val now = System.currentTimeMillis()
             preferencesRepository.setLastUpdateCheckMs(now)
-            _updateCheckStatus.value = UpdateCheckStatus.UpToDate(now)
+            result.onSuccess { remote ->
+                _updateCheckStatus.value = when {
+                    remote == null -> UpdateCheckStatus.Error(
+                        if (isIndonesianLocale()) {
+                            "Rilis update belum bisa diakses dari aplikasi. Repo ENBEES-MUSIC masih private, jadi APK di Release tidak bisa diambil tanpa login. Buat repo/rilisnya public (atau mirror APK ke repo enbees-music-site), lalu periksa lagi."
+                        } else {
+                            "The update release is not reachable from the app yet. The ENBEES-MUSIC repo is still private, so the Release APK cannot be fetched without sign-in. Make the repo/release public (or mirror the APK to the enbees-music-site repo), then check again."
+                        }
+                    )
+                    isRemoteUpdateNewer(remote) -> UpdateCheckStatus.Available(
+                        versionName = remote.versionName,
+                        versionCode = remote.versionCode,
+                        notes = remote.notes,
+                        apkUrl = remote.apkUrl,
+                        apkSizeBytes = remote.apkSizeBytes
+                    )
+                    else -> UpdateCheckStatus.UpToDate(now)
+                }
+            }.onFailure { err ->
+                _updateCheckStatus.value = UpdateCheckStatus.Error(
+                    if (isIndonesianLocale()) {
+                        "Gagal memeriksa update: ${err.localizedMessage ?: "koneksi bermasalah"}"
+                    } else {
+                        "Update check failed: ${err.localizedMessage ?: "network problem"}"
+                    }
+                )
+            }
         }
+    }
+
+    /**
+     * Latest APK published by CI to the GitHub Release tagged "latest".
+     * The app repo is tried first; the public landing-page repo is a fallback
+     * mirror location, so updates keep working if the code repo stays private
+     * but the APK is mirrored there. No token is ever embedded in the app:
+     * only publicly reachable releases can be used.
+     */
+    private fun fetchLatestRemoteUpdate(): RemoteUpdate? {
+        val sources = listOf(
+            "nbsindunata/ENBEES-MUSIC",
+            "nbsindunata/enbees-music-site"
+        )
+        for (repo in sources) {
+            val connection = (URL("https://api.github.com/repos/$repo/releases/tags/latest")
+                .openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 12_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
+            }
+            try {
+                when (connection.responseCode) {
+                    HttpURLConnection.HTTP_OK -> {
+                        val body = connection.inputStream.bufferedReader().use { it.readText() }
+                        parseRemoteUpdate(body)?.let { return it }
+                    }
+                    HttpURLConnection.HTTP_NOT_FOUND -> Unit // private or no release yet: try mirror
+                    else -> throw IllegalStateException("GitHub HTTP ${connection.responseCode}")
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun parseRemoteUpdate(json: String): RemoteUpdate? {
+        val root = JSONObject(json)
+        val assets = root.optJSONArray("assets") ?: return null
+        var apkAsset: JSONObject? = null
+        var fallbackAsset: JSONObject? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name").trim()
+            if (!name.lowercase().endsWith(".apk")) continue
+            if (fallbackAsset == null) fallbackAsset = asset
+            if (name.equals("Enbees Music.apk", ignoreCase = true)) {
+                apkAsset = asset
+                break
+            }
+        }
+        val asset = apkAsset ?: fallbackAsset ?: return null
+        val apkUrl = asset.optString("browser_download_url").trim()
+        if (!apkUrl.startsWith("https://")) return null
+
+        val releaseText = listOf(
+            root.optString("body"),
+            root.optString("name"),
+            root.optString("tag_name")
+        ).joinToString("\n")
+        val versionMatch = Regex("""v?(\d+)\.(\d+)\.(\d+)""").find(releaseText)
+        val versionName = versionMatch?.let {
+            "${it.groupValues[1]}.${it.groupValues[2]}.${it.groupValues[3]}"
+        }.orEmpty()
+        val buildNumber = Regex("""build\s*#?\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(releaseText)?.groupValues?.get(1)?.toIntOrNull()
+        // CI publishes versionName 1.1.<run> with versionCode 100 + <run>.
+        val versionCode = buildNumber?.plus(100) ?: versionMatch?.let {
+            val major = it.groupValues[1].toIntOrNull()
+            val minor = it.groupValues[2].toIntOrNull()
+            val patch = it.groupValues[3].toIntOrNull()
+            if (major == 1 && minor == 1 && patch != null) 100 + patch else null
+        }
+        val publishedAtMs = listOf(
+            asset.optString("updated_at"),
+            root.optString("published_at"),
+            root.optString("created_at")
+        ).firstNotNullOfOrNull { raw ->
+            runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+        } ?: 0L
+
+        return RemoteUpdate(
+            versionName = versionName.ifBlank { "latest" },
+            versionCode = versionCode,
+            notes = root.optString("body").trim().take(600),
+            apkUrl = apkUrl,
+            apkSizeBytes = asset.optLong("size", 0L),
+            publishedAtMs = publishedAtMs
+        )
+    }
+
+    private fun isRemoteUpdateNewer(remote: RemoteUpdate): Boolean {
+        remote.versionCode?.let { return it > appVersionCode }
+        val versionCompare = compareVersionNames(remote.versionName, appVersionName)
+        if (versionCompare != 0) return versionCompare > 0
+        if (remote.publishedAtMs <= 0L) return false
+        val context = getApplication<Application>()
+        val lastUpdateMs = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        }.getOrDefault(0L)
+        return remote.publishedAtMs > lastUpdateMs + 60_000L
+    }
+
+    private fun compareVersionNames(a: String, b: String): Int {
+        fun parts(v: String): List<Int> = v.removePrefix("v").split('.')
+            .map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val pa = parts(a)
+        val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val diff = (pa.getOrNull(i) ?: 0).compareTo(pb.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    fun downloadAvailableUpdate() {
+        val available = _updateCheckStatus.value as? UpdateCheckStatus.Available ?: return
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            _updateCheckStatus.value = UpdateCheckStatus.Downloading(
+                versionName = available.versionName,
+                progressPercent = 0,
+                downloadedBytes = 0L,
+                totalBytes = available.apkSizeBytes
+            )
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    downloadUpdateApk(available)
+                }
+                // Verify the downloaded file really is a newer Enbees Music
+                // build before handing it to the system installer.
+                val archiveInfo = context.packageManager
+                    .getPackageArchiveInfo(apkFile.absolutePath, 0)
+                val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    archiveInfo?.longVersionCode ?: 0L
+                } else {
+                    (archiveInfo?.versionCode ?: 0).toLong()
+                }
+                if (archiveInfo == null ||
+                    archiveInfo.packageName != context.packageName ||
+                    archiveVersionCode <= appVersionCode.toLong()
+                ) {
+                    apkFile.delete()
+                    _updateCheckStatus.value = UpdateCheckStatus.Error(
+                        if (isIndonesianLocale()) {
+                            "File update tidak valid atau tidak lebih baru dari versi terpasang, jadi dibatalkan."
+                        } else {
+                            "The downloaded update is invalid or not newer than the installed version, so it was cancelled."
+                        }
+                    )
+                    return@launch
+                }
+                _updateCheckStatus.value = UpdateCheckStatus.ReadyToInstall(
+                    versionName = available.versionName,
+                    apkPath = apkFile.absolutePath
+                )
+                installDownloadedUpdate()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _updateCheckStatus.value = UpdateCheckStatus.Error(
+                    if (isIndonesianLocale()) {
+                        "Gagal mengunduh update: ${t.localizedMessage ?: "koneksi bermasalah"}"
+                    } else {
+                        "Failed to download the update: ${t.localizedMessage ?: "network problem"}"
+                    }
+                )
+            }
+        }
+    }
+
+    private fun downloadUpdateApk(available: UpdateCheckStatus.Available): File {
+        val context = getApplication<Application>()
+        val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val safeVersion = available.versionName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "latest" }
+        val targetFile = File(updateDir, "EnbeesMusic-$safeVersion.apk")
+        val partFile = File(updateDir, "EnbeesMusic-$safeVersion.apk.part")
+        if (partFile.exists()) partFile.delete()
+
+        val connection = (URL(available.apkUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
+            setRequestProperty("Accept", "application/vnd.android.package-archive")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${connection.responseCode}")
+            }
+            val totalBytes = available.apkSizeBytes.takeIf { it > 0L }
+                ?: connection.contentLengthLong.takeIf { it > 0L }
+                ?: 0L
+            var downloadedBytes = 0L
+            var lastPercent = -1
+            connection.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloadedBytes += read
+                        if (totalBytes > 0L) {
+                            val percent = ((downloadedBytes * 100L) / totalBytes)
+                                .toInt().coerceIn(0, 100)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                _updateCheckStatus.value = UpdateCheckStatus.Downloading(
+                                    versionName = available.versionName,
+                                    progressPercent = percent,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = totalBytes
+                                )
+                            }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                partFile.delete()
+                throw IllegalStateException(
+                    "download incomplete ($downloadedBytes/$totalBytes bytes)"
+                )
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (targetFile.exists()) targetFile.delete()
+        if (!partFile.renameTo(targetFile)) {
+            partFile.copyTo(targetFile, overwrite = true)
+            partFile.delete()
+        }
+        return targetFile
+    }
+
+    fun installDownloadedUpdate() {
+        val ready = _updateCheckStatus.value as? UpdateCheckStatus.ReadyToInstall ?: return
+        val context = getApplication<Application>()
+        val apkFile = File(ready.apkPath)
+        if (!apkFile.exists()) {
+            _updateCheckStatus.value = UpdateCheckStatus.Error(
+                if (isIndonesianLocale()) {
+                    "File update sudah tidak ada. Periksa pembaruan lagi untuk mengunduh ulang."
+                } else {
+                    "The update file is gone. Check for updates again to re-download it."
+                }
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            _statusBanner.value = if (isIndonesianLocale()) {
+                "Izinkan Enbees Music memasang aplikasi, lalu kembali dan ketuk Pasang Sekarang."
+            } else {
+                "Allow Enbees Music to install apps, then come back and tap Install Now."
+            }
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { context.startActivity(installIntent) }
+            .onFailure { err ->
+                _updateCheckStatus.value = UpdateCheckStatus.Error(
+                    if (isIndonesianLocale()) {
+                        "Tidak bisa membuka pemasang Android: ${err.localizedMessage ?: "kesalahan tidak dikenal"}"
+                    } else {
+                        "Could not open the Android installer: ${err.localizedMessage ?: "unknown error"}"
+                    }
+                )
+            }
     }
 
     fun attemptSilentGoogleSignIn(context: Context) {

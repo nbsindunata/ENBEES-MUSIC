@@ -681,6 +681,8 @@ fun EnbeesApp(
                                         onSelectUpdateChannel = viewModel::setUpdateChannel,
                                         onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
                                         onCheckForUpdates = viewModel::checkForUpdates,
+                                        onDownloadUpdate = viewModel::downloadAvailableUpdate,
+                                        onInstallUpdate = viewModel::installDownloadedUpdate,
                                         appVersionName = viewModel.appVersionName,
                                         appVersionCode = viewModel.appVersionCode,
                                         accountState = googleAccountState,

@@ -49,6 +49,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -104,6 +105,8 @@ fun SettingsScreen(
     onSelectUpdateChannel: (String) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
     appVersionName: String = "1.1",
     appVersionCode: Int = 2,
     accountState: GoogleAccountUiState = GoogleAccountUiState(),
@@ -939,13 +942,188 @@ fun SettingsScreen(
                     }
                 }
 
+                when (val status = updateCheckStatus) {
+                    is UpdateCheckStatus.Available -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent
+                                    )
+                                    Column {
+                                        Text(
+                                            text = strings.updateAvailableTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = accents.goldSoft
+                                        )
+                                        Text(
+                                            text = "v${status.versionName}" +
+                                                if (status.apkSizeBytes > 0L) {
+                                                    " • " + String.format(
+                                                        Locale.US,
+                                                        "%.1f MB",
+                                                        status.apkSizeBytes / 1024.0 / 1024.0
+                                                    )
+                                                } else {
+                                                    ""
+                                                },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (status.notes.isNotBlank()) {
+                                    Text(
+                                        text = status.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = onDownloadUpdate,
+                                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("download_update_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SystemUpdate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.updateDownloadInstallButton,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is UpdateCheckStatus.Downloading -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${strings.updateDownloadingLabel} v${status.versionName} • ${status.progressPercent}%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = accents.goldSoft
+                                )
+                                LinearProgressIndicator(
+                                    progress = { status.progressPercent.coerceIn(0, 100) / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = accents.goldAccent,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                if (status.totalBytes > 0L) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%.1f / %.1f MB",
+                                            status.downloadedBytes / 1024.0 / 1024.0,
+                                            status.totalBytes / 1024.0 / 1024.0
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is UpdateCheckStatus.ReadyToInstall -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${strings.updateReadyTitle} (v${status.versionName})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = accents.goldSoft
+                                )
+                                Button(
+                                    onClick = onInstallUpdate,
+                                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("install_update_button")
+                                ) {
+                                    Text(
+                                        text = strings.updateInstallButton,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is UpdateCheckStatus.Error -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = strings.updateErrorTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = status.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
                         onClick = onCheckForUpdates,
-                        enabled = updateCheckStatus !is UpdateCheckStatus.Checking,
+                        enabled = updateCheckStatus !is UpdateCheckStatus.Checking &&
+                            updateCheckStatus !is UpdateCheckStatus.Downloading,
                         colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                         modifier = Modifier
                             .weight(1f)

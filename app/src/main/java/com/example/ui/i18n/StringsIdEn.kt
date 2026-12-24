@@ -172,6 +172,12 @@ fun indonesianStrings(): AppStrings = AppStrings(
         "• Terhubung ke Spotify & Discord (1-Ketuk): Sinkronkan riwayat lagu Spotify ke beranda serta tampilkan status putar Discord otomatis.\n" +
         "• 16 Tema Kaca & Tipografi Unik: Tampilan frosted-glass modern ala iOS dengan pasangan font berbeda di tiap tema.\n" +
         "• Lirik Real-Time, Kaset 2000an, Poster Lengkung & AOD Vinyl: Desain pemutar variatif dengan lirik sinkron & terjemahan.",
+    updateAvailableTitle = "Pembaruan tersedia",
+    updateDownloadInstallButton = "Unduh & Pasang",
+    updateDownloadingLabel = "Mengunduh pembaruan",
+    updateReadyTitle = "Pembaruan siap dipasang",
+    updateInstallButton = "Pasang Sekarang",
+    updateErrorTitle = "Pembaruan gagal",
     enbeesTributeEyebrow = "DEDIKASI DARI ENBEES",
     enbeesTributeHeadline = "Fokus Penuh Pada Bit-Perfect.",
     enbeesTributeParagraph1 = "Kami hanya tidak akan membiarkan apa pun mereduksi kemurnian suara. Setiap bit dijaga tetap utuh dari sumber hingga ke telinga Anda.",
@@ -418,6 +424,12 @@ fun englishStrings(): AppStrings = AppStrings(
         "• 1-Tap Spotify & Discord Sync: Import Spotify favorites into discovery and auto-post live Now Playing updates to Discord.\n" +
         "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
         "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation.",
+    updateAvailableTitle = "Update available",
+    updateDownloadInstallButton = "Download & Install",
+    updateDownloadingLabel = "Downloading update",
+    updateReadyTitle = "Update ready to install",
+    updateInstallButton = "Install Now",
+    updateErrorTitle = "Update failed",
     enbeesTributeEyebrow = "A DEDICATION FROM ENBEES",
     enbeesTributeHeadline = "Dedicated to Bit-Perfect Purity.",
     enbeesTributeParagraph1 = "We simply will not let anything reduce the purity of sound. Every bit is preserved intact from source to your ears.",
