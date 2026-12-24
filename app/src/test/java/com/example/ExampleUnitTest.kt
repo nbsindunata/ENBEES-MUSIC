@@ -257,18 +257,18 @@ class ExampleUnitTest {
     @Test
     fun indonesianDedicationStrings_matchExactRequiredCopy() {
         val s = indonesianStrings()
-        assertEquals("DEDIKASI DARI ENBEES", s.enbeesTributeEyebrow)
-        assertEquals("Fokus Penuh Pada Bit-Perfect.", s.enbeesTributeHeadline)
+        assertEquals("DARI ENBEES, UNTUK PENDENGAR SEJATI", s.enbeesTributeEyebrow)
+        assertEquals("Setiap Bit Adalah Janji.", s.enbeesTributeHeadline)
         assertEquals(
-            "Kami hanya tidak akan membiarkan apa pun mereduksi kemurnian suara. Setiap bit dijaga tetap utuh dari sumber hingga ke telinga Anda.",
+            "Musik lahir dari napas, getar senar, dan ruang yang merekamnya. Tugas kami sederhana namun sakral: mengantarnya ke telinga Anda tanpa mengurangi sehelai pun kejujurannya — tanpa resample tersembunyi, tanpa kompromi, tanpa dusta.",
             s.enbeesTributeParagraph1
         )
         assertEquals(
-            "Bagi Anda yang ingin mendalami masing-masing detail, kami tetap menyediakan pilihan untuk mengatur dan menyelami setiap nuansa suara sesuai kebutuhan.",
+            "Dari berkas Hi-Res di pustaka Anda hingga DAC USB yang berdenyut bit-perfect, Enbees menjaga jalurnya tetap murni. Dan bila Anda ingin menyelam lebih dalam, setiap nuansa kami serahkan ke tangan Anda — karena telinga Andalah maestro terakhirnya.",
             s.enbeesTributeParagraph2
         )
-        assertEquals("Dengarkan sebagaimana musik seharusnya hadir — murni, jujur, dan sepenuhnya dalam kendali Anda.", s.enbeesTributeClosing)
-        assertEquals("— Enbees | Kemurnian Bit-Perfect", s.enbeesPledgeBadge)
+        assertEquals("Dengarkanlah sebagaimana ia dilahirkan: utuh, jujur, dan berdenyut hidup.", s.enbeesTributeClosing)
+        assertEquals("— Enbees | Setia pada Setiap Bit", s.enbeesPledgeBadge)
     }
 
     @Test

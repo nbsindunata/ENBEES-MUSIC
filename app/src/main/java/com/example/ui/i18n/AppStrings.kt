@@ -213,13 +213,13 @@ class AppStrings {
         "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
         "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation."
     // Dramatic Tribute from Enbees
-    var enbeesTributeEyebrow: String = "A DEDICATION FROM ENBEES"
-    var enbeesTributeHeadline: String = "Dedicated to Bit-Perfect Purity."
-    var enbeesTributeParagraph1: String = "We simply will not let anything reduce the purity of sound. Every bit is preserved intact from source to your ears."
-    var enbeesTributeParagraph2: String = "For listeners who wish to dive deeper into each detail, we also provide options to explore and refine every nuance at will."
-    var enbeesTributeClosing: String = "Hear music as it was meant to be — pure, honest, and completely yours to explore."
+    var enbeesTributeEyebrow: String = "FROM ENBEES, TO THE TRUE LISTENER"
+    var enbeesTributeHeadline: String = "Every Bit Is a Promise."
+    var enbeesTributeParagraph1: String = "Music is born of breath, vibrating strings, and the room that held them. Our task is simple, yet sacred: to carry it to your ears without surrendering a shred of its honesty — no hidden resampling, no compromise, no lies."
+    var enbeesTributeParagraph2: String = "From the Hi-Res files in your library to a USB DAC pulsing bit-perfect, Enbees keeps the path pure. And when you wish to dive deeper, every nuance is placed in your hands — because your ears are the final maestro."
+    var enbeesTributeClosing: String = "Hear it as it was born: whole, honest, and alive."
     var enbeesSignature: String = "Enbees"
-    var enbeesPledgeBadge: String = "— Enbees | Bit-Perfect Purity"
+    var enbeesPledgeBadge: String = "— Enbees | Faithful to Every Bit"
     // Online Search Filters
     var filterAll: String = "All"
     var filterTracksOnly: String = "Tracks"
