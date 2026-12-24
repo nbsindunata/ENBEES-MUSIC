@@ -8,7 +8,7 @@ class EnbeesApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         InnerTubeXResolver.getInstance(this).apply {
-            debugLogging = true
+            debugLogging = BuildConfig.DEBUG
         }
         StreamResolver.getInstance(this)
     }
