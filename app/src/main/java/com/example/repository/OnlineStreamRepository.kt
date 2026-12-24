@@ -208,6 +208,12 @@ class OnlineStreamRepository(
     private val searchCache = ConcurrentHashMap<String, CachedSearchEntry>()
     private val suggestCache = ConcurrentHashMap<String, List<String>>()
 
+    // Official cover art the app finds by itself (Apple Music/iTunes catalog),
+    // keyed by normalized artist_title identity. Empty string = looked up but
+    // no confident match; timestamped so misses are retried later, hits are
+    // reused for hours instead of re-querying on every home load.
+    private val officialArtworkCache = ConcurrentHashMap<String, Pair<Long, String>>()
+
     private val pipedInstances = listOf(
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.adminforge.de",
@@ -618,34 +624,10 @@ class OnlineStreamRepository(
                     list
                 }
             }
-            .let { list ->
-                if (cleanQuery.isNotBlank()) {
-                    list
-                } else {
-                    val catalog = list.filter {
-                        OnlinePlatform.fromTrack(it) in setOf(
-                            OnlinePlatform.YOUTUBE,
-                            OnlinePlatform.JIOSAAVN
-                        )
-                    }
-                    catalog.ifEmpty {
-                        list.filter { OnlinePlatform.fromTrack(it) == OnlinePlatform.BANDCAMP }
-                    }.ifEmpty { list }
-                }
-            }
 
         val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
         val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
             .distinctBy { "${it.platform.name}:${it.id}" }
-            .let { list ->
-                if (cleanQuery.isNotBlank()) {
-                    list
-                } else {
-                    list.filter {
-                        it.platform in setOf(OnlinePlatform.YOUTUBE, OnlinePlatform.JIOSAAVN)
-                    }.ifEmpty { list }
-                }
-            }
 
         return OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
     }
@@ -742,17 +724,25 @@ class OnlineStreamRepository(
 
         jobs.forEach { it.join() }
 
-        val finalBundle = lastEmittedBundle
-        if (finalBundle == null && collectedBundles.isEmpty()) {
+        var finalBundle = lastEmittedBundle
+        if (isBlankDiscovery && finalBundle != null && finalBundle.tracks.isNotEmpty()) {
+            val enriched = enrichDiscoveryArtwork(finalBundle, resortTrending = true)
+            if (enriched != finalBundle) {
+                finalBundle = enriched
+                send(Result.success(enriched))
+            }
+        }
+        val bundleToCache = finalBundle
+        if (bundleToCache == null && collectedBundles.isEmpty()) {
             send(
                 Result.failure(
                     IllegalStateException("Tidak dapat terhubung ke layanan musik online. Periksa koneksi internet Anda.")
                 )
             )
-        } else if (finalBundle != null && finalBundle.tracks.isNotEmpty()) {
-            val hasYouTube = finalBundle.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
+        } else if (bundleToCache != null && bundleToCache.tracks.isNotEmpty()) {
+            val hasYouTube = bundleToCache.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
             if (hasYouTube) {
-                searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
+                searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), bundleToCache)
             }
         }
     }
@@ -789,7 +779,12 @@ class OnlineStreamRepository(
                 )
             }
 
-            val resultBundle = buildMergedSearchBundle(bundles, cleanQuery)
+            val mergedBundle = buildMergedSearchBundle(bundles, cleanQuery)
+            val resultBundle = if (cleanQuery.isBlank()) {
+                enrichDiscoveryArtwork(mergedBundle, resortTrending = true)
+            } else {
+                mergedBundle
+            }
             if (resultBundle.tracks.isNotEmpty()) {
                 val hasYouTube = resultBundle.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
                 if (hasYouTube) {
@@ -852,7 +847,9 @@ class OnlineStreamRepository(
             val bundles = discoveryQueries.flatMap { q ->
                 listOf(
                     async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } }
+                    async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } },
+                    async { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } },
+                    async { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
                 )
             }.awaitAll().filterNotNull()
 
@@ -873,7 +870,12 @@ class OnlineStreamRepository(
                 val genreMatch = if (normGenres.any { g -> lowerText.contains(g) }) 1.4 else 0.0
                 artistMatch + genreMatch + computeHypeQualityScore(track)
             }
-            val finalBundle = merged.copy(tracks = rerankedTracks)
+            // Keep the personalized order, just attach official artwork to
+            // the tracks that will actually be shown near the top.
+            val finalBundle = enrichDiscoveryArtwork(
+                merged.copy(tracks = rerankedTracks),
+                resortTrending = false
+            )
             if (finalBundle.tracks.isNotEmpty()) {
                 searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
             }
@@ -1881,7 +1883,7 @@ class OnlineStreamRepository(
         for ((candArtist, candTitle) in buildCleanSearchCandidates(track.title, track.artist)) {
             val term = listOf(candArtist, candTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (term.isBlank()) continue
-            val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=6"
+            val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=10"
             val body = httpGet(url, fast = true) ?: continue
             val results = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull() ?: continue
             pickBestItunesMatch(results, candTitle, candArtist, track.durationMs)?.let { return@withContext it }
@@ -1908,13 +1910,21 @@ class OnlineStreamRepository(
             if (tName.isBlank() || aName.isBlank()) continue
 
             val titleOverlap = tokenOverlapScore(expTitleTokens, tokenizeForMatch(tName))
-            if (titleOverlap < 0.50) continue
+            if (titleOverlap < 0.60) continue
 
             val artistOverlap = if (expArtistTokens.isNotEmpty()) {
                 tokenOverlapScore(expArtistTokens, tokenizeForMatch(aName))
             } else 0.0
 
             val durMs = obj.optLong("trackTimeMillis", 0L)
+            val durationClose = expectedDurationMs > 0L && durMs > 0L &&
+                abs(expectedDurationMs - durMs) <= 20_000L
+            // Attaching the wrong cover is worse than keeping the platform
+            // art, so a match must confirm the artist, or be an exact-title
+            // match with a near-identical duration.
+            val artistConfirmed = expArtistTokens.isNotEmpty() && artistOverlap >= 0.34
+            if (!artistConfirmed && !(titleOverlap >= 0.99 && durationClose)) continue
+
             val durPenalty = if (expectedDurationMs > 0L && durMs > 0L) {
                 val diffSec = abs(expectedDurationMs - durMs) / 1000.0
                 if (diffSec <= 12.0) 0.35 else if (diffSec <= 35.0) 0.1 else -0.25
@@ -1924,7 +1934,7 @@ class OnlineStreamRepository(
             if (score > bestScore) {
                 bestScore = score
                 val highResArt = obj.optString("artworkUrl100").trim()
-                    .replace("100x100bb", "600x600bb")
+                    .replace("100x100bb", "1200x1200bb")
                     .replace("http://", "https://")
                     .takeIf { it.startsWith("https://") }
                 bestMatch = OnlineTrackEnrichment(
@@ -1937,6 +1947,124 @@ class OnlineStreamRepository(
             }
         }
         return bestMatch
+    }
+
+    private fun needsOfficialArtwork(track: TrackEntity): Boolean {
+        val art = track.filePath.trim()
+        if (art.contains("mzstatic.com", ignoreCase = true)) return false
+        if (!art.startsWith("http", ignoreCase = true) ||
+            art.contains("waveform", ignoreCase = true)
+        ) {
+            return true
+        }
+        // JioSaavn and Bandcamp already ship the original square cover.
+        // YouTube thumbnails and UGC platform art (avatar, waveform, random
+        // upload image) are replaced by the official cover when one is found.
+        return OnlinePlatform.fromTrack(track) !in setOf(
+            OnlinePlatform.JIOSAAVN,
+            OnlinePlatform.BANDCAMP
+        )
+    }
+
+    private fun artworkIdentityKey(track: TrackEntity): String =
+        trueIdentityKeyOrNull(track) ?: track.stableId
+
+    /**
+     * Find high-quality official cover art for the discovery tracks that are
+     * about to be shown and attach it to each track (filePath carries the
+     * artwork URL for online tracks, so the cover follows the song into the
+     * queue, player and downloads).
+     *
+     * Every platform stays eligible for the top of the home: a good-quality
+     * trending track from Audius/SoundCloud/Archive/etc. keeps its place,
+     * it just no longer has to wear its waveform/avatar placeholder art.
+     * A confident catalog match also acts as proof the song is a real
+     * release, so after attaching, trending order is recomputed with that
+     * verification bonus. Unmatched spam keeps its originality penalty and
+     * cannot ride claimed bitrate into the Featured row.
+     */
+    private suspend fun enrichDiscoveryArtwork(
+        bundle: OnlineSearchResultBundle,
+        resortTrending: Boolean
+    ): OnlineSearchResultBundle {
+        if (bundle.tracks.isEmpty()) return bundle
+        val now = System.currentTimeMillis()
+        val artworkByKey = mutableMapOf<String, String>()
+        val freshMissKeys = mutableSetOf<String>()
+        for (track in bundle.tracks) {
+            val key = artworkIdentityKey(track)
+            val cached = officialArtworkCache[key] ?: continue
+            val ttlMs = if (cached.second.isBlank()) 5 * 60_000L else 6 * 60 * 60_000L
+            if (now - cached.first >= ttlMs) continue
+            if (cached.second.isBlank()) freshMissKeys.add(key) else artworkByKey[key] = cached.second
+        }
+
+        val indexedCandidates = bundle.tracks.withIndex()
+            .filter { (_, track) ->
+                needsOfficialArtwork(track) &&
+                    artworkIdentityKey(track) !in artworkByKey &&
+                    artworkIdentityKey(track) !in freshMissKeys
+            }
+            .take(48)
+        // Visible top rows first, then other-platform tracks (the ones whose
+        // own artwork is usually the ugly placeholder), then the rest.
+        // One lookup per song identity, shared by every platform copy.
+        val prioritized = (
+            indexedCandidates.filter { it.index < 12 } +
+                indexedCandidates.filter {
+                    OnlinePlatform.fromTrack(it.value) !in setOf(
+                        OnlinePlatform.YOUTUBE,
+                        OnlinePlatform.JIOSAAVN
+                    )
+                } +
+                indexedCandidates
+            )
+            .distinctBy { artworkIdentityKey(it.value) }
+            .take(21)
+
+        if (prioritized.isNotEmpty()) {
+            coroutineScope {
+                prioritized.chunked(7).forEach { batch ->
+                    batch.map { indexed ->
+                        async {
+                            val track = indexed.value
+                            val key = artworkIdentityKey(track)
+                            val found = try {
+                                withTimeoutOrNull(2200L) {
+                                    enrichOnlineTrackMetadata(track)
+                                }?.artworkUrl
+                                    ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                                    .orEmpty()
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                ""
+                            }
+                            officialArtworkCache[key] = System.currentTimeMillis() to found
+                            key to found
+                        }
+                    }.awaitAll().forEach { (key, artwork) ->
+                        if (artwork.isNotBlank()) artworkByKey[key] = artwork
+                    }
+                }
+            }
+        }
+
+        if (artworkByKey.isEmpty()) return bundle
+        val enrichedTracks = bundle.tracks.map { track ->
+            val artwork = artworkByKey[artworkIdentityKey(track)]
+            when {
+                !artwork.isNullOrBlank() -> track.copy(filePath = artwork)
+                track.filePath.contains("waveform", ignoreCase = true) -> track.copy(filePath = "")
+                else -> track
+            }
+        }
+        val ordered = if (resortTrending) {
+            sortTrendingPopularHiResFirst(enrichedTracks)
+        } else {
+            enrichedTracks
+        }
+        return bundle.copy(tracks = ordered)
     }
 
     suspend fun resolveTrackForDownload(track: TrackEntity): Result<TrackEntity> = withContext(Dispatchers.IO) {
@@ -4847,10 +4975,47 @@ class OnlineStreamRepository(
         fun sortTrendingPopularHiResFirst(tracks: List<TrackEntity>): List<TrackEntity> {
             if (tracks.size <= 1) return tracks
             return tracks.sortedWith(
-                compareByDescending<TrackEntity> { computeOriginalityScore(it, "") }
-                    .thenByDescending { it.filePath.startsWith("http", ignoreCase = true) }
+                compareByDescending<TrackEntity> { trendingScore(it) }
                     .then(AUDIO_QUALITY_COMPARATOR)
             )
+        }
+
+        /**
+         * Home ranking: originality is the base, then real audio quality and
+         * artwork can lift a track. A trending hi-res/lossless song from
+         * another platform whose official cover the app found and attached
+         * (mzstatic artwork) can reach the top rows next to official
+         * YouTube/JioSaavn tracks, while spam and non-original variants keep
+         * their negative score no matter what bitrate they claim.
+         */
+        private fun trendingScore(track: TrackEntity): Int {
+            val originality = computeOriginalityScore(track, "")
+            if (originality < 0) return originality
+            var score = when {
+                originality >= 140 -> 100
+                originality >= 130 -> 92
+                else -> 84
+            }
+            score += when {
+                track.isHiRes -> 16
+                track.isLossless -> 12
+                track.bitrateKbps >= 320 -> 10
+                track.bitrateKbps >= 256 -> 8
+                track.bitrateKbps >= 192 -> 6
+                track.bitrateKbps >= 160 -> 4
+                track.bitrateKbps >= 128 -> 2
+                else -> 0
+            }
+            if (track.sampleRateHz >= 96_000) score += 4
+            else if (track.sampleRateHz >= 48_000) score += 2
+            val art = track.filePath
+            score += when {
+                art.contains("mzstatic.com", ignoreCase = true) -> 10
+                art.startsWith("http", ignoreCase = true) &&
+                    !art.contains("waveform", ignoreCase = true) -> 4
+                else -> 0
+            }
+            return score
         }
 
         fun sortBySearchRelevanceThenQuality(tracks: List<TrackEntity>, query: String): List<TrackEntity> {
