@@ -113,7 +113,9 @@ import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.EnbeesAudioTheme
+import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.materialForTheme
 import com.example.ui.theme.ThemePersonality
 import com.example.ui.theme.enbeesClassicBackdrop
 import com.example.player.AudioEngineBridge
@@ -201,6 +203,7 @@ fun EnbeesApp(
             val currentRoute = navBackStackEntry?.destination?.route ?: EnbeesRoutes.LIBRARY
 
             val accents = LocalEnbeesAccents.current
+            val material = materialForTheme(LocalAppThemeOption.current)
             val snackbarHostState = remember { SnackbarHostState() }
 
             val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -436,7 +439,7 @@ fun EnbeesApp(
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp)
                                         .padding(top = 2.dp, bottom = 12.dp),
-                                    shape = RoundedCornerShape(32.dp),
+                                    shape = RoundedCornerShape(material.navRadius),
                                     color = accents.bgGradientBottom.copy(alpha = 0.94f),
                                     border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.22f)),
                                     shadowElevation = 14.dp
@@ -452,7 +455,7 @@ fun EnbeesApp(
                                                 modifier = Modifier
                                                     .weight(if (selected) 1.35f else 1f)
                                                     .height(56.dp)
-                                                    .clip(RoundedCornerShape(26.dp))
+                                                    .clip(RoundedCornerShape((material.navRadius.value - 6f).coerceAtLeast(6f).dp))
                                                     .background(
                                                         if (selected) accents.goldAccent
                                                         else Color.Transparent

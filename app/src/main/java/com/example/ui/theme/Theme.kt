@@ -13,6 +13,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
@@ -1297,6 +1299,130 @@ private fun DrawScope.drawThemeOrnament(
             )
         }
         ThemePersonality.CLASSIC_GLOW -> Unit
+    }
+}
+
+
+/** Surface material of a theme: how cards, artwork, badges and the nav bar are built. */
+enum class CardTexture {
+    NONE, PARCHMENT_LINES, VINYL_RINGS, GILDED_RULES, HATCH, WAVES, TICKS, BLOOM, FACETS, HORIZON
+}
+
+data class ThemeMaterial(
+    val cardRadius: Dp,
+    val artworkRadius: Dp,
+    val borderWidth: Dp,
+    val doubleBorder: Boolean,
+    val texture: CardTexture,
+    val badgeRadius: Dp,
+    val navRadius: Dp
+)
+
+fun materialForTheme(option: AppThemeOption): ThemeMaterial = when (option.personality) {
+    // Glass capsule over vinyl-black: very round, ring texture.
+    ThemePersonality.SIGNATURE_RINGS -> ThemeMaterial(24.dp, 16.dp, 1.dp, false, CardTexture.VINYL_RINGS, 50.dp, 32.dp)
+    // A page from a royal manuscript: near-square corners, double gilded
+    // border, ruled parchment lines inside every card.
+    ThemePersonality.ROYAL_FRAME -> ThemeMaterial(8.dp, 4.dp, 1.2.dp, true, CardTexture.PARCHMENT_LINES, 3.dp, 14.dp)
+    ThemePersonality.CLASSIC_GLOW -> ThemeMaterial(20.dp, 12.dp, 0.75.dp, false, CardTexture.NONE, 6.dp, 32.dp)
+    ThemePersonality.VELVET_BLOOM -> ThemeMaterial(26.dp, 18.dp, 0.75.dp, false, CardTexture.BLOOM, 50.dp, 32.dp)
+    ThemePersonality.FORGE_HATCH -> ThemeMaterial(8.dp, 6.dp, 1.dp, false, CardTexture.HATCH, 4.dp, 14.dp)
+    ThemePersonality.OCEAN_WAVES -> ThemeMaterial(22.dp, 14.dp, 0.75.dp, false, CardTexture.WAVES, 50.dp, 30.dp)
+    ThemePersonality.CHRONOGRAPH_TICKS -> ThemeMaterial(14.dp, 8.dp, 1.dp, false, CardTexture.TICKS, 6.dp, 20.dp)
+    ThemePersonality.BOTANICAL -> ThemeMaterial(24.dp, 16.dp, 0.75.dp, false, CardTexture.BLOOM, 50.dp, 32.dp)
+    // Engraved plaque: squared corners, double gold rule, inscription lines.
+    ThemePersonality.GILDED_LINES -> ThemeMaterial(10.dp, 6.dp, 1.2.dp, true, CardTexture.GILDED_RULES, 2.dp, 16.dp)
+    ThemePersonality.FACETS -> ThemeMaterial(14.dp, 8.dp, 0.9.dp, false, CardTexture.FACETS, 6.dp, 20.dp)
+    ThemePersonality.HORIZON -> ThemeMaterial(22.dp, 14.dp, 0.75.dp, false, CardTexture.HORIZON, 50.dp, 30.dp)
+}
+
+/**
+ * Draws the theme's card texture behind card content: ruled parchment lines
+ * with a manuscript margin rule for Royal, vinyl rings for Signature,
+ * engraved rules for Gilded, and so on. Very low alpha by design.
+ */
+fun Modifier.enbeesCardTexture(material: ThemeMaterial, color: Color): Modifier = drawBehind {
+    val w = size.width
+    val h = size.height
+    val line = color.copy(alpha = 0.10f)
+    val faint = color.copy(alpha = 0.055f)
+    when (material.texture) {
+        CardTexture.PARCHMENT_LINES -> {
+            var y = 15.dp.toPx()
+            while (y < h) {
+                drawLine(faint, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                y += 15.dp.toPx()
+            }
+            // Manuscript margin rule, like the red line on old ledger paper.
+            drawLine(
+                color.copy(alpha = 0.22f),
+                Offset(34.dp.toPx(), 0f),
+                Offset(34.dp.toPx(), h),
+                strokeWidth = 1.2f
+            )
+        }
+        CardTexture.VINYL_RINGS -> {
+            val center = Offset(w, 0f)
+            listOf(0.35f, 0.55f, 0.75f).forEach { fraction ->
+                drawCircle(line, radius = h * fraction, center = center, style = Stroke(width = 1.1f))
+            }
+        }
+        CardTexture.GILDED_RULES -> {
+            listOf(5.dp.toPx(), 8.dp.toPx(), h - 8.dp.toPx(), h - 5.dp.toPx()).forEach { y ->
+                drawLine(line, Offset(10.dp.toPx(), y), Offset(w - 10.dp.toPx(), y), strokeWidth = 1f)
+            }
+        }
+        CardTexture.HATCH -> {
+            repeat(6) { index ->
+                val offset = index * 12.dp.toPx()
+                drawLine(faint, Offset(w - offset, 0f), Offset(w, offset), strokeWidth = 1.2f)
+            }
+        }
+        CardTexture.WAVES -> {
+            repeat(2) { index ->
+                val radius = h * (0.7f + index * 0.35f)
+                drawArc(
+                    color = faint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.82f - radius, h - radius),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.2f)
+                )
+            }
+        }
+        CardTexture.TICKS -> {
+            val center = Offset(w - 18.dp.toPx(), 18.dp.toPx())
+            repeat(12) { index ->
+                val angle = Math.toRadians(index * 30.0)
+                val innerR = 9.dp.toPx()
+                val outerR = 13.dp.toPx()
+                drawLine(
+                    line,
+                    Offset(center.x + (innerR * kotlin.math.cos(angle)).toFloat(), center.y + (innerR * kotlin.math.sin(angle)).toFloat()),
+                    Offset(center.x + (outerR * kotlin.math.cos(angle)).toFloat(), center.y + (outerR * kotlin.math.sin(angle)).toFloat()),
+                    strokeWidth = 1.2f
+                )
+            }
+        }
+        CardTexture.BLOOM -> {
+            drawCircle(faint, radius = h * 0.55f, center = Offset(w, 0f))
+            drawCircle(line, radius = h * 0.55f, center = Offset(w, 0f), style = Stroke(width = 1f))
+        }
+        CardTexture.FACETS -> {
+            repeat(4) { index ->
+                val startX = w * (0.72f + index * 0.08f)
+                drawLine(faint, Offset(startX, h), Offset(w, h - (w - startX)), strokeWidth = 1.1f)
+            }
+        }
+        CardTexture.HORIZON -> {
+            repeat(3) { index ->
+                val y = h - (6 + index * 7).dp.toPx()
+                drawLine(faint, Offset(0f, y), Offset(w, y), strokeWidth = 1.2f)
+            }
+        }
+        CardTexture.NONE -> Unit
     }
 }
 

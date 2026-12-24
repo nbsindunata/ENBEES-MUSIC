@@ -92,7 +92,10 @@ import com.example.ui.formatListeningDurationReadable
 import com.example.ui.formatSampleRateKhz
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.technicalSummary
+import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.enbeesCardTexture
+import com.example.ui.theme.materialForTheme
 
 interface TrackArtworkLoader {
     fun peekMemory(uriString: String?): ByteArray?
@@ -177,7 +180,7 @@ fun RemoteArtworkBox(
 @Composable
 fun EnbeesSurfaceCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp? = null,
     containerColor: Color? = null,
     borderColor: Color? = null,
     borderWidth: Dp = 0.75.dp,
@@ -186,16 +189,20 @@ fun EnbeesSurfaceCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val defaultFrostedBg = MaterialTheme.colorScheme.surfaceContainerLow.copy(
         alpha = if (isDarkSurface) 0.72f else 0.82f
     )
-    val defaultGlassBorder = if (isDarkSurface) {
+    val defaultGlassBorder = if (material.doubleBorder) {
+        accents.goldAccent.copy(alpha = 0.75f)
+    } else if (isDarkSurface) {
         Color.White.copy(alpha = 0.11f)
     } else {
         accents.cardBorder.copy(alpha = 0.75f)
     }
-    val shape = RoundedCornerShape(cornerRadius)
+    val resolvedRadius = cornerRadius ?: material.cardRadius
+    val shape = RoundedCornerShape(resolvedRadius)
     val baseModifier = modifier
         .fillMaxWidth()
         .padding(horizontal = 20.dp)
@@ -204,13 +211,37 @@ fun EnbeesSurfaceCard(
         modifier = baseModifier,
         shape = shape,
         color = containerColor ?: defaultFrostedBg,
-        border = BorderStroke(borderWidth, borderColor ?: defaultGlassBorder)
-    ) {
-        Column(
-            modifier = Modifier.padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content
+        border = BorderStroke(
+            if (material.doubleBorder) material.borderWidth else borderWidth,
+            borderColor ?: defaultGlassBorder
         )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .enbeesCardTexture(material, accents.goldAccent)
+        ) {
+            Column(
+                modifier = Modifier.padding(contentPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content
+            )
+            if (material.doubleBorder) {
+                // Inner gilded rule, like the double frame on a manuscript page.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .padding(4.dp)
+                        .border(
+                            width = 0.75.dp,
+                            color = accents.goldAccent.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(
+                                (resolvedRadius.value - 4f).coerceAtLeast(2f).dp
+                            )
+                        )
+                )
+            }
+        }
     }
 }
 
@@ -330,6 +361,7 @@ fun FormatSpecBadge(
     modifier: Modifier = Modifier
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val isHighTier = track.isHiRes || track.isLossless
     val label = when {
         track.isHiRes -> "HI-RES ${track.formatLabel}"
@@ -339,7 +371,7 @@ fun FormatSpecBadge(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(material.badgeRadius),
         color = if (isHighTier) accents.hiResGoldBg else MaterialTheme.colorScheme.surfaceContainerHighest,
         border = if (isHighTier) BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f)) else null
     ) {
@@ -372,6 +404,7 @@ fun TrackRowItem(
     onNotInterested: (() -> Unit)? = null
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
     var menuExpanded by remember { mutableStateOf(false) }
@@ -382,19 +415,21 @@ fun TrackRowItem(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(material.cardRadius))
             .clickable(onClick = onPlayClick)
             .testTag("track_item_${track.stableId.hashCode()}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(material.cardRadius),
         color = if (isCurrentTrack) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDarkSurface) 0.72f else 0.82f)
         },
         border = BorderStroke(
-            width = if (isCurrentTrack) 1.dp else 0.6.dp,
+            width = if (isCurrentTrack) 1.2.dp else material.borderWidth,
             color = if (isCurrentTrack) {
-                accents.goldAccent.copy(alpha = 0.75f)
+                accents.goldAccent.copy(alpha = 0.85f)
+            } else if (material.doubleBorder) {
+                accents.goldAccent.copy(alpha = 0.65f)
             } else if (isDarkSurface) {
                 Color.White.copy(alpha = 0.09f)
             } else {
@@ -402,6 +437,11 @@ fun TrackRowItem(
             }
         )
     ) {
+      Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .enbeesCardTexture(material, accents.goldAccent)
+      ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -412,13 +452,13 @@ fun TrackRowItem(
                 AlbumArtImage(
                     track = track,
                     modifier = Modifier.size(52.dp),
-                    cornerRadius = 12.dp
+                    cornerRadius = material.artworkRadius
                 )
                 if (isResolvingStream) {
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(material.artworkRadius))
                             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -432,7 +472,7 @@ fun TrackRowItem(
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(material.artworkRadius))
                             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -686,6 +726,21 @@ fun TrackRowItem(
                 }
             }
         }
+        if (material.doubleBorder) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(3.5.dp)
+                    .border(
+                        width = 0.75.dp,
+                        color = accents.goldAccent.copy(alpha = 0.40f),
+                        shape = RoundedCornerShape(
+                            (material.cardRadius.value - 3.5f).coerceAtLeast(2f).dp
+                        )
+                    )
+            )
+        }
+      }
     }
 }
 
@@ -701,6 +756,7 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
     val rawProgress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val progress by animateFloatAsState(targetValue = rawProgress, label = "mini_progress")
@@ -710,10 +766,10 @@ fun MiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(material.cardRadius))
             .clickable(onClick = onOpenNowPlaying)
             .testTag("mini_player_bar"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(material.cardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDarkSurface) 0.80f else 0.88f),
         border = BorderStroke(
             width = 0.85.dp,
@@ -721,7 +777,7 @@ fun MiniPlayerBar(
         ),
         tonalElevation = 4.dp
     ) {
-        Column {
+        Column(modifier = Modifier.enbeesCardTexture(material, accents.goldAccent)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -731,7 +787,7 @@ fun MiniPlayerBar(
                 AlbumArtImage(
                     track = track,
                     modifier = Modifier.size(44.dp),
-                    cornerRadius = 10.dp
+                    cornerRadius = material.artworkRadius
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

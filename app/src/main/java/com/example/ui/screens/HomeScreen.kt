@@ -77,7 +77,10 @@ import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.enbeesCardTexture
+import com.example.ui.theme.materialForTheme
 import com.example.viewmodel.LibraryFilterTab
 import com.example.viewmodel.LibrarySortOption
 import com.example.viewmodel.OnlinePlaylistUi
@@ -145,6 +148,9 @@ fun HomeScreen(
     onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
+    // Manuscript/plaque themes use squared controls; the rest keep pills.
+    val pillRadius = if (material.doubleBorder) 8.dp else 50.dp
     val strings = LocalAppStrings.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -214,10 +220,10 @@ fun HomeScreen(
             ) {
                 Surface(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(pillRadius))
                         .clickable(onClick = onOpenInsights)
                         .testTag("session_timer_pill"),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(pillRadius),
                     color = accents.hiResGoldBg,
                     border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
                 ) {
@@ -273,10 +279,10 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(pillRadius))
                     .clickable { onSetOnlineMode(false) }
                     .testTag("mode_local_library_button"),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(pillRadius),
                 color = if (!isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 0.75.dp,
@@ -307,10 +313,10 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(pillRadius))
                     .clickable { onSetOnlineMode(true) }
                     .testTag("mode_online_stream_button"),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(pillRadius),
                 color = if (isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 0.75.dp,
@@ -421,7 +427,7 @@ fun HomeScreen(
                         focusManager.clearFocus()
                     }
                 ),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(material.cardRadius),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accents.goldAccent,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -433,10 +439,10 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .height(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(material.cardRadius))
                     .clickable(onClick = onImportAudioFiles)
                     .testTag("import_audio_button"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(material.cardRadius),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.6f))
             ) {
@@ -487,6 +493,7 @@ fun HomeScreen(
                             onSelectTab(tab)
                         },
                         label = { Text(tabLabel) },
+                        shape = RoundedCornerShape(material.badgeRadius),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accents.goldAccent,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -507,6 +514,7 @@ fun HomeScreen(
                             )
                         },
                         label = { Text(strings.prioritizeHiRes) },
+                        shape = RoundedCornerShape(material.badgeRadius),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accents.hiResGoldBg,
                             selectedLabelColor = accents.goldSoft,
@@ -521,10 +529,10 @@ fun HomeScreen(
                 Surface(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(material.cardRadius))
                         .clickable { sortMenuExpanded = true }
                         .testTag("library_sort_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(material.cardRadius),
                     color = accents.hiResGoldBg,
                     border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
                 ) {
@@ -765,20 +773,26 @@ fun HomeScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(material.cardRadius))
                             .clickable { activeGroupFilter = selectedTab to entry.key },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(material.cardRadius),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(0.5.dp, accents.cardBorder)
+                        border = BorderStroke(
+                            material.borderWidth,
+                            if (material.doubleBorder) accents.goldAccent.copy(alpha = 0.65f)
+                            else accents.cardBorder
+                        )
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier
+                                .enbeesCardTexture(material, accents.goldAccent)
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(material.artworkRadius))
                                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                 contentAlignment = Alignment.Center
                             ) {

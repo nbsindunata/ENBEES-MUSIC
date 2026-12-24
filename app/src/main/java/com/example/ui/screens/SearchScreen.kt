@@ -92,7 +92,9 @@ import com.example.ui.components.PlatformAppIconBadge
 import com.example.ui.components.RemoteArtworkBox
 import com.example.ui.components.TrackRowItem
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
+import com.example.ui.theme.materialForTheme
 import com.example.viewmodel.OnlinePlaylistUi
 import com.example.viewmodel.OnlineSearchFilterOption
 
@@ -136,6 +138,7 @@ fun SearchScreen(
     onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -363,7 +366,7 @@ fun SearchScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 8.dp)
                     .testTag("online_search_suggestions_card"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(material.cardRadius),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f)),
                 tonalElevation = 4.dp
@@ -496,7 +499,7 @@ fun SearchScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 10.dp)
                     .testTag("resolving_stream_banner"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(material.cardRadius),
                 color = accents.hiResGoldBg,
                 border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.5f))
             ) {
@@ -852,6 +855,7 @@ fun SearchScreen(
 @Composable
 private fun OnlineSectionTitle(title: String) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     Row(
         modifier = Modifier.padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -878,10 +882,11 @@ private fun OnlineQuickPickRow(
     onClick: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(material.cardRadius))
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp)
             .testTag("online_quick_pick_${track.stableId}"),
@@ -930,12 +935,13 @@ private fun OnlineHeroCard(
     cardHeight: Dp = 320.dp
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape((material.cardRadius.value + 6f).dp))
             .clickable(onClick = onPlayClick)
             .testTag("online_home_hero_card")
     ) {
@@ -1059,15 +1065,16 @@ private fun OnlinePlaylistSuggestionCard(
     onSaveClick: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
 
     Surface(
         modifier = Modifier
             .width(158.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(material.cardRadius))
             .clickable(onClick = onClick)
             .testTag("online_playlist_card_${playlist.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(material.cardRadius),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.6.dp, accents.cardBorder)
     ) {
@@ -1164,6 +1171,7 @@ private fun OnlinePlaylistBottomSheetContent(
     onNotInterestedTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
 
     Column(
@@ -1222,7 +1230,7 @@ private fun OnlinePlaylistBottomSheetContent(
                 Button(
                     onClick = onPlayAll,
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(material.cardRadius),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("online_playlist_play_all")
@@ -1238,7 +1246,7 @@ private fun OnlinePlaylistBottomSheetContent(
             }
             OutlinedButton(
                 onClick = onSavePlaylist,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(material.cardRadius),
                 border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .weight(1f)
