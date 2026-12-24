@@ -35,7 +35,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Timer
@@ -323,7 +323,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Public,
+                        imageVector = Icons.Outlined.Home,
                         contentDescription = null,
                         tint = if (isOnlineMode) MaterialTheme.colorScheme.onPrimary else accents.goldAccent,
                         modifier = Modifier.size(17.dp)

@@ -213,6 +213,11 @@ data class AppStrings(
     val resetFilterAction: String = "Reset Filter",
     val noFilteredResultsHint: String = "No results match the selected filter.",
     val loadTrendingOnlineAction: String = "Load Trending Songs",
+    // Online home (discovery) merged with search
+    val onlineHomeTitle: String = "Online Home",
+    val onlineHomeSubtitle: String = "Featured, trending and playlists — tap search to find anything",
+    val onlineFeaturedLabel: String = "Featured",
+    val onlineQuickPicksLabel: String = "Quick picks",
     // Power & Data Saver + AI Optimizer
     val powerDataSectionTitle: String = "Battery & Data Optimization",
     val powerDataSaverTitle: String = "Power & Data Saver",

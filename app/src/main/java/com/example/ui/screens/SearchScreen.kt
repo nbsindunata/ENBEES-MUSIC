@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,7 +37,9 @@ import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,8 +59,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
@@ -68,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TrackEntity
 import com.example.ui.components.AlbumArtImage
@@ -131,71 +143,211 @@ fun SearchScreen(
         onSearch()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("online_search_input"),
-                placeholder = {
-                    Text(
-                        text = strings.onlineSearchPlaceholder,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = accents.goldAccent
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = strings.cancel)
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { dismissKeyboardAndSearch() }),
-                shape = RoundedCornerShape(50),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accents.goldAccent,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
+    // One surface, two states: the online home (discovery sections) is the
+    // resting state; tapping the search pill expands it in place into the
+    // search experience (field, suggestions, filters, results). Back or the
+    // back arrow collapses to the home and reloads trending.
+    var searchExpanded by rememberSaveable { mutableStateOf(query.isNotBlank()) }
+    val showOnlineHome = !searchExpanded
+    val searchFocusRequester = remember { FocusRequester() }
+    val collapseSearch = {
+        searchExpanded = false
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        if (query.isNotBlank()) {
+            onQueryChange("")
+            onLoadTrending()
+        }
+    }
+    BackHandler(enabled = searchExpanded) { collapseSearch() }
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
-            Button(
-                onClick = dismissKeyboardAndSearch,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (showOnlineHome) {
+            Column(
                 modifier = Modifier
-                    .height(52.dp)
-                    .testTag("online_search_submit_button")
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = strings.onlineSearchAction,
-                    color = MaterialTheme.colorScheme.onPrimary
+                    text = strings.onlineHomeTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                Text(
+                    text = strings.onlineHomeSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { searchExpanded = true }
+                        .testTag("online_search_pill_button"),
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, accents.cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Text(
+                            text = strings.onlineSearchPlaceholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .clickable { searchExpanded = true }
+                        .testTag("online_search_circle_button"),
+                    shape = CircleShape,
+                    color = accents.goldAccent,
+                    shadowElevation = 8.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = strings.onlineSearchAction,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = collapseSearch)
+                        .testTag("online_search_back_button"),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, accents.cardBorder)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = strings.cancel,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
+                        .testTag("online_search_input"),
+                    placeholder = {
+                        Text(
+                            text = strings.onlineSearchPlaceholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = accents.goldAccent
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = strings.cancel)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { dismissKeyboardAndSearch() }),
+                    shape = RoundedCornerShape(50),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accents.goldAccent,
+                        unfocusedBorderColor = accents.cardBorder,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    )
+                )
+                Surface(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = dismissKeyboardAndSearch)
+                        .testTag("online_search_submit_button"),
+                    shape = CircleShape,
+                    color = accents.goldAccent,
+                    shadowElevation = 8.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = strings.onlineSearchAction,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         AnimatedVisibility(
-            visible = suggestions.isNotEmpty() && !isSearching && query.isNotBlank()
+            visible = searchExpanded && suggestions.isNotEmpty() && !isSearching && query.isNotBlank()
         ) {
             Surface(
                 modifier = Modifier
@@ -256,7 +408,7 @@ fun SearchScreen(
             }
         }
 
-        if (hasUnfilteredResults && !isSearching) {
+        if (searchExpanded && hasUnfilteredResults && !isSearching) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -374,7 +526,7 @@ fun SearchScreen(
                 ) {
                     CircularProgressIndicator(color = accents.goldAccent)
                     Text(
-                        text = "Mencari lagu lintas platform...",
+                        text = if (showOnlineHome) "Menyiapkan beranda online..." else "Mencari lagu lintas platform...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -405,7 +557,7 @@ fun SearchScreen(
                         textAlign = TextAlign.Center
                     )
                     Button(
-                        onClick = onSearch,
+                        onClick = { if (showOnlineHome) onLoadTrending() else onSearch() },
                         colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                         modifier = Modifier.testTag("online_retry_button")
                     ) {
@@ -462,58 +614,57 @@ fun SearchScreen(
                 contentPadding = PaddingValues(bottom = 90.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Online home hero: the top trending track gets a full-bleed
-                // artwork banner with a pill Play button, followed by a
-                // horizontal card row — the discovery-first layout, while every
-                // existing action (download, favourite, playlist, details)
-                // stays available in the list below.
-                if (query.isBlank() && tracks.isNotEmpty()) {
-                    item(key = "online_home_hero") {
-                        val heroTrack = tracks.first()
-                        OnlineHeroCard(
-                            track = heroTrack,
-                            label = strings.onlineTrendingLabel,
-                            onPlayClick = {
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                                runCatching { onPlayTrack(heroTrack, tracks) }
-                            },
-                            onToggleFavorite = { onToggleFavorite(heroTrack) }
-                        )
-                    }
-                    if (tracks.size > 1) {
-                        item(key = "online_home_card_row") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = strings.onlineTrendingLabel,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "›",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = accents.goldAccent
+                // Online home sections (resting state): a Featured carousel
+                // with the next card peeking, Quick picks in compact rows,
+                // then playlists and the full trending list below, where
+                // every existing action stays available.
+                if (showOnlineHome && tracks.isNotEmpty()) {
+                    item(key = "online_home_featured") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OnlineSectionTitle(title = strings.onlineFeaturedLabel)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(tracks.take(5), key = { "featured_${it.stableId}" }) { track ->
+                                    OnlineHeroCard(
+                                        track = track,
+                                        label = strings.onlineFeaturedLabel,
+                                        modifier = Modifier.width(292.dp),
+                                        cardHeight = 340.dp,
+                                        onPlayClick = {
+                                            runCatching { onPlayTrack(track, tracks) }
+                                        },
+                                        onToggleFavorite = { onToggleFavorite(track) }
                                     )
                                 }
+                            }
+                        }
+                    }
+                    if (tracks.size > 5) {
+                        item(key = "online_home_quick_picks") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OnlineSectionTitle(title = strings.onlineQuickPicksLabel)
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
-                                    items(tracks.drop(1).take(12), key = { "card_${it.stableId}" }) { track ->
-                                        OnlineTrackCard(
-                                            track = track,
-                                            onClick = {
-                                                keyboardController?.hide()
-                                                focusManager.clearFocus()
-                                                runCatching { onPlayTrack(track, tracks) }
+                                    items(
+                                        tracks.drop(5).take(16).chunked(4),
+                                        key = { chunk -> "quick_${chunk.first().stableId}" }
+                                    ) { chunk ->
+                                        Column(modifier = Modifier.width(296.dp)) {
+                                            chunk.forEach { track ->
+                                                OnlineQuickPickRow(
+                                                    track = track,
+                                                    isCurrentTrack = track.stableId == currentTrackUri ||
+                                                        track.uriString == currentTrackUri,
+                                                    onClick = {
+                                                        runCatching { onPlayTrack(track, tracks) }
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -542,8 +693,14 @@ fun SearchScreen(
                                 )
                                 Text(
                                     text = strings.onlinePlaylistSuggestions,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = accents.goldSoft
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "›",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = accents.goldAccent
                                 )
                             }
 
@@ -579,14 +736,15 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (query.isBlank()) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accents.goldSoft,
+                                text = if (showOnlineHome) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (query.isBlank()) {
+                            if (showOnlineHome) {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(50),
                                     color = accents.hiResGoldBg,
                                     border = BorderStroke(0.6.dp, accents.goldAccent.copy(alpha = 0.55f))
                                 ) {
@@ -673,19 +831,91 @@ fun SearchScreen(
 
 
 @Composable
+private fun OnlineSectionTitle(title: String) {
+    val accents = LocalEnbeesAccents.current
+    Row(
+        modifier = Modifier.padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.titleMedium,
+            color = accents.goldAccent
+        )
+    }
+}
+
+@Composable
+private fun OnlineQuickPickRow(
+    track: TrackEntity,
+    isCurrentTrack: Boolean,
+    onClick: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp)
+            .testTag("online_quick_pick_${track.stableId}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AlbumArtImage(
+            track = track,
+            modifier = Modifier.size(52.dp),
+            cornerRadius = 12.dp,
+            artSizePx = 180
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.displayTitle(),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isCurrentTrack) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.displayArtist(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = accents.goldAccent,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
 private fun OnlineHeroCard(
     track: TrackEntity,
     label: String,
     onPlayClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+    cardHeight: Dp = 320.dp
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(320.dp)
+            .height(cardHeight)
             .clip(RoundedCornerShape(28.dp))
             .clickable(onClick = onPlayClick)
             .testTag("online_home_hero_card")
@@ -789,50 +1019,6 @@ private fun OnlineHeroCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun OnlineTrackCard(
-    track: TrackEntity,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(138.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .testTag("online_home_card_${track.stableId}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        AlbumArtImage(
-            track = track,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(138.dp),
-            cornerRadius = 20.dp,
-            artSizePx = 360
-        )
-        Column(
-            modifier = Modifier.padding(horizontal = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = track.displayTitle(),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = track.displayArtist(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
