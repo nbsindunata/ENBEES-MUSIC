@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.local.TrackEntity
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.displayArtist
@@ -166,6 +168,10 @@ fun SearchScreen(
             keyboardController?.show()
         }
     }
+    val onlineListState = rememberLazyListState()
+    LaunchedEffect(searchExpanded) {
+        onlineListState.scrollToItem(0)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (showOnlineHome) {
@@ -173,19 +179,21 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 4.dp, bottom = 12.dp),
+                    .padding(top = 2.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = strings.onlineHomeTitle,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp, lineHeight = 30.sp),
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = strings.onlineHomeSubtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(
@@ -408,7 +416,7 @@ fun SearchScreen(
             }
         }
 
-        if (searchExpanded && hasUnfilteredResults && !isSearching) {
+        if (searchExpanded && query.isNotBlank() && hasUnfilteredResults && !isSearching) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -609,7 +617,14 @@ fun SearchScreen(
                 }
             }
         } else {
+            val featuredTracks = tracks
+                .filter { it.filePath.startsWith("http", ignoreCase = true) }
+                .ifEmpty { tracks }
+                .take(5)
+            val featuredIds = featuredTracks.map { it.stableId }.toSet()
+            val quickPickTracks = tracks.filterNot { it.stableId in featuredIds }
             LazyColumn(
+                state = onlineListState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 90.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -626,7 +641,7 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(tracks.take(5), key = { "featured_${it.stableId}" }) { track ->
+                                items(featuredTracks, key = { "featured_${it.stableId}" }) { track ->
                                     OnlineHeroCard(
                                         track = track,
                                         label = strings.onlineFeaturedLabel,
@@ -641,7 +656,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (tracks.size > 5) {
+                    if (quickPickTracks.isNotEmpty()) {
                         item(key = "online_home_quick_picks") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OnlineSectionTitle(title = strings.onlineQuickPicksLabel)
@@ -650,10 +665,10 @@ fun SearchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
                                     items(
-                                        tracks.drop(5).take(16).chunked(4),
+                                        quickPickTracks.take(16).chunked(4),
                                         key = { chunk -> "quick_${chunk.first().stableId}" }
                                     ) { chunk ->
-                                        Column(modifier = Modifier.width(296.dp)) {
+                                        Column(modifier = Modifier.fillParentMaxWidth(0.94f)) {
                                             chunk.forEach { track ->
                                                 OnlineQuickPickRow(
                                                     track = track,
@@ -736,13 +751,13 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (showOnlineHome) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
+                                text = if (showOnlineHome || query.isBlank()) strings.onlineTrendingLabel else strings.onlineTracksResultsLabel,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (showOnlineHome) {
+                            if (showOnlineHome || query.isBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = accents.hiResGoldBg,
@@ -840,13 +855,13 @@ private fun OnlineSectionTitle(title: String) {
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = "›",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
             color = accents.goldAccent
         )
     }
@@ -939,6 +954,22 @@ private fun OnlineHeroCard(
                     )
                 )
         )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(16.dp),
+            shape = RoundedCornerShape(50),
+            color = Color.Black.copy(alpha = 0.45f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f))
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -947,14 +978,8 @@ private fun OnlineHeroCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = accents.goldSoft
-            )
-            Text(
                 text = track.displayTitle(),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 28.sp, lineHeight = 32.sp),
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
                 maxLines = 2,

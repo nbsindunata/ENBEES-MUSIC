@@ -3,7 +3,7 @@ package com.example.ui.i18n
 fun indonesianStrings(): AppStrings = AppStrings(
     appName = "Enbees Music",
     navLibrary = "Pustaka",
-    navPlaylists = "Playlist & Stats",
+    navPlaylists = "Playlist",
     navEqualizer = "Equalizer",
     navInsights = "Statistik",
     navSettings = "Pengaturan",
@@ -249,7 +249,7 @@ fun indonesianStrings(): AppStrings = AppStrings(
 fun englishStrings(): AppStrings = AppStrings(
     appName = "Enbees Music",
     navLibrary = "Library",
-    navPlaylists = "Playlists & Stats",
+    navPlaylists = "Playlists",
     navEqualizer = "Equalizer",
     navInsights = "Insights",
     navSettings = "Settings",

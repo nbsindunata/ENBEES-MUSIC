@@ -435,7 +435,7 @@ fun EnbeesApp(
                                             val selected = currentRoute == item.route
                                             Column(
                                                 modifier = Modifier
-                                                    .weight(1f)
+                                                    .weight(if (selected) 1.35f else 1f)
                                                     .height(56.dp)
                                                     .clip(RoundedCornerShape(26.dp))
                                                     .background(
