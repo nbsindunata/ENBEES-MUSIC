@@ -66,6 +66,10 @@ class UsbDirectAudioSink(
         return delegate.getFormatOffloadSupport(format)
     }
 
+    override fun getAudioTrackBufferSizeUs(): Long {
+        return delegate.audioTrackBufferSizeUs
+    }
+
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         if (!usingUserSpace || !userSpaceDriver.isOpen) {
             return delegate.getCurrentPositionUs(sourceEnded)

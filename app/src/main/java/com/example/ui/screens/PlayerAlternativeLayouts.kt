@@ -2,7 +2,11 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.audiofx.Visualizer
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -17,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +33,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,7 +47,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -49,8 +61,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,14 +94,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -94,6 +116,8 @@ import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLine
 import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricWord
+import com.example.player.AudioEngineBridge
 import com.example.player.AudioOutputState
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.LocalTrackArtworkLoader
@@ -105,9 +129,15 @@ import com.example.viewmodel.PlaybackShuffleMode
 import com.example.viewmodel.PlayerUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Layout #2: Modern Cover — large rounded album cover, editorial metadata row,
@@ -404,12 +434,561 @@ fun CenteredVinylPlayerLayout(
     }
 }
 
+// ---------- Curved Poster constants, read-only FFT tap & expressive lyrics helpers ----------
+
+const val POSTER_RIM_REST_DP = 4.2f
+const val POSTER_RIM_EXPAND_DP = 2.8f
+const val POSTER_RIM_TOUCH_TOLERANCE_DP = 30f
+const val POSTER_RIM_VISUALIZER_OFFSET_DP = 6.5f
+const val POSTER_ENTER_LEAD_MS = 420L
+const val POSTER_GAP_EXIT_DELAY_MS = 650L
+const val POSTER_INTERLUDE_THRESHOLD_MS = 4000L
+
+enum class LyricAlignment { Start, End }
+
+data class PosterLyricEntry(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val words: List<LyricWord>,
+    val subText: String? = null,
+    val isBackground: Boolean = false,
+    val alignment: LyricAlignment = LyricAlignment.Start
+)
+
+data class LyricsStyleSpec(
+    val continuousGlowAlpha: Float,
+    val heldGlowAlpha: Float,
+    val rise: Boolean,
+    val riseDp: Float,
+    val wordPopScale: Float,
+    val feather: Boolean,
+    val shimmer: Boolean
+)
+
+enum class LyricsStyle(private val baseSpec: LyricsStyleSpec) {
+    MOTION(
+        LyricsStyleSpec(
+            continuousGlowAlpha = 0.52f,
+            heldGlowAlpha = 0.84f,
+            rise = true,
+            riseDp = 2.6f,
+            wordPopScale = 1.0f,
+            feather = true,
+            shimmer = false
+        )
+    ),
+    LIFT(
+        LyricsStyleSpec(
+            continuousGlowAlpha = 0f,
+            heldGlowAlpha = 0f,
+            rise = true,
+            riseDp = 6.0f,
+            wordPopScale = 1.06f,
+            feather = false,
+            shimmer = false
+        )
+    ),
+    WAVE(
+        LyricsStyleSpec(
+            continuousGlowAlpha = 0.18f,
+            heldGlowAlpha = 0.30f,
+            rise = false,
+            riseDp = 0f,
+            wordPopScale = 1.0f,
+            feather = true,
+            shimmer = true
+        )
+    ),
+    PLAIN(
+        LyricsStyleSpec(
+            continuousGlowAlpha = 0f,
+            heldGlowAlpha = 0f,
+            rise = false,
+            riseDp = 0f,
+            wordPopScale = 1.0f,
+            feather = false,
+            shimmer = false
+        )
+    );
+
+    fun spec(isStrip: Boolean = false): LyricsStyleSpec {
+        if (!isStrip) return baseSpec
+        return baseSpec.copy(
+            continuousGlowAlpha = baseSpec.continuousGlowAlpha * 0.55f,
+            heldGlowAlpha = baseSpec.heldGlowAlpha * 0.55f,
+            riseDp = baseSpec.riseDp * 0.5f,
+            wordPopScale = 1f + (baseSpec.wordPopScale - 1f) * 0.5f
+        )
+    }
+}
+
 /**
- * Layout #4: Curved Poster — upper edge-to-edge artwork clipped along a sweeping concave diagonal wave,
- * custom curved Canvas seekbar tracing the artwork wave, warm atmospheric backdrop,
- * large bold synced lyrics + next line, vertical 6-button right rail, and bottom deck.
+ * Read-only FFT spectrum tap attached to Android's Visualizer session strictly when the Poster UI
+ * is in the foreground (or auto-sync explicitly needs audio energy). Never modifies audio samples,
+ * keeping DSP bypass and Bit-Perfect USB output completely untouched.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+class PosterSpectrumTap(private val binCount: Int = 24) {
+    @Volatile var active: Boolean = false
+    @Volatile var uiForeground: Boolean = false
+    @Volatile var autoSyncActive: Boolean = false
+    @Volatile var audible: Boolean = false
+
+    val observing: Boolean
+        get() = (active && uiForeground) || autoSyncActive
+
+    private val lock = Any()
+    private var spectrum = FloatArray(binCount)
+    private var visualizer: Visualizer? = null
+    private var attachedSessionId: Int = -1
+
+    fun attachIfObserving(audioSessionId: Int) {
+        if (!observing || audioSessionId <= 0) {
+            release()
+            return
+        }
+        synchronized(lock) {
+            if (visualizer != null && attachedSessionId == audioSessionId) {
+                runCatching { visualizer?.enabled = true }
+                return
+            }
+            releaseLocked()
+            runCatching {
+                val viz = Visualizer(audioSessionId).apply {
+                    captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(128)
+                    setDataCaptureListener(
+                        object : Visualizer.OnDataCaptureListener {
+                            override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
+                            override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                                if (!observing || fft == null || fft.size < 4) return
+                                val out = FloatArray(binCount)
+                                val halfBins = (fft.size / 2).coerceAtLeast(1)
+                                for (i in 0 until binCount) {
+                                    val src = ((i + 1) * halfBins / (binCount + 1)).coerceIn(1, halfBins - 1)
+                                    val re = fft[src * 2].toFloat()
+                                    val im = fft[src * 2 + 1].toFloat()
+                                    val mag = sqrt(re * re + im * im) / 96f
+                                    out[i] = mag.coerceIn(0f, 1f)
+                                }
+                                spectrum = out
+                                audible = out.any { it > 0.03f }
+                            }
+                        },
+                        (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000),
+                        false,
+                        true
+                    )
+                    enabled = true
+                }
+                visualizer = viz
+                attachedSessionId = audioSessionId
+            }
+        }
+    }
+
+    fun read(): FloatArray {
+        if (!observing) return FloatArray(binCount)
+        return spectrum.copyOf()
+    }
+
+    fun readBass(): Float {
+        if (!observing) return 0f
+        val snap = spectrum
+        var sum = 0f
+        val end = minOf(4, snap.lastIndex)
+        for (i in 0..end) sum += snap[i]
+        return if (end >= 0) (sum / (end + 1)).coerceIn(0f, 1f) else 0f
+    }
+
+    /**
+     * Energy across FFT bands 5..16 (~300 Hz–3.4 kHz vocal presence range).
+     */
+    fun readVocalEnergy(): Float {
+        if (!observing) return 0f
+        val snap = spectrum
+        if (snap.size <= 5) return 0f
+        val end = minOf(16, snap.lastIndex)
+        var sum = 0f
+        var count = 0
+        for (i in 5..end) {
+            sum += snap[i]
+            count++
+        }
+        return if (count > 0) (sum / count).coerceIn(0f, 1f) else 0f
+    }
+
+    fun release() {
+        synchronized(lock) { releaseLocked() }
+    }
+
+    private fun releaseLocked() {
+        runCatching {
+            visualizer?.enabled = false
+            visualizer?.release()
+        }
+        visualizer = null
+        attachedSessionId = -1
+        audible = false
+        spectrum = FloatArray(binCount)
+    }
+}
+
+fun posterMaxBaseSp(widthDp: Float, heightDp: Float, landscape: Boolean): Float {
+    val safeW = widthDp.coerceAtLeast(1f)
+    val safeH = heightDp.coerceAtLeast(1f)
+    val computed = if (landscape) {
+        minOf(safeH * 0.38f, safeW * 0.16f)
+    } else {
+        minOf(safeH * 0.44f, safeW * 0.24f)
+    }
+    return computed.coerceIn(14f, 116f)
+}
+
+fun binarySearchMaxFit(
+    minValue: Float,
+    maxValue: Float,
+    iterations: Int = 8,
+    fits: (Float) -> Boolean
+): Float {
+    if (fits(maxValue)) return maxValue
+    var lo = minValue
+    var hi = maxValue
+    repeat(iterations.coerceAtLeast(1)) {
+        val mid = (lo + hi) * 0.5f
+        if (fits(mid)) lo = mid else hi = mid
+    }
+    return lo
+}
+
+fun posterWordScales(words: List<String>): List<Float> {
+    if (words.size <= 1) return List(words.size) { 1.0f }
+    val heroIndex = words
+        .withIndex()
+        .filter { it.value.count { ch -> ch.isLetterOrDigit() } >= 3 }
+        .minByOrNull { it.value.count { ch -> ch.isLetterOrDigit() } }
+        ?.index
+    return words.mapIndexed { idx, raw ->
+        val letterCount = raw.count { it.isLetterOrDigit() }
+        when {
+            idx == heroIndex -> 1.55f
+            letterCount >= 10 -> 0.74f
+            else -> 1.0f
+        }
+    }
+}
+
+fun balancedPosterWrap(
+    wordWidths: List<Float>,
+    space: Float,
+    fitWidth: Float
+): List<IntRange> {
+    val n = wordWidths.size
+    if (n == 0) return emptyList()
+    if (n == 1) return listOf(0..0)
+
+    fun lineWidth(from: Int, toInclusive: Int): Float {
+        var total = 0f
+        for (i in from..toInclusive) {
+            total += wordWidths[i]
+            if (i > from) total += space
+        }
+        return total
+    }
+
+    if (lineWidth(0, n - 1) <= fitWidth) {
+        return listOf(0 until n)
+    }
+
+    val dpCost = FloatArray(n + 1) { Float.POSITIVE_INFINITY }
+    val dpBreak = IntArray(n + 1) { n }
+    dpCost[n] = 0f
+
+    for (i in n - 1 downTo 0) {
+        var w = 0f
+        for (j in i until n) {
+            w += wordWidths[j] + if (j > i) space else 0f
+            if (j > i && w > fitWidth) break
+            val slack = (fitWidth - w).coerceAtLeast(0f)
+            val wordCount = j - i + 1
+            val isLastLine = j == n - 1
+            val orphanPenalty = if (isLastLine && wordCount == 1 && n >= 3) {
+                fitWidth * fitWidth * 2.5f
+            } else {
+                0f
+            }
+            val linePenalty = (slack * slack) + orphanPenalty
+            val total = linePenalty + dpCost[j + 1]
+            if (total < dpCost[i]) {
+                dpCost[i] = total
+                dpBreak[i] = j + 1
+            }
+        }
+    }
+
+    val result = mutableListOf<IntRange>()
+    var cur = 0
+    while (cur < n) {
+        val next = dpBreak[cur].coerceAtLeast(cur + 1)
+        result += cur until next
+        cur = next
+    }
+    return result
+}
+
+private fun isCjkChar(ch: Char): Boolean {
+    val code = ch.code
+    return code in 0x4E00..0x9FFF ||
+        code in 0x3400..0x4DBF ||
+        code in 0x3040..0x30FF ||
+        code in 0x31F0..0x31FF
+}
+
+private fun isJoinedScriptChar(ch: Char): Boolean {
+    val code = ch.code
+    return code in 0x0600..0x06FF || // Arabic
+        code in 0x0750..0x077F ||
+        code in 0x08A0..0x08FF ||
+        code in 0x0900..0x097F || // Devanagari
+        code in 0x0E00..0x0E7F || // Thai
+        isCjkChar(ch)
+}
+
+fun posterSplitsIntoLetters(word: String): Boolean {
+    if (word.isEmpty()) return false
+    return word.none(::isJoinedScriptChar)
+}
+
+fun posterSungLength(text: String): Float {
+    var total = 0f
+    for (ch in text) {
+        total += when {
+            ch.isWhitespace() -> 0.25f
+            isCjkChar(ch) -> 1.65f
+            ch.isLetterOrDigit() -> 1.0f
+            else -> 0.4f
+        }
+    }
+    return total.coerceAtLeast(0.5f)
+}
+
+fun posterTimedWords(line: LrcLine, nextStartMs: Long?): List<LyricWord> {
+    if (line.words.isNotEmpty()) return line.words
+    val rawText = line.text
+    if (rawText.isBlank()) return emptyList()
+
+    val start = line.timeMs.coerceAtLeast(0L)
+    val end = (line.endTimeMs ?: nextStartMs?.let {
+        start + ((it - start) * 0.90f).toLong().coerceAtLeast(400L)
+    } ?: (start + (posterSungLength(rawText) * 160f).toLong().coerceIn(900L, 6_000L)))
+        .coerceAtLeast(start + 120L)
+
+    val segments = mutableListOf<String>()
+    val lines = rawText.split("\n")
+    lines.forEachIndexed { lineIdx, part ->
+        val trimmed = part.trim()
+        if (trimmed.isNotEmpty()) {
+            val hasSpaces = trimmed.any { it.isWhitespace() }
+            if (hasSpaces) {
+                val spaceTokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                spaceTokens.forEachIndexed { tokIdx, tok ->
+                    val suffix = if (tokIdx < spaceTokens.lastIndex) " " else ""
+                    segments += tok + suffix
+                }
+            } else if (trimmed.any(::isCjkChar) && trimmed.length > 2) {
+                // Split CJK runs while keeping trailing punctuation attached
+                val buf = StringBuilder()
+                trimmed.forEach { ch ->
+                    if (isCjkChar(ch) && buf.isNotEmpty()) {
+                        segments += buf.toString()
+                        buf.clear()
+                    }
+                    buf.append(ch)
+                }
+                if (buf.isNotEmpty()) segments += buf.toString()
+            } else {
+                segments += trimmed
+            }
+        }
+        if (lineIdx < lines.lastIndex) {
+            if (segments.isNotEmpty()) {
+                segments[segments.lastIndex] = segments.last() + "\n"
+            } else {
+                segments += "\n"
+            }
+        }
+    }
+
+    if (segments.isEmpty()) return emptyList()
+    val weights = segments.map { posterSungLength(it) }
+    val weightSum = weights.sum().coerceAtLeast(1f)
+    val totalSpan = (end - start).coerceAtLeast(segments.size * 40L)
+    var cursor = start
+    return segments.mapIndexed { idx, seg ->
+        val slice = if (idx == segments.lastIndex) {
+            (end - cursor).coerceAtLeast(40L)
+        } else {
+            ((totalSpan * (weights[idx] / weightSum)).toLong()).coerceAtLeast(40L)
+        }
+        val wEnd = (cursor + slice).coerceAtLeast(cursor + 40L)
+        LyricWord(startMs = cursor, endMs = wEnd, text = seg).also {
+            cursor = wEnd
+        }
+    }
+}
+
+fun resolveLyricsLines(
+    primary: List<LrcLine>,
+    activeSecondary: Map<Int, String>?,
+    swap: Boolean
+): Pair<List<LrcLine>, Map<Int, String>> {
+    val cleanSecondary = activeSecondary.orEmpty().filterValues { it.isNotBlank() }
+    if (!swap || cleanSecondary.isEmpty()) {
+        return primary to cleanSecondary
+    }
+    val swappedPrimary = primary.mapIndexed { idx, line ->
+        val sec = cleanSecondary[idx]
+        if (!sec.isNullOrBlank()) line.copy(text = sec, words = emptyList()) else line
+    }
+    val swappedSecondary = buildMap {
+        primary.forEachIndexed { idx, line ->
+            if (!cleanSecondary[idx].isNullOrBlank()) {
+                put(idx, line.text)
+            }
+        }
+    }
+    return swappedPrimary to swappedSecondary
+}
+
+fun posterPrepareLines(
+    lines: List<LrcLine>,
+    secondaryMap: Map<Int, String> = emptyMap(),
+    backgroundMap: Map<Int, LrcLine> = emptyMap()
+): List<PosterLyricEntry> {
+    val out = mutableListOf<PosterLyricEntry>()
+    lines.forEachIndexed { idx, line ->
+        val nextStart = lines.getOrNull(idx + 1)?.timeMs
+        val fallbackEnd = line.endTimeMs
+            ?: nextStart?.let { maxOf(line.timeMs + 600L, it - 120L) }
+            ?: (line.timeMs + 3_500L)
+        out += PosterLyricEntry(
+            text = line.text,
+            startMs = line.timeMs,
+            endMs = fallbackEnd,
+            words = posterTimedWords(line, nextStart),
+            subText = secondaryMap[idx]?.takeIf { it.isNotBlank() },
+            isBackground = false,
+            alignment = LyricAlignment.Start
+        )
+        backgroundMap[idx]?.let { bg ->
+            val bgEnd = bg.endTimeMs ?: fallbackEnd
+            out += PosterLyricEntry(
+                text = bg.text,
+                startMs = bg.timeMs,
+                endMs = bgEnd.coerceAtLeast(bg.timeMs + 300L),
+                words = posterTimedWords(bg, bgEnd),
+                subText = null,
+                isBackground = true,
+                alignment = LyricAlignment.End
+            )
+        }
+    }
+    return out.sortedBy { it.startMs }
+}
+
+fun posterOverlapsOf(
+    entries: List<PosterLyricEntry>,
+    positionMs: Long
+): List<PosterLyricEntry> {
+    if (entries.isEmpty()) return emptyList()
+    val leadPos = positionMs + POSTER_ENTER_LEAD_MS
+
+    val active = mutableListOf<PosterLyricEntry>()
+    entries.forEachIndexed { idx, entry ->
+        val isLast = idx == entries.lastIndex
+        val nextEntry = entries.getOrNull(idx + 1)
+        val hasLongGapAfter = nextEntry != null && (nextEntry.startMs - entry.endMs) >= 1_500L
+        val keepUntil = when {
+            isLast -> Long.MAX_VALUE
+            hasLongGapAfter -> entry.endMs + POSTER_GAP_EXIT_DELAY_MS
+            else -> entry.endMs + 150L
+        }
+        if (leadPos >= entry.startMs && positionMs <= keepUntil) {
+            active += entry
+        }
+    }
+    if (active.size <= 1) return active
+
+    // Ignore sequential lines or brief (~200ms) same-voice tails; stack only true overlaps / backing vocals.
+    val latest = active.maxByOrNull { it.startMs } ?: return active
+    return active.filter { candidate ->
+        if (candidate === latest) return@filter true
+        val overlapMs = candidate.endMs - latest.startMs
+        val isDifferentVoice = candidate.isBackground != latest.isBackground ||
+            candidate.alignment != latest.alignment
+        isDifferentVoice && overlapMs > 200L
+    }
+}
+
+fun posterStackFitScale(overlapCount: Int): Float = when {
+    overlapCount <= 1 -> 1.0f
+    overlapCount == 2 -> 0.78f
+    else -> 0.64f
+}
+
+fun posterSideOf(
+    entry: PosterLyricEntry,
+    duet: Boolean,
+    rtl: Boolean
+): LyricAlignment {
+    if (!duet) return if (rtl) LyricAlignment.End else LyricAlignment.Start
+    val base = entry.alignment
+    return if (!rtl) base else if (base == LyricAlignment.Start) LyricAlignment.End else LyricAlignment.Start
+}
+
+private data class BezierProjection(
+    val t: Float,
+    val point: Offset,
+    val distancePx: Float
+)
+
+private fun evalQuadBezier(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
+    val u = 1f - t
+    return Offset(
+        x = u * u * p0.x + 2f * u * t * p1.x + t * t * p2.x,
+        y = u * u * p0.y + 2f * u * t * p1.y + t * t * p2.y
+    )
+}
+
+private fun quadBezierTangentDeg(p0: Offset, p1: Offset, p2: Offset, t: Float): Float {
+    val dx = 2f * (1f - t) * (p1.x - p0.x) + 2f * t * (p2.x - p1.x)
+    val dy = 2f * (1f - t) * (p1.y - p0.y) + 2f * t * (p2.y - p1.y)
+    return (atan2(dy, dx) * (180.0 / PI)).toFloat()
+}
+
+private fun projectOntoQuadBezier(p0: Offset, p1: Offset, p2: Offset, touch: Offset, samples: Int = 56): BezierProjection {
+    var bestT = 0f
+    var bestPt = p0
+    var bestDist = Float.MAX_VALUE
+    for (i in 0..samples) {
+        val t = i.toFloat() / samples.toFloat()
+        val pt = evalQuadBezier(p0, p1, p2, t)
+        val d = hypot(pt.x - touch.x, pt.y - touch.y)
+        if (d < bestDist) {
+            bestDist = d
+            bestT = t
+            bestPt = pt
+        }
+    }
+    return BezierProjection(bestT, bestPt, bestDist)
+}
+
+/**
+ * Layout #4: Curved Poster — full-bleed top artwork clipped to a sweeping concave curve,
+ * cached AndroidX Palette 4-orb mesh gradient backdrop, curved rim seekbar (4.2dp rest /
+ * 7.0dp expanded / 30dp curve projection touch) with read-only spectrum rim visualizer,
+ * expressive kinetic lyrics + 6-button frosted rail, metadata, and full bottom footer deck.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FullPosterPlayerLayout(
     track: TrackEntity,
@@ -441,10 +1020,55 @@ fun FullPosterPlayerLayout(
     onVolumeChange: (Float) -> Unit,
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit,
-    onOpenLayoutPicker: () -> Unit = {}
+    onOpenLayoutPicker: () -> Unit = {},
+    onSwapLyrics: (() -> Unit)? = null,
+    lyricsStyle: LyricsStyle = LyricsStyle.MOTION
 ) {
-    val activeIndex = remember(parsedSynced, positionMs) {
-        LrcParser.findActiveLineIndex(parsedSynced, positionMs)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var uiForeground by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            uiForeground = event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val audioSessionId by AudioEngineBridge.audioSessionId.collectAsState()
+    val spectrumTap = remember { PosterSpectrumTap(binCount = 24) }
+    var spectrumBars by remember { mutableStateOf(FloatArray(24)) }
+    val isBitPerfectActive = LocalPlayerBitPerfectActive.current
+    val badgeInfo = LocalPlayerQualityBadgeInfo.current
+
+    LaunchedEffect(playbackState.isPlaying, uiForeground, audioSessionId, isBitPerfectActive) {
+        spectrumTap.active = playbackState.isPlaying && !isBitPerfectActive
+        spectrumTap.uiForeground = uiForeground
+        if (spectrumTap.observing) {
+            spectrumTap.attachIfObserving(audioSessionId)
+            while (isActive && spectrumTap.observing) {
+                spectrumBars = spectrumTap.read()
+                delay(42L)
+            }
+        } else {
+            spectrumTap.release()
+            spectrumBars = FloatArray(24)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { spectrumTap.release() }
+    }
+
+    var localSwapSecondary by remember(track.uriString) { mutableStateOf(false) }
+    val effectiveSwap = showTranslatedLyrics || localSwapSecondary
+    val hasSecondaryLyrics = remember(translatedLyricsLines) {
+        translatedLyricsLines.values.any { it.isNotBlank() }
+    }
+
+    val (resolvedPrimary, resolvedSecondary) = remember(parsedSynced, translatedLyricsLines, effectiveSwap) {
+        resolveLyricsLines(parsedSynced, translatedLyricsLines, effectiveSwap && hasSecondaryLyrics)
+    }
+    val preparedEntries = remember(resolvedPrimary, resolvedSecondary) {
+        posterPrepareLines(resolvedPrimary, resolvedSecondary)
     }
     val plainLines = remember(lyrics?.plainLyrics) {
         lyrics?.plainLyrics.orEmpty()
@@ -452,31 +1076,33 @@ fun FullPosterPlayerLayout(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
     }
-    val currentLyricText = remember(parsedSynced, activeIndex, plainLines, fallbackLyricHint) {
-        when {
-            parsedSynced.isNotEmpty() -> {
-                val idx = if (activeIndex >= 0) activeIndex else 0
-                parsedSynced.getOrNull(idx)?.text.orEmpty()
-            }
-            plainLines.isNotEmpty() -> plainLines.first()
-            else -> fallbackLyricHint
-        }
+    val showOpeningInterlude = remember(preparedEntries, positionMs) {
+        val first = preparedEntries.firstOrNull() ?: return@remember false
+        first.startMs >= POSTER_INTERLUDE_THRESHOLD_MS && positionMs < (first.startMs - POSTER_ENTER_LEAD_MS)
     }
-    val nextLyricText = remember(parsedSynced, activeIndex, plainLines) {
+    val activeEntries = remember(preparedEntries, positionMs) {
+        posterOverlapsOf(preparedEntries, positionMs)
+    }
+    val currentEntry = activeEntries.lastOrNull()
+    val nextEntryText = remember(preparedEntries, currentEntry, plainLines) {
         when {
-            parsedSynced.isNotEmpty() -> {
-                val nextIdx = if (activeIndex >= 0) activeIndex + 1 else 1
-                parsedSynced.getOrNull(nextIdx)?.text.orEmpty()
+            preparedEntries.isNotEmpty() -> {
+                val idx = if (currentEntry != null) preparedEntries.indexOf(currentEntry) else -1
+                preparedEntries.getOrNull(idx + 1)?.text.orEmpty()
             }
             plainLines.size > 1 -> plainLines[1]
             else -> ""
         }
     }
+    val meshPalette = rememberPosterMeshPalette(track)
+    val styleSpec = remember(lyricsStyle) { lyricsStyle.spec(isStrip = false) }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    val waveY0Frac = 0.385f
-    val waveY1Frac = 0.352f
-    val waveY2Frac = 0.252f
-    val artContainerFrac = 0.415f
+    // Slightly lowered sweeping concave curve from left (lower) to right (higher)
+    val waveY0Frac = 0.405f
+    val waveY1Frac = 0.372f
+    val waveY2Frac = 0.285f
+    val artContainerFrac = 0.435f
 
     val artworkWaveClipShape = remember {
         GenericShape { size, _ ->
@@ -491,42 +1117,66 @@ fun FullPosterPlayerLayout(
         }
     }
 
+    var isScrubbingRim by remember { mutableStateOf(false) }
+    val rimThicknessDp by animateDpAsState(
+        targetValue = if (isScrubbingRim) {
+            (POSTER_RIM_REST_DP + POSTER_RIM_EXPAND_DP).dp
+        } else {
+            POSTER_RIM_REST_DP.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "poster_rim_thickness"
+    )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to palette.topBg,
-                        0.45f to palette.midBg,
-                        0.85f to palette.bottomBg,
-                        1.0f to Color(0xFF0E0C08)
-                    )
-                )
-            )
+            .background(meshPalette.baseColor)
     ) {
         val density = LocalDensity.current
         val fullWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val fullHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val seekGapPx = with(density) { 6.dp.toPx() }
+        val rimGapPx = with(density) { 4.dp.toPx() }
+        val touchTolerancePx = with(density) { POSTER_RIM_TOUCH_TOLERANCE_DP.dp.toPx() }
+        val visualizerOffsetPx = with(density) { POSTER_RIM_VISUALIZER_OFFSET_DP.dp.toPx() }
 
-        // Warm ambient radial highlight matching artwork palette
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
+        // 4 wide radial mesh gradient orbs (radius = 0.95 * screenWidth, alpha 210 -> 0) + vertical dark scrim
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.width * 0.95f
+            val anchors = listOf(
+                Offset(size.width * 0.20f, size.height * 0.16f),
+                Offset(size.width * 0.84f, size.height * 0.22f),
+                Offset(size.width * 0.76f, size.height * 0.66f),
+                Offset(size.width * 0.18f, size.height * 0.78f)
+            )
+            anchors.forEachIndexed { idx, center ->
+                val orbColor = meshPalette.orbColors[idx]
+                drawCircle(
+                    brush = Brush.radialGradient(
                         colors = listOf(
-                            palette.accentGlow.copy(alpha = 0.18f),
-                            Color.Transparent
+                            orbColor.copy(alpha = 210f / 255f),
+                            orbColor.copy(alpha = 0f)
                         ),
-                        center = Offset(fullWidthPx * 0.72f, fullHeightPx * 0.44f),
-                        radius = fullWidthPx * 0.95f
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            }
+            // Dark vertical scrim for crisp contrast: #8C000000 (0%), #59000000 (42%), #CC000000 (100%)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0x8C000000),
+                        0.42f to Color(0x59000000),
+                        1.0f to Color(0xCC000000)
                     )
                 )
-        )
+            )
+        }
 
-        // Upper ~40% edge-to-edge album artwork clipped with sweeping concave wave
+        // Upper full-bleed edge-to-edge album artwork clipped with concave sweeping curve
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -540,160 +1190,186 @@ fun FullPosterPlayerLayout(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Subtle top scrim so drag handle remains crisp over bright artwork
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(68.dp)
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)
+                            listOf(Color(0x8C000000), Color.Transparent)
                         )
                     )
             )
         }
 
-        // Top drag handle pill
+        // Top drag handle pill respecting status bar inset
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .statusBarsPadding()
         ) {
             PlayerDragHandle(palette = palette, onClose = onClose)
         }
 
-        // Interactive curved Canvas seekbar tracing the artwork wave
-        val bandTopPx = fullHeightPx * (waveY2Frac - 0.03f)
-        val bandHeightPx = fullHeightPx * ((waveY0Frac - waveY2Frac) + 0.08f)
+        // Curved Rim Seekbar + Read-Only Spectrum Rim Visualizer
+        val p0Full = Offset(0f, fullHeightPx * waveY0Frac + rimGapPx)
+        val p1Full = Offset(fullWidthPx * 0.52f, fullHeightPx * waveY1Frac + rimGapPx)
+        val p2Full = Offset(fullWidthPx, fullHeightPx * waveY2Frac + rimGapPx)
+
+        val bandTopPx = (minOf(p0Full.y, p1Full.y, p2Full.y) - with(density) { 36.dp.toPx() }).coerceAtLeast(0f)
+        val bandBottomPx = maxOf(p0Full.y, p1Full.y, p2Full.y) + with(density) { 46.dp.toPx() }
         val bandTopDp = with(density) { bandTopPx.toDp() }
-        val bandHeightDp = with(density) { bandHeightPx.toDp() }
+        val bandHeightDp = with(density) { (bandBottomPx - bandTopPx).coerceAtLeast(1f).toDp() }
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset(y = bandTopDp)
                 .height(bandHeightDp)
-                .pointerInput(durationMs) {
-                    detectTapGestures { offset ->
-                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        onSeekDrag(frac)
-                        onSeekFinish()
+                .pointerInput(durationMs, p0Full, p1Full, p2Full, bandTopPx) {
+                    val p0 = Offset(p0Full.x, p0Full.y - bandTopPx)
+                    val p1 = Offset(p1Full.x, p1Full.y - bandTopPx)
+                    val p2 = Offset(p2Full.x, p2Full.y - bandTopPx)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startProj = projectOntoQuadBezier(p0, p1, p2, down.position)
+                        if (startProj.distancePx > touchTolerancePx) return@awaitEachGesture
+                        down.consume()
+                        isScrubbingRim = true
+                        onSeekDrag(startProj.t.coerceIn(0f, 1f))
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                change.consume()
+                                val proj = projectOntoQuadBezier(p0, p1, p2, change.position)
+                                onSeekDrag(proj.t.coerceIn(0f, 1f))
+                            }
+                        } finally {
+                            isScrubbingRim = false
+                            onSeekFinish()
+                        }
                     }
-                }
-                .pointerInput(durationMs) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            onSeekDrag(frac)
-                        },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            onSeekDrag(frac)
-                        },
-                        onDragEnd = { onSeekFinish() },
-                        onDragCancel = { onSeekFinish() }
-                    )
                 }
                 .testTag("now_playing_seekbar")
         ) {
-            val w = size.width
-            val p0 = Offset(0f, (fullHeightPx * waveY0Frac + seekGapPx) - bandTopPx)
-            val p1 = Offset(w * 0.52f, (fullHeightPx * waveY1Frac + seekGapPx) - bandTopPx)
-            val p2 = Offset(w, (fullHeightPx * waveY2Frac + seekGapPx) - bandTopPx)
+            val p0 = Offset(0f, p0Full.y - bandTopPx)
+            val p1 = Offset(size.width * 0.52f, p1Full.y - bandTopPx)
+            val p2 = Offset(size.width, p2Full.y - bandTopPx)
 
+            // Read-only rim visualizer offset 6.5dp below seekbar curve
+            if (playbackState.isPlaying && uiForeground) {
+                val barCount = spectrumBars.size
+                val maxBarPx = 14.dp.toPx()
+                for (i in 0 until barCount) {
+                    val frac = (i + 0.5f) / barCount.toFloat()
+                    val energy = spectrumBars[i].coerceIn(0f, 1f)
+                    if (energy <= 0.02f) continue
+                    val pt = evalQuadBezier(p0, p1, p2, frac)
+                    val tangentRad = quadBezierTangentDeg(p0, p1, p2, frac) * (PI.toFloat() / 180f)
+                    val nx = -sin(tangentRad)
+                    val ny = kotlin.math.cos(tangentRad)
+                    val barStart = Offset(pt.x + nx * visualizerOffsetPx, pt.y + ny * visualizerOffsetPx)
+                    val barLen = (energy * maxBarPx).coerceAtLeast(2.dp.toPx())
+                    val barEnd = Offset(barStart.x + nx * barLen, barStart.y + ny * barLen)
+                    drawLine(
+                        color = Color.White.copy(alpha = (0.28f + energy * 0.42f).coerceIn(0f, 0.72f)),
+                        start = barStart,
+                        end = barEnd,
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            // Unplayed curved track (translucent white)
             val fullPath = Path().apply {
                 moveTo(p0.x, p0.y)
                 quadraticTo(p1.x, p1.y, p2.x, p2.y)
             }
+            val strokePx = rimThicknessDp.toPx()
             drawPath(
                 path = fullPath,
-                color = Color.White.copy(alpha = 0.22f),
-                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                color = Color.White.copy(alpha = 0.28f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
+            // Played curved track (bright white)
             val t = seekSliderValue.coerceIn(0f, 1f)
-            val q0 = Offset(
-                p0.x + (p1.x - p0.x) * t,
-                p0.y + (p1.y - p0.y) * t
-            )
-            val q1 = Offset(
-                p1.x + (p2.x - p1.x) * t,
-                p1.y + (p2.y - p1.y) * t
-            )
-            val bt = Offset(
-                q0.x + (q1.x - q0.x) * t,
-                q0.y + (q1.y - q0.y) * t
-            )
-
+            val q0 = Offset(p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t)
+            val q1 = Offset(p1.x + (p2.x - p1.x) * t, p1.y + (p2.y - p1.y) * t)
+            val bt = Offset(q0.x + (q1.x - q0.x) * t, q0.y + (q1.y - q0.y) * t)
             val activePath = Path().apply {
                 moveTo(p0.x, p0.y)
                 quadraticTo(q0.x, q0.y, bt.x, bt.y)
             }
             drawPath(
                 path = activePath,
-                color = palette.accentSoft,
-                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-            )
-
-            drawCircle(
-                color = palette.accentSoft.copy(alpha = 0.30f),
-                radius = 9.5.dp.toPx(),
-                center = bt
-            )
-            drawCircle(
-                color = palette.accentSoft,
-                radius = 5.dp.toPx(),
-                center = bt
+                color = Color.White,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
         }
 
-        // Elapsed time label at left end of curved seekbar
+        // Tangent-aligned elapsed (left) and remaining (right) labels directly under the curved rim
         val elapsedLabel = remember(positionMs) { formatDurationClock(positionMs) }
         val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
         val remainingLabel = remember(remainingMs) { "-${formatDurationClock(remainingMs)}" }
+        val leftPt = evalQuadBezier(p0Full, p1Full, p2Full, 0.06f)
+        val rightPt = evalQuadBezier(p0Full, p1Full, p2Full, 0.94f)
+        val leftAngleDeg = quadBezierTangentDeg(p0Full, p1Full, p2Full, 0.06f)
+        val rightAngleDeg = quadBezierTangentDeg(p0Full, p1Full, p2Full, 0.94f)
+        val labelDropPx = with(density) { 11.dp.toPx() }
 
         Text(
             text = elapsedLabel,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
             ),
-            color = palette.accentSoft.copy(alpha = 0.85f),
+            color = Color.White.copy(alpha = 0.88f),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset {
                     IntOffset(
-                        x = with(density) { 16.dp.roundToPx() },
-                        y = (fullHeightPx * waveY0Frac + seekGapPx + with(density) { 8.dp.toPx() }).roundToInt()
+                        x = leftPt.x.roundToInt(),
+                        y = (leftPt.y + labelDropPx).roundToInt()
                     )
                 }
+                .graphicsLayer { rotationZ = leftAngleDeg }
         )
 
-        // Remaining time label at right end of curved seekbar
         Text(
             text = remainingLabel,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
             ),
-            color = palette.accentSoft.copy(alpha = 0.80f),
+            color = Color.White.copy(alpha = 0.82f),
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(Alignment.TopStart)
                 .offset {
                     IntOffset(
-                        x = -with(density) { 16.dp.roundToPx() },
-                        y = (fullHeightPx * waveY2Frac + seekGapPx + with(density) { 8.dp.toPx() }).roundToInt()
+                        x = (rightPt.x - with(density) { 38.dp.toPx() }).roundToInt(),
+                        y = (rightPt.y + labelDropPx).roundToInt()
                     )
                 }
+                .graphicsLayer { rotationZ = rightAngleDeg }
         )
 
-        // Lower section: middle lyrics/metadata + 6-button right rail, plus bottom deck
+        // Lower section: Asymmetric 2-column center + metadata & full footer deck
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = maxHeight * 0.425f)
+                .padding(top = maxHeight * 0.445f)
+                .navigationBarsPadding()
         ) {
             Row(
                 modifier = Modifier
@@ -702,50 +1378,167 @@ fun FullPosterPlayerLayout(
                     .padding(start = 24.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Middle-left: bold white current lyric + dimmed next line, and track title/artist/album below
+                // Left column: Expressive kinetic lyrics + metadata below
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(top = 6.dp, bottom = 10.dp, end = 10.dp),
+                        .padding(top = 4.dp, bottom = 8.dp, end = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenLyrics)
-                            .padding(vertical = 4.dp),
-                        verticalArrangement = Arrangement.Center
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenLyrics),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Text(
-                            text = currentLyricText,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 25.sp,
-                                lineHeight = 31.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (nextLyricText.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = nextLyricText,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 20.sp,
-                                    lineHeight = 25.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color.White.copy(alpha = 0.42f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                        val lyricBoxWidthDp = maxWidth.value
+                        val lyricBoxHeightDp = maxHeight.value
+                        val textMeasurer = rememberTextMeasurer()
+                        val displayText = when {
+                            showOpeningInterlude -> "• • •"
+                            currentEntry != null -> currentEntry.text
+                            plainLines.isNotEmpty() -> plainLines.first()
+                            else -> fallbackLyricHint
+                        }
+                        val subText = currentEntry?.subText?.takeIf { it.isNotBlank() }
+                        val maxSp = remember(lyricBoxWidthDp, lyricBoxHeightDp) {
+                            posterMaxBaseSp(
+                                widthDp = lyricBoxWidthDp,
+                                heightDp = lyricBoxHeightDp * 0.62f,
+                                landscape = lyricBoxWidthDp > lyricBoxHeightDp * 1.4f
                             )
+                        }
+                        val stackScale = remember(activeEntries.size) {
+                            posterStackFitScale(activeEntries.size)
+                        }
+                        val fittedSp = remember(displayText, lyricBoxWidthDp, maxSp, stackScale) {
+                            val words = displayText.split(Regex("\\s+")).filter { it.isNotBlank() }
+                            val availPx = with(density) { (lyricBoxWidthDp - 8f).coerceAtLeast(60f).dp.toPx() }
+                            binarySearchMaxFit(minValue = 16f, maxValue = minOf(maxSp, 48f) * stackScale, iterations = 8) { candidateSp ->
+                                val res = textMeasurer.measure(
+                                    text = displayText,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        fontSize = candidateSp.sp,
+                                        lineHeight = (candidateSp * 1.15f).sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    maxLines = if (words.size <= 3) 2 else 3
+                                )
+                                res.size.width <= availPx && !res.hasVisualOverflow
+                            }.coerceIn(16f, 48f)
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            val words = remember(displayText) {
+                                displayText.split(Regex("\\s+")).filter { it.isNotBlank() }
+                            }
+                            val wordScales = remember(words) { posterWordScales(words) }
+                            val wordGlow = if (styleSpec.continuousGlowAlpha > 0f && !showOpeningInterlude) {
+                                Shadow(
+                                    color = Color.White.copy(alpha = styleSpec.continuousGlowAlpha),
+                                    offset = Offset.Zero,
+                                    blurRadius = 18f
+                                )
+                            } else null
+
+                            if (activeEntries.size > 1) {
+                                activeEntries.forEach { entry ->
+                                    val align = posterSideOf(entry, duet = true, rtl = isRtl)
+                                    Text(
+                                        text = entry.text,
+                                        style = MaterialTheme.typography.headlineMedium.copy(
+                                            fontSize = (fittedSp * 0.85f).sp,
+                                            lineHeight = (fittedSp * 1.05f).sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            shadow = wordGlow
+                                        ),
+                                        color = if (entry === currentEntry) Color.White else Color.White.copy(alpha = 0.62f),
+                                        textAlign = if (align == LyricAlignment.End) TextAlign.End else TextAlign.Start,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                            } else if (words.size > 1 && !showOpeningInterlude && words.size <= 10) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    words.forEachIndexed { idx, word ->
+                                        val emphasized = (fittedSp * wordScales[idx].coerceAtMost(1.32f)).coerceIn(15f, 52f)
+                                        Text(
+                                            text = word,
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontSize = emphasized.sp,
+                                                lineHeight = (emphasized * 1.08f).sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                shadow = wordGlow
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.graphicsLayer {
+                                                if (styleSpec.rise && playbackState.isPlaying) {
+                                                    translationY = -with(density) { (styleSpec.riseDp * 0.35f).dp.toPx() }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = displayText,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontSize = fittedSp.sp,
+                                        lineHeight = (fittedSp * 1.14f).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        shadow = wordGlow
+                                    ),
+                                    color = if (showOpeningInterlude) Color.White.copy(alpha = 0.68f) else Color.White,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (!subText.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = subText,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 18.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = Color.White.copy(alpha = 0.60f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (nextEntryText.isNotBlank() && !showOpeningInterlude) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = nextEntryText,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = (fittedSp * 0.62f).coerceIn(14f, 22f).sp,
+                                        lineHeight = (fittedSp * 0.78f).coerceIn(18f, 27f).sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White.copy(alpha = 0.42f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
+                    // Metadata block left-aligned directly below lyrics
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -753,109 +1546,110 @@ fun FullPosterPlayerLayout(
                         Text(
                             text = track.displayTitle(),
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 20.sp,
+                                fontSize = 22.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = palette.accentSoft,
-                            maxLines = 2,
+                            color = Color.White,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = track.displayArtist(),
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = palette.onSurfaceMuted.copy(alpha = 0.90f),
+                            color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = contextSubtitle,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                            color = palette.onSurfaceMuted.copy(alpha = 0.72f),
+                            color = Color.White.copy(alpha = 0.56f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Middle-right: vertical stack of 6 frosted circular buttons
+                // Right column (54dp wide): 6 uniform circular frosted translucent buttons
                 Column(
-                    modifier = Modifier.fillMaxHeight(),
+                    modifier = Modifier
+                        .width(54.dp)
+                        .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // 1. Swap primary–secondary lyrics / lyrics mode
                     PosterRailGlassButton(
-                        icon = Icons.Outlined.ScreenRotation,
-                        contentDescription = "Switch player layout",
-                        tint = palette.accentSoft,
-                        onClick = onOpenLayoutPicker,
-                        modifier = Modifier.testTag("poster_layout_switch_button")
+                        icon = if (hasSecondaryLyrics) Icons.Outlined.SwapVert else EnbeesIcons.Lyrics,
+                        contentDescription = if (hasSecondaryLyrics) "Swap primary and secondary lyrics" else "Open lyrics",
+                        tint = if (effectiveSwap && hasSecondaryLyrics) Color.White else Color.White.copy(alpha = 0.90f),
+                        onClick = {
+                            if (onSwapLyrics != null && hasSecondaryLyrics) {
+                                onSwapLyrics()
+                            } else if (hasSecondaryLyrics) {
+                                localSwapSecondary = !localSwapSecondary
+                            } else {
+                                onOpenLyrics()
+                            }
+                        },
+                        modifier = Modifier.testTag("poster_swap_lyrics_button")
                     )
+                    // 2. Overflow menu (...)
                     PosterRailGlassButton(
                         icon = EnbeesIcons.MoreDots,
                         contentDescription = "More options",
-                        tint = palette.accentSoft,
-                        onClick = onOpenOutputOptions
+                        tint = Color.White.copy(alpha = 0.90f),
+                        onClick = onOpenOutputOptions,
+                        modifier = Modifier.testTag("poster_more_options_button")
                     )
+                    // 3. Favorite (heart)
                     PosterRailGlassButton(
                         icon = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
                         contentDescription = "Favorite",
-                        tint = if (track.isFavorite) palette.accentSoft else palette.accentSoft.copy(alpha = 0.85f),
+                        tint = if (track.isFavorite) Color(0xFFFF6B8A) else Color.White.copy(alpha = 0.90f),
                         onClick = onToggleFavorite,
                         modifier = Modifier.testTag("now_playing_favorite_button")
                     )
+                    // 4. Previous
                     PosterRailGlassButton(
                         icon = EnbeesIcons.SkipPrevious,
                         contentDescription = "Previous track",
-                        tint = palette.accentSoft,
+                        tint = Color.White.copy(alpha = 0.92f),
                         onClick = onSkipPrevious
                     )
-                    IconButton(
+                    // 5. Play / Pause
+                    PosterRailGlassButton(
+                        icon = if (playbackState.isPlaying) EnbeesIcons.Pause else EnbeesIcons.Play,
+                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        isBuffering = playbackState.isBuffering,
+                        emphasized = true,
                         onClick = onTogglePlayPause,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(48.dp)
-                            .testTag("now_playing_play_pause")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(41.dp)
-                                .clip(CircleShape)
-                                .background(palette.controlSurfaceActive)
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (playbackState.isBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = palette.accentSoft
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (playbackState.isPlaying) EnbeesIcons.Pause else EnbeesIcons.Play,
-                                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                    tint = palette.accentSoft,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-                    }
+                        modifier = Modifier.testTag("now_playing_play_pause")
+                    )
+                    // 6. Next
                     PosterRailGlassButton(
                         icon = EnbeesIcons.SkipNext,
                         contentDescription = "Next track",
-                        tint = palette.accentSoft,
+                        tint = Color.White.copy(alpha = 0.92f),
                         onClick = onSkipNext
                     )
                 }
             }
 
-            // Footer deck: spec line + volume bar + centered Lossless/Hi-Res badge + 3 icons + output label
-            val badgeInfo = LocalPlayerQualityBadgeInfo.current
-            val isUsbDirect = LocalPlayerBitPerfectActive.current
+            // Footer deck: technical spec + volume slider + quality/output label + 3 nav icons + device label
             val routeIcon = outputCategoryIcon(audioOutputState.category)
+            val qualityText = remember(badgeInfo, isBitPerfectActive) {
+                when {
+                    isBitPerfectActive -> "Bit-Perfect"
+                    badgeInfo?.tier == com.example.ui.components.AudioQualityTier.HI_RES -> "Hi-Res Lossless"
+                    badgeInfo?.tier == com.example.ui.components.AudioQualityTier.LOSSLESS -> "Lossless"
+                    else -> "High quality"
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -867,8 +1661,11 @@ fun FullPosterPlayerLayout(
             ) {
                 Text(
                     text = audioSpecLine,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                    color = palette.onSurfaceMuted.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    color = Color.White.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -887,7 +1684,7 @@ fun FullPosterPlayerLayout(
                     Icon(
                         imageVector = EnbeesIcons.VolumeLow,
                         contentDescription = "Volume down",
-                        tint = palette.accentSoft.copy(alpha = 0.80f),
+                        tint = Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(18.dp)
                     )
                     Slider(
@@ -895,25 +1692,25 @@ fun FullPosterPlayerLayout(
                         onValueChange = onVolumeChange,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.Transparent,
-                            activeTrackColor = palette.accentSoft,
-                            inactiveTrackColor = palette.onSurface.copy(alpha = 0.18f)
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                         ),
                         thumb = { Box(modifier = Modifier.size(10.dp)) },
                         track = { sliderState ->
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(5.5.dp)
+                                    .height(5.dp)
                                     .clip(CircleShape)
-                                    .background(palette.onSurface.copy(alpha = 0.18f)),
+                                    .background(Color.White.copy(alpha = 0.22f)),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth(sliderState.value.coerceIn(0f, 1f))
-                                        .height(5.5.dp)
+                                        .height(5.dp)
                                         .clip(CircleShape)
-                                        .background(palette.accentSoft)
+                                        .background(Color.White)
                                 )
                             }
                         },
@@ -925,20 +1722,38 @@ fun FullPosterPlayerLayout(
                     Icon(
                         imageVector = EnbeesIcons.VolumeHigh,
                         contentDescription = "Volume up",
-                        tint = palette.accentSoft.copy(alpha = 0.80f),
+                        tint = Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
-                if (badgeInfo != null) {
-                    com.example.ui.components.AudioQualityBadge(
-                        tier = badgeInfo.tier,
-                        isBitPerfectActive = isUsbDirect,
-                        formatLabel = badgeInfo.formatLabel,
-                        onClick = onOpenPipeline
+                // Centered quality / output path indicator row
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenPipeline)
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Headphones,
+                        contentDescription = qualityText,
+                        tint = if (isBitPerfectActive) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = qualityText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (isBitPerfectActive) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f),
+                        maxLines = 1
                     )
                 }
 
+                // 3 evenly spaced bottom navigation icons: Lyrics (left), Cast/Output (center), Queue (right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -953,7 +1768,7 @@ fun FullPosterPlayerLayout(
                         Icon(
                             imageVector = EnbeesIcons.Lyrics,
                             contentDescription = "Lyrics",
-                            tint = palette.accentSoft.copy(alpha = 0.88f),
+                            tint = Color.White.copy(alpha = 0.88f),
                             modifier = Modifier.size(23.dp)
                         )
                     }
@@ -967,7 +1782,7 @@ fun FullPosterPlayerLayout(
                         Icon(
                             imageVector = routeIcon,
                             contentDescription = "Audio output and options",
-                            tint = palette.accentSoft,
+                            tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -981,7 +1796,7 @@ fun FullPosterPlayerLayout(
                         Icon(
                             imageVector = EnbeesIcons.Queue,
                             contentDescription = "Queue",
-                            tint = palette.accentSoft.copy(alpha = 0.88f),
+                            tint = Color.White.copy(alpha = 0.88f),
                             modifier = Modifier.size(23.dp)
                         )
                     }
@@ -990,10 +1805,10 @@ fun FullPosterPlayerLayout(
                 Text(
                     text = audioOutputState.deviceLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     ),
-                    color = palette.accentSoft.copy(alpha = 0.86f),
+                    color = Color.White.copy(alpha = 0.56f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -1012,7 +1827,9 @@ private fun PosterRailGlassButton(
     contentDescription: String,
     tint: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isBuffering: Boolean = false,
+    emphasized: Boolean = false
 ) {
     IconButton(
         onClick = onClick,
@@ -1024,16 +1841,28 @@ private fun PosterRailGlassButton(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.11f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                .background(Color.White.copy(alpha = if (emphasized) 0.22f else 0.12f))
+                .border(
+                    width = 0.8.dp,
+                    color = Color.White.copy(alpha = if (emphasized) 0.30f else 0.16f),
+                    shape = CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = tint
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

@@ -28,9 +28,10 @@ class PlaylistAndEcosystemTest {
     }
 
     @Test
-    fun taskRemoval_keepsServiceAliveWheneverQueueHasItems() {
-        assertFalse(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 1))
-        assertFalse(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 12))
+    fun taskRemoval_stopsServiceAndUses30MinuteIdleGrace() {
+        assertEquals(30 * 60_000L, AudioEngineBridge.IDLE_EMPTY_GRACE_MS)
+        assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 1))
+        assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 12))
         assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 0))
     }
 

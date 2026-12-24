@@ -28,9 +28,13 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.example.player.youtube.ChunkedDataSource
+import com.example.player.youtube.PermanentlyUnplayableException
+import com.example.player.youtube.PlayerClient
 import com.example.player.youtube.PlayerClientMatcher
+import com.example.player.youtube.ResolvingDataSource
 import com.example.player.youtube.SharedYouTubeHttpClient
-import com.example.player.youtube.YouTubeMediaDataSource
+import com.example.player.youtube.StreamResolver
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -1801,7 +1805,11 @@ class AudioPlayerManager(
                 .setInitialBitrateEstimate(15_000_000L)
                 .build()
 
-            val youTubeHttpFactory = YouTubeMediaDataSource.Factory(SharedYouTubeHttpClient.instance)
+            val streamResolver = StreamResolver.getInstance(appContext)
+            val youTubeHttpFactory = ChunkedDataSource.Factory(
+                okHttpClient = SharedYouTubeHttpClient.instance,
+                streamResolver = streamResolver
+            )
             val localDataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, youTubeHttpFactory)
             val lazyHttpCachedFactory: DataSource.Factory by lazy {
                 runCatching {
@@ -1823,13 +1831,18 @@ class AudioPlayerManager(
                     httpFactoryProvider = { lazyHttpCachedFactory }
                 )
             }
+            val resolvingFactory = ResolvingDataSource.createFactory(
+                upstreamFactory = schemeRoutingFactory,
+                streamResolver = streamResolver
+            )
 
             return ExoPlayer.Builder(appContext, renderersFactory)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(schemeRoutingFactory))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
                 .setLoadControl(loadControl)
                 .setBandwidthMeter(bandwidthMeter)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
                     playWhenReady = false
@@ -1837,16 +1850,89 @@ class AudioPlayerManager(
                 }
         }
 
+        const val PERMANENT_CAUSE_DEPTH = 8
+        const val MAX_RECOVERIES = 2
+        const val MAX_CONSECUTIVE_SKIPS = 4
+
+        data class ErrorRecoveryState(
+            val lastRecoveredMediaId: String?,
+            val recoveryCount: Int,
+            val consecutiveSkips: Int
+        )
+
         private val recordedHttpFailureByUri = ConcurrentHashMap<String, Int>()
+        private val cacheEvictHttpCodes = setOf(403, 404, 410, 416)
+
+        internal fun isPermanentPlaybackError(
+            error: Throwable?,
+            maxDepth: Int = PERMANENT_CAUSE_DEPTH
+        ): Boolean {
+            var cur = error
+            var depth = 0
+            while (cur != null && depth <= maxDepth) {
+                if (cur is PermanentlyUnplayableException) {
+                    return true
+                }
+                val name = cur.javaClass.name
+                if (name == "org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.UnsupportedContentInCountryException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.PaidContentException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.PrivateContentException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.AccountTerminatedException" ||
+                    name == "org.schabi.newpipe.extractor.exceptions.SoundCloudGoPlusContentException"
+                ) {
+                    return true
+                }
+                cur = cur.cause
+                depth++
+            }
+            return false
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun shouldEvictCacheForError(
+            error: PlaybackException,
+            httpStatus: Int?
+        ): Boolean {
+            if (httpStatus != null && httpStatus in cacheEvictHttpCodes) {
+                return true
+            }
+            return when (error.errorCode) {
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_TIMEOUT,
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> false
+
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED -> true
+
+                else -> false
+            }
+        }
 
         @OptIn(UnstableApi::class)
         internal fun extractHttpStatusCode(error: PlaybackException): Int? {
             var cur: Throwable? = error
-            while (cur != null) {
+            var depth = 0
+            while (cur != null && depth <= PERMANENT_CAUSE_DEPTH) {
                 if (cur is HttpDataSource.InvalidResponseCodeException) {
                     return cur.responseCode
                 }
                 cur = cur.cause
+                depth++
             }
             val msg = error.message.orEmpty()
             return if (msg.contains("403")) 403 else null
@@ -1863,97 +1949,133 @@ class AudioPlayerManager(
             player: ExoPlayer,
             error: PlaybackException,
             lastRecoveredMediaId: String?,
-            recoveryCount: Int
-        ): Pair<String?, Int> {
+            recoveryCount: Int,
+            consecutiveSkips: Int = 0
+        ): ErrorRecoveryState {
             val currentMediaItem = player.currentMediaItem
             val resolvedPlaybackUri = currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
             val currentUri = currentMediaItem?.requestMetadata?.mediaUri?.toString()
                 ?.takeIf { it.isNotBlank() }
                 ?: resolvedPlaybackUri.ifBlank { currentMediaItem?.mediaId.orEmpty() }
 
-            val httpUrlsToEvict = listOf(resolvedPlaybackUri, currentUri)
-                .distinct()
-                .filter { it.startsWith("http", ignoreCase = true) }
-            if (httpUrlsToEvict.isNotEmpty()) {
-                val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(context) }.getOrNull()
-                if (streamCache != null) {
-                    httpUrlsToEvict.forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
-                }
-            }
-
             val httpStatus = extractHttpStatusCode(error)
             if (httpStatus != null) {
                 if (currentUri.isNotBlank()) recordedHttpFailureByUri[currentUri] = httpStatus
                 if (resolvedPlaybackUri.isNotBlank()) recordedHttpFailureByUri[resolvedPlaybackUri] = httpStatus
             }
-            if (httpStatus == 403 && PlayerClientMatcher.isGoogleVideoUrl(resolvedPlaybackUri)) {
-                val failedClient = PlayerClientMatcher.extractClientNameParam(resolvedPlaybackUri)
-                    ?: PlayerClientMatcher.forStreamUrl(resolvedPlaybackUri).clientName
+
+            // Preserve intact cache on network/timeout errors; evict only on corrupt/invalid stream errors.
+            if (shouldEvictCacheForError(error, httpStatus)) {
+                val httpUrlsToEvict = listOf(resolvedPlaybackUri, currentUri)
+                    .distinct()
+                    .filter { it.startsWith("http", ignoreCase = true) }
+                if (httpUrlsToEvict.isNotEmpty()) {
+                    val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(context) }.getOrNull()
+                    if (streamCache != null) {
+                        httpUrlsToEvict.forEach { badUrl -> runCatching { streamCache.removeResource(badUrl) } }
+                    }
+                }
+            }
+
+            if (httpStatus != null && httpStatus in setOf(403, 404, 410) && PlayerClient.isGoogleVideoUrl(resolvedPlaybackUri)) {
+                runCatching {
+                    StreamResolver.getInstance(context).onPlaybackRefused(resolvedPlaybackUri, httpStatus)
+                }
+                val failedClient = PlayerClient.extractClientNameParam(resolvedPlaybackUri)
+                    ?: PlayerClient.forStreamUrl(resolvedPlaybackUri).clientName
                 BackupStreamRegistry.removeBackupsForClient(currentUri, failedClient)
                 BackupStreamRegistry.removeBackupsForClient(resolvedPlaybackUri, failedClient)
             }
 
-            val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
-                ?: BackupStreamRegistry.popNextBackupStream(resolvedPlaybackUri)
-            if (!nextBackupUrl.isNullOrBlank()) {
-                val currentIndex = player.currentMediaItemIndex
-                val resumePos = player.currentPosition.coerceAtLeast(0L)
-                val resumePlay = player.playWhenReady
-                val newMediaItem = currentMediaItem?.buildUpon()
-                    ?.setMediaId(currentUri)
-                    ?.setUri(Uri.parse(nextBackupUrl))
-                    ?.apply {
-                        if (isHlsMediaSource(nextBackupUrl, null)) setMimeType(MimeTypes.APPLICATION_M3U8)
-                    }
-                    ?.build()
+            val isPermanent = isPermanentPlaybackError(error)
+            val resumePlay = player.playWhenReady
 
-                if (newMediaItem != null) {
-                    runCatching {
-                        BackupStreamRegistry.markRecentBackupSwitch(currentUri)
-                        BackupStreamRegistry.markRecentBackupSwitch(resolvedPlaybackUri)
-                        player.replaceMediaItem(currentIndex, newMediaItem)
-                        player.seekTo(currentIndex, resumePos)
-                        player.prepare()
-                        if (resumePlay) player.play()
-                        return lastRecoveredMediaId to recoveryCount
-                    }.onFailure { t ->
-                        Log.e(TAG, "Backup stream switch failed: ${t.message}", t)
+            if (!isPermanent) {
+                val nextBackupUrl = BackupStreamRegistry.popNextBackupStream(currentUri)
+                    ?: BackupStreamRegistry.popNextBackupStream(resolvedPlaybackUri)
+                if (!nextBackupUrl.isNullOrBlank()) {
+                    val currentIndex = player.currentMediaItemIndex
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    val newMediaItem = currentMediaItem?.buildUpon()
+                        ?.setMediaId(currentUri)
+                        ?.setUri(Uri.parse(nextBackupUrl))
+                        ?.apply {
+                            if (isHlsMediaSource(nextBackupUrl, null)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                        }
+                        ?.build()
+
+                    if (newMediaItem != null) {
+                        runCatching {
+                            BackupStreamRegistry.markRecentBackupSwitch(currentUri)
+                            BackupStreamRegistry.markRecentBackupSwitch(resolvedPlaybackUri)
+                            player.replaceMediaItem(currentIndex, newMediaItem)
+                            player.seekTo(currentIndex, resumePos)
+                            player.prepare()
+                            if (resumePlay) player.play()
+                            return ErrorRecoveryState(lastRecoveredMediaId, recoveryCount, consecutiveSkips)
+                        }.onFailure { t ->
+                            Log.e(TAG, "Backup stream switch failed: ${t.message}", t)
+                        }
                     }
                 }
             }
             BackupStreamRegistry.clearRecentBackupSwitch(currentUri)
             BackupStreamRegistry.clearRecentBackupSwitch(resolvedPlaybackUri)
 
-            val isDecodeError =
+            val currentId = player.currentMediaItem?.mediaId
+            val resetCount = if (currentId != lastRecoveredMediaId) 0 else recoveryCount
+            val resumePos = player.currentPosition.coerceAtLeast(0L)
+
+            if (!isPermanent && error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED && !resumePlay) {
+                runCatching {
+                    player.stop()
+                    if (resumePos > 0L) player.seekTo(resumePos)
+                }
+                return ErrorRecoveryState(currentId, resetCount, consecutiveSkips)
+            }
+
+            val isRecoverableError = !isPermanent && (
                 error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                )
 
-            if (isDecodeError && player.mediaItemCount > 0) {
-                val currentId = player.currentMediaItem?.mediaId
-                val resetCount = if (currentId != lastRecoveredMediaId) 0 else recoveryCount
-                val resumePos = player.currentPosition.coerceAtLeast(0L)
-                val resumePlay = player.playWhenReady
-                if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED && !resumePlay) {
-                    runCatching {
-                        player.stop()
-                        if (resumePos > 0L) player.seekTo(resumePos)
-                    }
-                    return currentId to resetCount
+            if (isRecoverableError && player.mediaItemCount > 0 && resetCount < MAX_RECOVERIES) {
+                runCatching {
+                    player.stop()
+                    player.seekTo(resumePos)
+                    player.prepare()
+                    if (resumePlay) player.play()
+                }.onFailure { t ->
+                    Log.e(TAG, "Playback recovery failed: ${t.message}", t)
                 }
-                if (resetCount < 2) {
-                    runCatching {
-                        player.stop()
-                        player.seekTo(resumePos)
-                        player.prepare()
-                        if (resumePlay) player.play()
-                    }.onFailure { t ->
-                        Log.e(TAG, "Decoder recovery failed: ${t.message}", t)
-                    }
-                    return currentId to (resetCount + 1)
-                }
+                return ErrorRecoveryState(currentId, resetCount + 1, consecutiveSkips)
             }
-            return lastRecoveredMediaId to recoveryCount
+
+            // Auto-skip permanently unplayable tracks or tracks that failed after MAX_RECOVERIES,
+            // capped at MAX_CONSECUTIVE_SKIPS so an offline queue is not drained.
+            if (player.hasNextMediaItem() && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
+                runCatching {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    if (resumePlay) player.play()
+                }.onFailure { t ->
+                    Log.e(TAG, "Auto-skip after playback failure failed: ${t.message}", t)
+                }
+                return ErrorRecoveryState(
+                    lastRecoveredMediaId = null,
+                    recoveryCount = 0,
+                    consecutiveSkips = consecutiveSkips + 1
+                )
+            }
+
+            return ErrorRecoveryState(currentId, resetCount, consecutiveSkips)
         }
     }
 }

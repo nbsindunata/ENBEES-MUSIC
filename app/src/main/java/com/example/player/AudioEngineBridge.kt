@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
 object AudioEngineBridge {
     const val EXTRA_OPEN_NOW_PLAYING = "enbees_open_now_playing"
     const val HEADSET_AUTO_RESUME_WINDOW_MS = 30_000L
-    const val IDLE_EMPTY_GRACE_MS = 5 * 60_000L
+    const val IDLE_EMPTY_GRACE_MS = 30 * 60_000L
 
     private val _audioSessionId = MutableStateFlow(0)
     val audioSessionId: StateFlow<Int> = _audioSessionId.asStateFlow()
@@ -113,6 +113,6 @@ object AudioEngineBridge {
     }
 
     fun shouldStopServiceOnTaskRemoved(mediaItemCount: Int): Boolean {
-        return mediaItemCount <= 0
+        return true
     }
 }

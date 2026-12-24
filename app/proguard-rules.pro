@@ -21,6 +21,39 @@
 #-renamesourcefileattribute SourceFile
 
 ## NewPipeExtractor / Rhino JS engine keep rules
+-keep class org.schabi.newpipe.extractor.** { *; }
+-dontwarn org.schabi.newpipe.extractor.**
 -keep class org.mozilla.javascript.** { *; }
--keep class org.mozilla.classfile.ClassFileWriter
+-keep class org.mozilla.classfile.** { *; }
 -dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.mozilla.javascript.jdk18.**
+
+## InnerTubeX keep rules
+-keep class com.metrolist.innertubex.** { *; }
+-dontwarn com.metrolist.innertubex.**
+
+## Ktor & kotlinx.serialization keep rules
+-keepattributes *Annotation*, InnerClasses, Signature
+-keep,includedescriptorclasses class io.ktor.** { *; }
+-dontwarn io.ktor.**
+-keepclassmembers class * {
+    @kotlinx.serialization.Serializable *;
+}
+-keepclassmembers class * {
+    static kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class kotlinx.serialization.** { *; }
+-keepclassmembers class **$serializer {
+    static ** INSTANCE;
+}
+-keepclassmembers class * {
+    public static ** Companion;
+}
+-dontwarn kotlinx.serialization.**
+
+## protobuf-lite keep rules
+-keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-dontwarn com.google.protobuf.**

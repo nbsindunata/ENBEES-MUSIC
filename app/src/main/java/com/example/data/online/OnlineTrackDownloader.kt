@@ -953,13 +953,14 @@ class OnlineTrackDownloader(
                     AudioFileFormatMeta("wav", "audio/wav", "WAV")
                 ct.contains("mpeg") || urlNoQuery.endsWith(".mp3") || label == "MP3" || trackMime == "audio/mpeg" ->
                     AudioFileFormatMeta("mp3", "audio/mpeg", "MP3")
+                ct.contains("webm") || trackMime.contains("webm") || urlNoQuery.endsWith(".webm") ->
+                    AudioFileFormatMeta("webm", "audio/webm", if (label == "OPUS" || ct.contains("opus")) "OPUS" else "WEBM")
                 ct.contains("opus") || urlNoQuery.endsWith(".opus") ->
                     AudioFileFormatMeta("opus", "audio/opus", "OPUS")
                 ct.contains("ogg") || urlNoQuery.endsWith(".ogg") || label == "OGG" ->
                     AudioFileFormatMeta("ogg", "audio/ogg", "OGG")
-                ct.contains("webm") || urlNoQuery.endsWith(".webm") ->
-                    AudioFileFormatMeta("webm", "audio/webm", if (label == "OPUS") "OPUS" else "WEBM")
                 ct.contains("mp4") || ct.contains("m4a") || ct.contains("aac") ||
+                    trackMime.contains("mp4") ||
                     urlNoQuery.endsWith(".m4a") || urlNoQuery.endsWith(".mp4") || urlNoQuery.endsWith(".aac") ||
                     label in setOf("AAC", "ALAC", "M4A") ->
                     AudioFileFormatMeta("m4a", "audio/mp4", if (label == "ALAC") "ALAC" else "AAC")

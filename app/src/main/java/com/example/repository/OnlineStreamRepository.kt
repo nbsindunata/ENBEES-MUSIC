@@ -14,8 +14,11 @@ import com.example.player.BackupStreamRegistry
 import com.example.player.PLAYBACK_HTTP_USER_AGENT
 import com.example.player.PowerDataSaverConfig
 import com.example.player.StreamHeadersRegistry
+import com.example.player.youtube.PermanentlyUnplayableException
+import com.example.player.youtube.PlayerClient
 import com.example.player.youtube.PlayerClientMatcher
 import com.example.player.youtube.SharedYouTubeHttpClient
+import com.example.player.youtube.StreamResolver
 import com.example.player.youtube.VisitorDataProvider
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
@@ -165,7 +168,8 @@ class OnlineStreamRepository(
     val smartShuffleAiService: SmartShuffleAiService = SmartShuffleAiService(),
     newPipeHttpClient: OkHttpClient = SharedYouTubeHttpClient.instance,
     private val cookieProvider: ((String) -> String?)? = null,
-    private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared
+    private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
+    private val streamResolver: StreamResolver? = context?.let { StreamResolver.getInstance(it) }
 ) {
     private val newPipeDownloader by lazy {
         NewPipeOkHttpDownloader(newPipeHttpClient, cookieProvider, visitorDataProvider)
@@ -950,11 +954,15 @@ class OnlineStreamRepository(
 
         val videoId = extractVideoIdFromUrl(stableId)
         if (!videoId.isNullOrBlank()) {
+            // Notify StreamResolver on 403/404/410 rejections so its client profile is excluded for 10 min.
+            if (errorCode != null && errorCode in setOf(403, 404, 410) && PlayerClient.isGoogleVideoUrl(track.uriString)) {
+                streamResolver?.onPlaybackRefused(track.uriString, errorCode)
+            }
             // Refresh visitorData (0-click) and record failed videoId+clientName into 10-minute exclude cache.
             visitorDataProvider.ensureVisitorData(refresh = true)
-            val failedClientName = PlayerClientMatcher.extractClientNameParam(track.uriString)
-                ?: if (PlayerClientMatcher.isGoogleVideoUrl(track.uriString)) {
-                    PlayerClientMatcher.forStreamUrl(track.uriString).clientName
+            val failedClientName = PlayerClient.extractClientNameParam(track.uriString)
+                ?: if (PlayerClient.isGoogleVideoUrl(track.uriString)) {
+                    PlayerClient.forStreamUrl(track.uriString).clientName
                 } else {
                     selfHealingEngine.getLastClientName(videoId)
                 }
@@ -3322,6 +3330,54 @@ class OnlineStreamRepository(
         val stableId = baseTrack.stableId
         var lastError: Throwable? = null
         var lastHint: String? = null
+
+        // Opsi B primary resolver: InnerTubeX v0.13.2 (anonymous Stage 1) + NewPipeExtractor v0.26.3 fallback
+        val primaryResolver = streamResolver
+        if (primaryResolver != null && excludeStrategies.isEmpty() && excludeStrategy == null) {
+            try {
+                val resolved = primaryResolver.resolve(videoId)
+                val profile = PlayerClient.forStreamUrl(resolved.url)
+                StreamHeadersRegistry.registerHeaders(
+                    url = resolved.url,
+                    userAgent = resolved.headers["User-Agent"] ?: profile.userAgent,
+                    referer = if (profile.isNative) null else (resolved.headers["Referer"] ?: profile.referer),
+                    origin = if (profile.isNative) null else (resolved.headers["Origin"] ?: profile.origin),
+                    cookie = null
+                )
+                val validBackups = resolved.backupUrls.filter { !isStreamUrlFailed(it) && it != resolved.url }
+                if (validBackups.isNotEmpty()) {
+                    validBackups.forEach { bUrl ->
+                        val bProfile = PlayerClient.forStreamUrl(bUrl)
+                        StreamHeadersRegistry.registerHeaders(
+                            url = bUrl,
+                            userAgent = bProfile.userAgent,
+                            referer = bProfile.referer,
+                            origin = bProfile.origin,
+                            cookie = null
+                        )
+                    }
+                    BackupStreamRegistry.registerBackupStreams(resolved.url, validBackups.distinct())
+                }
+                return Result.success(
+                    baseTrack.copy(
+                        uriString = resolved.url,
+                        canonicalUri = stableId,
+                        formatLabel = resolved.formatLabel,
+                        mimeType = resolved.mimeType,
+                        bitrateKbps = resolved.bitrateKbps,
+                        sampleRateHz = resolved.sampleRateHz
+                    )
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (pue: PermanentlyUnplayableException) {
+                return Result.failure(pue)
+            } catch (t: Throwable) {
+                lastError = t
+                Log.w("OnlineStreamRepo", "StreamResolver primary failed for $videoId, falling back: ${t.message}")
+            }
+        }
+
         val phases = selfHealingEngine.rankedTopLevelPhases(excludeStrategy, excludeStrategies)
         val attemptedNewPipe = AtomicBoolean(false)
         val attemptedInnerTube = AtomicBoolean(false)

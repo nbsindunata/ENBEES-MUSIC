@@ -53,6 +53,7 @@ class PlaybackService : MediaSessionService() {
     private var backingExoPlayer: ExoPlayer? = null
     private var lastRecoveredMediaId: String? = null
     private var recoveryCountForCurrentMedia: Int = 0
+    private var consecutiveSkipCount: Int = 0
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -158,7 +159,7 @@ class PlaybackService : MediaSessionService() {
 
     private val idleStopRunnable = Runnable {
         val player = mediaSession?.player
-        if (player == null || player.mediaItemCount == 0) {
+        if (!isActivelyPlaying(player)) {
             stopServiceAndNotification()
         }
     }
@@ -177,9 +178,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun scheduleIdleStopIfNeeded(player: Player) {
         mainHandler.removeCallbacks(idleStopRunnable)
-        // Keep notification & playback state alive indefinitely whenever a track/queue is loaded
-        // (playing or paused) until the user manually dismisses the notification.
-        if (player.mediaItemCount > 0 || isActivelyPlaying(player)) return
+        // Stay alive indefinitely while actively playing (including on Home screen / background).
+        // Close automatically only after 30 minutes of inactivity (paused or empty).
+        if (isActivelyPlaying(player)) return
         mainHandler.postDelayed(idleStopRunnable, AudioEngineBridge.IDLE_EMPTY_GRACE_MS)
     }
 
@@ -217,6 +218,19 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     private val mediaSessionCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val defaultResult = super.onConnect(session, controller)
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            val sessionCommands = defaultResult.availableSessionCommands
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
+                .build()
+        }
+
         @OptIn(UnstableApi::class)
         override fun onMediaButtonEvent(
             session: MediaSession,
@@ -374,6 +388,7 @@ class PlaybackService : MediaSessionService() {
                 AudioEngineBridge.updateAudioSessionId(player.audioSessionId)
                 if (playbackState == Player.STATE_READY) {
                     recoveryCountForCurrentMedia = 0
+                    consecutiveSkipCount = 0
                     if (player.volume < 0.99f) player.volume = 1.0f
                     publishRealTrackFormat(player)
                     refreshUsbIfRelevant(player)
@@ -382,8 +397,11 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && player.volume < 0.99f) {
-                    player.volume = 1.0f
+                if (isPlaying) {
+                    consecutiveSkipCount = 0
+                    if (player.volume < 0.99f) {
+                        player.volume = 1.0f
+                    }
                 }
                 scheduleIdleStopIfNeeded(player)
             }
@@ -409,15 +427,17 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val (recoveredId, count) = AudioPlayerManager.handleServicePlayerError(
+                val nextState = AudioPlayerManager.handleServicePlayerError(
                     context = this@PlaybackService,
                     player = player,
                     error = error,
                     lastRecoveredMediaId = lastRecoveredMediaId,
-                    recoveryCount = recoveryCountForCurrentMedia
+                    recoveryCount = recoveryCountForCurrentMedia,
+                    consecutiveSkips = consecutiveSkipCount
                 )
-                lastRecoveredMediaId = recoveredId
-                recoveryCountForCurrentMedia = count
+                lastRecoveredMediaId = nextState.lastRecoveredMediaId
+                recoveryCountForCurrentMedia = nextState.recoveryCount
+                consecutiveSkipCount = nextState.consecutiveSkips
             }
         })
         AudioEngineBridge.updateAudioSessionId(player.audioSessionId)
@@ -497,9 +517,15 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
         if (AudioEngineBridge.shouldStopServiceOnTaskRemoved(player?.mediaItemCount ?: 0)) {
+            runCatching { player?.pause() }
             stopServiceAndNotification()
         }
     }

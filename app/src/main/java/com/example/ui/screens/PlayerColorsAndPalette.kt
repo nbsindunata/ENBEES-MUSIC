@@ -3,18 +3,21 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
+import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -253,3 +256,134 @@ private fun extractMoodColor(source: Bitmap): Color? {
     if (count == 0) return null
     return Color((sumR / count).toInt(), (sumG / count).toInt(), (sumB / count).toInt())
 }
+
+// ---------- Adaptive Poster Mesh Gradient Palette (AndroidX Palette, cached per artwork) ----------
+
+data class PosterMeshPalette(
+    val baseColor: Color,
+    val orbColors: List<Color>
+) {
+    init {
+        require(orbColors.size == 4) { "PosterMeshPalette requires exactly 4 orb colors" }
+    }
+}
+
+object PosterMeshDefaults {
+    val FALLBACK_ARGB = listOf(
+        0xFF3A1C71.toInt(),
+        0xFFD76D77.toInt(),
+        0xFF2B5876.toInt(),
+        0xFFFFAF7B.toInt()
+    )
+    const val MAX_COLOR_COUNT = 24
+    const val SATURATION_MULTIPLIER = 1.35f
+    const val MIN_LIGHTNESS = 0.28f
+    const val MAX_LIGHTNESS = 0.58f
+    const val BASE_LIGHTNESS = 0.10f
+}
+
+private val posterMeshCache = LruCache<String, PosterMeshPalette>(64)
+
+fun tunePosterMeshColor(argb: Int): Color {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(argb, hsl)
+    hsl[1] = (hsl[1] * PosterMeshDefaults.SATURATION_MULTIPLIER).coerceIn(0f, 1f)
+    hsl[2] = hsl[2].coerceIn(PosterMeshDefaults.MIN_LIGHTNESS, PosterMeshDefaults.MAX_LIGHTNESS)
+    return Color(ColorUtils.HSLToColor(hsl))
+}
+
+fun tunePosterMeshColors(rawSwatchesByPopulation: List<Int>): PosterMeshPalette {
+    val resolvedArgb = List(4) { idx ->
+        rawSwatchesByPopulation.getOrNull(idx) ?: PosterMeshDefaults.FALLBACK_ARGB[idx]
+    }
+    val orbs = resolvedArgb.map(::tunePosterMeshColor)
+    val baseHsl = FloatArray(3)
+    ColorUtils.colorToHSL(resolvedArgb.first(), baseHsl)
+    baseHsl[1] = (baseHsl[1] * PosterMeshDefaults.SATURATION_MULTIPLIER).coerceIn(0f, 1f)
+    baseHsl[2] = PosterMeshDefaults.BASE_LIGHTNESS
+    val baseColor = Color(ColorUtils.HSLToColor(baseHsl))
+    return PosterMeshPalette(baseColor = baseColor, orbColors = orbs)
+}
+
+fun extractPosterMeshPalette(bitmap: Bitmap): PosterMeshPalette {
+    val softwareBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
+        bitmap.copy(Bitmap.Config.ARGB_8888, false)
+    } else {
+        bitmap
+    }
+    val palette = Palette.from(softwareBitmap)
+        .maximumColorCount(PosterMeshDefaults.MAX_COLOR_COUNT)
+        .clearFilters()
+        .generate()
+    if (softwareBitmap !== bitmap) {
+        softwareBitmap.recycle()
+    }
+    val sorted = palette.swatches
+        .sortedByDescending { it.population }
+        .map { it.rgb }
+    return tunePosterMeshColors(sorted)
+}
+
+@Composable
+fun rememberPosterMeshPalette(track: TrackEntity?): PosterMeshPalette {
+    val context = LocalContext.current
+    val artworkLoader = LocalTrackArtworkLoader.current
+    val cacheKey = remember(track?.uriString, track?.filePath, track?.albumId) {
+        if (track == null) null else "${track.uriString}|${track.filePath}|${track.albumId}"
+    }
+    val defaultPalette = remember { tunePosterMeshColors(emptyList()) }
+    val cachedPalette = remember(cacheKey) {
+        cacheKey?.let { posterMeshCache.get(it) } ?: defaultPalette
+    }
+
+    val rawMesh by produceState(
+        initialValue = cachedPalette,
+        key1 = cacheKey
+    ) {
+        if (track == null || cacheKey == null) {
+            value = defaultPalette
+            return@produceState
+        }
+        posterMeshCache.get(cacheKey)?.let {
+            value = it
+            return@produceState
+        }
+        val computed = withContext(Dispatchers.IO) {
+            runCatching {
+                val bitmap: Bitmap? = when {
+                    track.isOnlineStream && track.filePath.startsWith("http", ignoreCase = true) -> {
+                        val req = ImageRequest.Builder(context)
+                            .data(track.filePath)
+                            .size(160)
+                            .allowHardware(false)
+                            .build()
+                        val result = context.imageLoader.execute(req)
+                        if (result is SuccessResult) {
+                            (result.drawable as? BitmapDrawable)?.bitmap
+                        } else null
+                    }
+                    artworkLoader != null -> {
+                        val bytes = artworkLoader.peekMemory(track.uriString)
+                            ?: artworkLoader.loadArtworkBytes(context, track)
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            decodeSampledMoodBitmap(bytes, targetMaxPx = 128)
+                        } else null
+                    }
+                    else -> null
+                }
+                bitmap?.let(::extractPosterMeshPalette) ?: defaultPalette
+            }.getOrDefault(defaultPalette)
+        }
+        posterMeshCache.put(cacheKey, computed)
+        value = computed
+    }
+
+    val animSpec = tween<Color>(durationMillis = 560)
+    val base by animateColorAsState(rawMesh.baseColor, animSpec, label = "poster_mesh_base")
+    val c0 by animateColorAsState(rawMesh.orbColors[0], animSpec, label = "poster_mesh_c0")
+    val c1 by animateColorAsState(rawMesh.orbColors[1], animSpec, label = "poster_mesh_c1")
+    val c2 by animateColorAsState(rawMesh.orbColors[2], animSpec, label = "poster_mesh_c2")
+    val c3 by animateColorAsState(rawMesh.orbColors[3], animSpec, label = "poster_mesh_c3")
+    return PosterMeshPalette(baseColor = base, orbColors = listOf(c0, c1, c2, c3))
+}
+

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -238,7 +239,13 @@ fun PlayerScreen(
                     )
                 )
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .then(
+                if (selectedLayout == PlayerLayoutStyle.FULL_POSTER && !showLyricsMode) {
+                    Modifier
+                } else {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                }
+            )
     ) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalPlayerQualityBadgeInfo provides qualityBadgeInfo,
@@ -496,7 +503,8 @@ fun PlayerScreen(
                         onVolumeChange = onSetMediaVolumeFraction,
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true },
-                        onOpenLayoutPicker = { showLayoutPickerSheet = true }
+                        onOpenLayoutPicker = { showLayoutPickerSheet = true },
+                        onSwapLyrics = { onToggleLyricsTranslation(track, parsedSynced.map { it.text }) }
                     )
                 }
             }
@@ -508,6 +516,7 @@ fun PlayerScreen(
                 onClick = onOpenAod,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .statusBarsPadding()
                     .padding(top = 6.dp, end = 8.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("player_open_aod_button")
