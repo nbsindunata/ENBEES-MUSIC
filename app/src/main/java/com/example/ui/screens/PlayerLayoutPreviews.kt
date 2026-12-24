@@ -51,8 +51,8 @@ import com.example.ui.theme.LocalEnbeesAccents
 import java.util.Locale
 
 /**
- * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 7
- * Enbees Music player layouts (Turntable, Cassette, Vintage Radio, MiniDisc, Cover, Vinyl, Poster).
+ * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 8
+ * Enbees Music player layouts (Signature, Turntable, Cassette, Vintage Radio, MiniDisc, Cover, Vinyl, Poster).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,6 +205,19 @@ fun PlayerLayoutMiniPreview(
         drawLine(mutedLine, Offset(w * 0.4f, h * 0.05f), Offset(w * 0.6f, h * 0.05f), strokeWidth = 3f, cap = StrokeCap.Round)
 
         when (style) {
+            PlayerLayoutStyle.ENBEES_SIGNATURE -> {
+                // Large rounded artwork with a format chip, title lines, and a glass transport capsule.
+                drawRoundRect(accent.copy(alpha = 0.78f), Offset(w * 0.12f, h * 0.12f), Size(w * 0.76f, w * 0.76f), CornerRadius(16f, 16f))
+                drawRoundRect(Color.Black.copy(alpha = 0.42f), Offset(w * 0.18f, h * 0.12f + w * 0.62f), Size(w * 0.34f, 11f), CornerRadius(6f, 6f))
+                drawCircle(Color.Black.copy(alpha = 0.42f), radius = 8f, center = Offset(w * 0.80f, h * 0.19f))
+                drawLine(accentSoft, Offset(w * 0.12f, h * 0.68f), Offset(w * 0.66f, h * 0.68f), strokeWidth = 5f, cap = StrokeCap.Round)
+                drawLine(mutedLine, Offset(w * 0.12f, h * 0.75f), Offset(w * 0.46f, h * 0.75f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+                drawRoundRect(Color.White.copy(alpha = 0.14f), Offset(w * 0.10f, h * 0.81f), Size(w * 0.80f, h * 0.11f), CornerRadius(16f, 16f))
+                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.865f))
+                drawCircle(mutedLine, radius = 5f, center = Offset(w * 0.28f, h * 0.865f))
+                drawCircle(mutedLine, radius = 5f, center = Offset(w * 0.72f, h * 0.865f))
+            }
+
             PlayerLayoutStyle.TURNTABLE -> {
                 val r = w * 0.50f
                 val c = Offset(w * 0.14f, h * 0.36f)

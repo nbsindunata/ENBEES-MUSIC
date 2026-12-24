@@ -43,7 +43,7 @@ data class UserAudioPreferences(
     val aiOptimizationSummary: String = "",
     val carAudioBoostEnabled: Boolean = false,
     val hasRestoredBackupOnInstall: Boolean = false,
-    val playerLayoutStyle: String = "TURNTABLE",
+    val playerLayoutStyle: String = "ENBEES_SIGNATURE",
     val audioOutputDriver: String = "AAUDIO",
     val outputSampleRateMode: String = "AUTO",
     val float32PcmEnabled: Boolean = true,
@@ -141,7 +141,7 @@ class PreferencesRepository(private val context: Context) {
         val cachedLang = startupPrefs.getString(CACHE_KEY_APP_LANGUAGE_CODE, null) ?: "en"
         val cachedHasSelectedLang = startupPrefs.getBoolean(CACHE_KEY_HAS_SELECTED_LANG, false)
         val cachedHasTaste = startupPrefs.getBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, false)
-        val cachedLayout = startupPrefs.getString(CACHE_KEY_PLAYER_LAYOUT, null) ?: "TURNTABLE"
+        val cachedLayout = startupPrefs.getString(CACHE_KEY_PLAYER_LAYOUT, null) ?: "ENBEES_SIGNATURE"
         return UserAudioPreferences(
             darkTheme = resolvedTheme.isDark,
             selectedThemeId = resolvedTheme.name,
@@ -218,7 +218,7 @@ class PreferencesRepository(private val context: Context) {
             aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
             carAudioBoostEnabled = prefs[Keys.CAR_AUDIO_BOOST_ENABLED] ?: false,
             hasRestoredBackupOnInstall = prefs[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] ?: false,
-            playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT_STYLE] ?: "TURNTABLE",
+            playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT_STYLE] ?: "ENBEES_SIGNATURE",
             audioOutputDriver = prefs[Keys.AUDIO_OUTPUT_DRIVER] ?: "AAUDIO",
             outputSampleRateMode = prefs[Keys.OUTPUT_SAMPLE_RATE_MODE] ?: "AUTO",
             float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,

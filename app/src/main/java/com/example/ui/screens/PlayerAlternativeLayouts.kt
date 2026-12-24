@@ -140,6 +140,233 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
+ * Layout #1: Enbees Signature — the redesign-phase player. Large rounded
+ * artwork with a glass format chip and favourite button overlaid, bold sans
+ * title block, lyric preview pill, and the transport row inside a floating
+ * glass capsule with a gold rim, matching the online home's capsule language.
+ * All existing features stay reachable through the shared bottom deck.
+ */
+@Composable
+fun EnbeesSignaturePlayerLayout(
+    track: TrackEntity,
+    playbackState: PlayerUiState,
+    isOnlineTrack: Boolean,
+    parsedSynced: List<LrcLine>,
+    positionMs: Long,
+    durationMs: Long,
+    seekSliderValue: Float,
+    contextSubtitle: String,
+    audioSpecLine: String,
+    palette: PlayerAtmospherePalette,
+    audioOutputState: AudioOutputState,
+    fallbackLyricHint: String,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTopActionClick: () -> Unit,
+    onSeekDrag: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutputOptions: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        PlayerDragHandle(palette = palette, onClose = onClose)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentAlignment = Alignment.Center
+            ) {
+                val artSize = minOf(maxWidth, maxHeight * 0.98f, 392.dp)
+                Box(
+                    modifier = Modifier
+                        .size(artSize)
+                        .shadow(26.dp, RoundedCornerShape(32.dp), ambientColor = palette.accentGlow, spotColor = palette.accentGlow)
+                        .clip(RoundedCornerShape(32.dp))
+                        .border(1.dp, palette.accentSoft.copy(alpha = 0.22f), RoundedCornerShape(32.dp))
+                        .testTag("player_signature_artwork")
+                ) {
+                    HighResTrackArtwork(
+                        track = track,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(onClick = onTogglePlayPause)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.62f to Color.Transparent,
+                                        1.0f to Color.Black.copy(alpha = 0.42f)
+                                    )
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(14.dp)
+                            .widthIn(max = 264.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.46f))
+                            .border(1.dp, palette.accentSoft.copy(alpha = 0.38f), RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenPipeline)
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .testTag("player_signature_format_chip")
+                    ) {
+                        Text(
+                            text = audioSpecLine,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.SansSerif
+                            ),
+                            color = palette.accentSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(14.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.38f))
+                            .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                            .clickable(onClick = onToggleFavorite)
+                            .testTag("now_playing_favorite_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
+                            contentDescription = "Favorite",
+                            tint = if (track.isFavorite) palette.accentSoft else Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 540.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    text = contextSubtitle.uppercase(),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.SansSerif,
+                        letterSpacing = 1.4.sp
+                    ),
+                    color = palette.accentSoft.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = track.displayTitle(),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 27.sp,
+                        lineHeight = 31.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.SansSerif
+                    ),
+                    color = palette.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = track.displayArtist(),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        fontFamily = FontFamily.SansSerif
+                    ),
+                    color = palette.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.controlSurface.copy(alpha = 0.58f))
+                        .border(1.dp, palette.accentSoft.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    SingleLineKaraokePreview(
+                        parsedSynced = parsedSynced,
+                        positionMs = positionMs,
+                        palette = palette,
+                        fallbackHint = fallbackLyricHint,
+                        onClick = onOpenLyrics
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.controlSurface.copy(alpha = 0.76f))
+                        .border(1.dp, palette.accentSoft.copy(alpha = 0.24f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .testTag("player_signature_transport_capsule")
+                ) {
+                    ClassicTransportRow(
+                        playbackState = playbackState,
+                        isOnlineTrack = isOnlineTrack,
+                        palette = palette,
+                        onTopActionClick = onTopActionClick,
+                        onSkipPrevious = onSkipPrevious,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext,
+                        onOpenOutputOptions = onOpenOutputOptions
+                    )
+                }
+            }
+        }
+
+        PlayerBottomDeck(
+            audioSpecLine = audioSpecLine,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            seekSliderValue = seekSliderValue,
+            volumeFraction = audioOutputState.volumeFraction,
+            audioOutputState = audioOutputState,
+            lyricsActive = false,
+            palette = palette,
+            onSeekDrag = onSeekDrag,
+            onSeekFinish = onSeekFinish,
+            onVolumeChange = onVolumeChange,
+            onToggleLyrics = onOpenLyrics,
+            onOpenPipeline = onOpenPipeline,
+            onOpenOutputOptions = onOpenOutputOptions,
+            onOpenQueue = onOpenQueue
+        )
+    }
+}
+
+/**
  * Layout #2: Modern Cover — large rounded album cover, editorial metadata row,
  * live lyric preview, classic horizontal transport deck, and shared bottom deck.
  */

@@ -129,7 +129,7 @@ fun PlayerScreen(
     onStartAudioOutputMonitoring: () -> Unit = {},
     onStopAudioOutputMonitoring: () -> Unit = {},
     onSetMediaVolumeFraction: (Float) -> Unit = {},
-    playerLayoutStyle: String = "TURNTABLE",
+    playerLayoutStyle: String = "ENBEES_SIGNATURE",
     onSelectPlayerLayoutStyle: (String) -> Unit = {},
     audioOutputDriver: String = "AAUDIO",
     outputSampleRateMode: String = "AUTO",
@@ -316,6 +316,33 @@ fun PlayerScreen(
                 }
                 val openPipelineHandler: () -> Unit = { showAudioPipelineSheet = true }
                 when (activeLayout) {
+                    PlayerLayoutStyle.ENBEES_SIGNATURE -> EnbeesSignaturePlayerLayout(
+                        track = track,
+                        playbackState = playbackState,
+                        isOnlineTrack = isOnlineTrack,
+                        parsedSynced = parsedSynced,
+                        positionMs = effectivePositionMs,
+                        durationMs = duration,
+                        seekSliderValue = seekSliderValue,
+                        contextSubtitle = contextSubtitle,
+                        audioSpecLine = audioSpecLine,
+                        palette = palette,
+                        audioOutputState = audioOutputState,
+                        fallbackLyricHint = strings.lyricsEmptyTitle,
+                        onClose = onClose,
+                        onOpenLyrics = { showLyricsMode = true },
+                        onOpenPipeline = openPipelineHandler,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onTopActionClick = topAction,
+                        onSeekDrag = seekDragHandler,
+                        onSeekFinish = seekFinishHandler,
+                        onVolumeChange = onSetMediaVolumeFraction,
+                        onOpenOutputOptions = { showOutputOptionsSheet = true },
+                        onOpenQueue = { showQueueSheet = true }
+                    )
                     PlayerLayoutStyle.TURNTABLE -> TurntablePlayerLayout(
                         track = track,
                         playbackState = playbackState,

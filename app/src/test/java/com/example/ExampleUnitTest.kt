@@ -1862,10 +1862,12 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun playerLayoutStyle_hasSevenOptionsAndResolvesKeysSafely() {
-        assertEquals(7, PlayerLayoutStyle.entries.size)
-        assertEquals(PlayerLayoutStyle.TURNTABLE, PlayerLayoutStyle.fromKey(null))
-        assertEquals(PlayerLayoutStyle.TURNTABLE, PlayerLayoutStyle.fromKey("UNKNOWN"))
+    fun playerLayoutStyle_hasEightOptionsAndResolvesKeysSafely() {
+        assertEquals(8, PlayerLayoutStyle.entries.size)
+        assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey(null))
+        assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey("UNKNOWN"))
+        assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey("enbees_signature"))
+        assertEquals(PlayerLayoutStyle.TURNTABLE, PlayerLayoutStyle.fromKey("TURNTABLE"))
         assertEquals(PlayerLayoutStyle.CASSETTE, PlayerLayoutStyle.fromKey("cassette"))
         assertEquals(PlayerLayoutStyle.VINTAGE_RADIO, PlayerLayoutStyle.fromKey("VINTAGE_RADIO"))
         assertEquals(PlayerLayoutStyle.MINIDISC, PlayerLayoutStyle.fromKey("minidisc"))

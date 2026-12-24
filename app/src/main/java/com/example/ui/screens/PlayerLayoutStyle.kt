@@ -11,6 +11,14 @@ enum class PlayerLayoutStyle(
     val subtitleEn: String,
     val icon: ImageVector
 ) {
+    ENBEES_SIGNATURE(
+        key = "ENBEES_SIGNATURE",
+        titleId = "Enbees Signature",
+        titleEn = "Enbees Signature",
+        subtitleId = "Artwork besar & kapsul kaca emas",
+        subtitleEn = "Bold artwork & gold glass capsule",
+        icon = EnbeesIcons.LayoutGrid
+    ),
     TURNTABLE(
         key = "TURNTABLE",
         titleId = "Turntable Vinyl",
@@ -73,7 +81,7 @@ enum class PlayerLayoutStyle(
 
     companion object {
         fun fromKey(rawKey: String?): PlayerLayoutStyle {
-            return entries.firstOrNull { it.key.equals(rawKey, ignoreCase = true) } ?: TURNTABLE
+            return entries.firstOrNull { it.key.equals(rawKey, ignoreCase = true) } ?: ENBEES_SIGNATURE
         }
     }
 }
