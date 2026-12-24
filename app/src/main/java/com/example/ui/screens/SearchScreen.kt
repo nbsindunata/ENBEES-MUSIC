@@ -170,7 +170,7 @@ fun SearchScreen(
     }
     val onlineListState = rememberLazyListState()
     LaunchedEffect(searchExpanded) {
-        onlineListState.scrollToItem(0)
+        runCatching { onlineListState.scrollToItem(0) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -618,6 +618,7 @@ fun SearchScreen(
             }
         } else {
             val featuredTracks = tracks
+                .distinctBy { it.stableId }
                 .filter {
                     it.filePath.startsWith("http", ignoreCase = true) &&
                         !it.filePath.contains("waveform", ignoreCase = true)
@@ -625,7 +626,7 @@ fun SearchScreen(
                 .ifEmpty { tracks }
                 .take(5)
             val featuredIds = featuredTracks.map { it.stableId }.toSet()
-            val quickPickTracks = tracks.filterNot { it.stableId in featuredIds }
+            val quickPickTracks = tracks.distinctBy { it.stableId }.filterNot { it.stableId in featuredIds }
             LazyColumn(
                 state = onlineListState,
                 modifier = Modifier.weight(1f),
@@ -726,7 +727,7 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(playlists, key = { "${it.platform.name}:${it.id}" }) { playlist ->
+                                items(playlists.distinctBy { "${it.platform.name}:${it.id}" }, key = { "${it.platform.name}:${it.id}" }) { playlist ->
                                     OnlinePlaylistSuggestionCard(
                                         playlist = playlist,
                                         onClick = {
@@ -778,7 +779,7 @@ fun SearchScreen(
                         }
                     }
 
-                    items(tracks, key = { it.stableId }) { track ->
+                    items(tracks.distinctBy { it.stableId }, key = { it.stableId }) { track ->
                         Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                             TrackRowItem(
                                 track = track,
