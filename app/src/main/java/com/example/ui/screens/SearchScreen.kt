@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Public
@@ -56,6 +58,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -66,6 +70,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TrackEntity
+import com.example.ui.components.AlbumArtImage
+import com.example.ui.displayArtist
+import com.example.ui.displayTitle
 import com.example.ui.components.OnlineSourceBrand
 import com.example.ui.components.PlatformAppIconBadge
 import com.example.ui.components.RemoteArtworkBox
@@ -161,7 +168,7 @@ fun SearchScreen(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { dismissKeyboardAndSearch() }),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accents.goldAccent,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -172,7 +179,7 @@ fun SearchScreen(
 
             Button(
                 onClick = dismissKeyboardAndSearch,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                 modifier = Modifier
                     .height(52.dp)
@@ -455,6 +462,65 @@ fun SearchScreen(
                 contentPadding = PaddingValues(bottom = 90.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Online home hero: the top trending track gets a full-bleed
+                // artwork banner with a pill Play button, followed by a
+                // horizontal card row — the discovery-first layout, while every
+                // existing action (download, favourite, playlist, details)
+                // stays available in the list below.
+                if (query.isBlank() && tracks.isNotEmpty()) {
+                    item(key = "online_home_hero") {
+                        val heroTrack = tracks.first()
+                        OnlineHeroCard(
+                            track = heroTrack,
+                            label = strings.onlineTrendingLabel,
+                            onPlayClick = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                runCatching { onPlayTrack(heroTrack, tracks) }
+                            },
+                            onToggleFavorite = { onToggleFavorite(heroTrack) }
+                        )
+                    }
+                    if (tracks.size > 1) {
+                        item(key = "online_home_card_row") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.onlineTrendingLabel,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "›",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = accents.goldAccent
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(tracks.drop(1).take(12), key = { "card_${it.stableId}" }) { track ->
+                                        OnlineTrackCard(
+                                            track = track,
+                                            onClick = {
+                                                keyboardController?.hide()
+                                                focusManager.clearFocus()
+                                                runCatching { onPlayTrack(track, tracks) }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (playlists.isNotEmpty()) {
                     item(key = "online_playlists_section") {
                         Column(
@@ -600,6 +666,172 @@ fun SearchScreen(
                 downloadedTrackIds = downloadedTrackIds,
                 onDownloadTrack = onDownloadTrack,
                 onNotInterestedTrack = onNotInterestedTrack
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun OnlineHeroCard(
+    track: TrackEntity,
+    label: String,
+    onPlayClick: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(320.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .clickable(onClick = onPlayClick)
+            .testTag("online_home_hero_card")
+    ) {
+        AlbumArtImage(
+            track = track,
+            modifier = Modifier.fillMaxSize(),
+            cornerRadius = 28.dp,
+            artSizePx = 720
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.25f),
+                            Color.Black.copy(alpha = 0.88f)
+                        )
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = accents.goldSoft
+            )
+            Text(
+                text = track.displayTitle(),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.displayArtist(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.82f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onPlayClick)
+                        .testTag("online_home_hero_play_button"),
+                    shape = RoundedCornerShape(50),
+                    color = Color.White
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = strings.play,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Black
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleFavorite)
+                        .testTag("online_home_hero_favorite_button"),
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.18f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.45f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineTrackCard(
+    track: TrackEntity,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(138.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("online_home_card_${track.stableId}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        AlbumArtImage(
+            track = track,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(138.dp),
+            cornerRadius = 20.dp,
+            artSizePx = 360
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = track.displayTitle(),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = track.displayArtist(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

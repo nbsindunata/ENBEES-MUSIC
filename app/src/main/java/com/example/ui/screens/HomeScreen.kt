@@ -273,10 +273,10 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(50))
                     .clickable { onSetOnlineMode(false) }
                     .testTag("mode_local_library_button"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(50),
                 color = if (!isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 0.75.dp,
@@ -307,10 +307,10 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(50))
                     .clickable { onSetOnlineMode(true) }
                     .testTag("mode_online_stream_button"),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(50),
                 color = if (isOnlineMode) accents.goldAccent else MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 0.75.dp,
