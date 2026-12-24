@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable/enbees_logo.png" alt="Logo Enbees Music" width="180" />
+<img src="app/src/main/res/drawable/enbees_logo.png" alt="Logo Enbees Music" width="132" />
 
 # Enbees Music
 
