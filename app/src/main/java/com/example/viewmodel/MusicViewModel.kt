@@ -3210,15 +3210,82 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     HttpURLConnection.HTTP_OK -> {
                         val body = connection.inputStream.bufferedReader().use { it.readText() }
                         parseRemoteUpdate(body)?.let { return it }
+                        fetchReleasePageUpdate(repo)?.let { return it }
                     }
                     HttpURLConnection.HTTP_NOT_FOUND -> Unit // private or no release yet: try mirror
-                    else -> throw IllegalStateException("GitHub HTTP ${connection.responseCode}")
+                    else -> {
+                        // Unauthenticated GitHub API calls are rate-limited per IP
+                        // (HTTP 403/429), which is easy to hit on shared mobile
+                        // networks. The public release page is not API-limited,
+                        // so fall back to reading the version from there instead
+                        // of failing the whole update check.
+                        fetchReleasePageUpdate(repo)?.let { return it }
+                        throw IllegalStateException(
+                            if (isIndonesianLocale()) {
+                                "GitHub sedang membatasi pemeriksaan update (HTTP ${connection.responseCode}). Tunggu beberapa menit lalu coba lagi, atau download APK terbaru dari landing page Enbees Music."
+                            } else {
+                                "GitHub is rate-limiting update checks (HTTP ${connection.responseCode}). Wait a few minutes and try again, or download the latest APK from the Enbees Music landing page."
+                            }
+                        )
+                    }
                 }
             } finally {
                 connection.disconnect()
             }
         }
         return null
+    }
+
+    /**
+     * Fallback when the GitHub API is rate-limited: read the public release
+     * page HTML, which carries the CI version line
+     * ("Enbees Music Debug APK (v1.1.<run>, build #<run>)"), and point the
+     * download at the stable latest-asset URL. Size is probed with HEAD so
+     * the download card can still show progress against a known total.
+     */
+    private fun fetchReleasePageUpdate(repo: String): RemoteUpdate? {
+        val pageConnection = (URL("https://github.com/$repo/releases/tag/latest")
+            .openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8_000
+            readTimeout = 12_000
+            setRequestProperty("Accept", "text/html")
+            setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
+        }
+        val html = try {
+            if (pageConnection.responseCode != HttpURLConnection.HTTP_OK) return null
+            pageConnection.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            return null
+        } finally {
+            pageConnection.disconnect()
+        }
+        val match = Regex(
+            """Enbees Music Debug APK \(v(\d+\.\d+\.\d+), build #(\d+)\)"""
+        ).find(html) ?: return null
+        val versionName = match.groupValues[1]
+        val buildNumber = match.groupValues[2].toIntOrNull() ?: return null
+        val apkUrl = "https://github.com/$repo/releases/download/latest/Enbees.Music.apk"
+        val apkSizeBytes = runCatching {
+            val head = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 8_000
+                readTimeout = 12_000
+                setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
+            }
+            try {
+                if (head.responseCode in 200..299) head.contentLengthLong else 0L
+            } finally {
+                head.disconnect()
+            }
+        }.getOrDefault(0L)
+        return RemoteUpdate(
+            versionName = versionName,
+            versionCode = 100 + buildNumber,
+            notes = "Enbees Music v$versionName (build #$buildNumber)",
+            apkUrl = apkUrl,
+            apkSizeBytes = apkSizeBytes,
+            publishedAtMs = 0L
+        )
     }
 
     private fun parseRemoteUpdate(json: String): RemoteUpdate? {
