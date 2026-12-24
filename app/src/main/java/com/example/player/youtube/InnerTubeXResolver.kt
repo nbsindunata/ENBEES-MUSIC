@@ -2,6 +2,7 @@ package com.example.player.youtube
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.InnerTubeLogEvent
@@ -59,6 +60,9 @@ class InnerTubeXResolver(
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile
+    var debugLogging: Boolean = true
+
     private val logger: InnerTubeLogger = object : InnerTubeLogger {
         override fun log(event: InnerTubeLogEvent) {
             val message = buildString {
@@ -76,7 +80,7 @@ class InnerTubeXResolver(
             val sanitized = message
                 .replace(Regex("""(?i)(cookie|authorization|sapisid|sid)\s*[:=]\s*\S+"""), "$1=[redacted]")
             when (event.level) {
-                InnerTubeLogLevel.DEBUG -> Unit
+                InnerTubeLogLevel.DEBUG -> if (debugLogging) Log.d(SPEED_TAG, "[ITX_DBG] $sanitized")
                 InnerTubeLogLevel.INFO -> Log.i(TAG, sanitized)
                 InnerTubeLogLevel.WARN -> Log.w(TAG, sanitized)
                 InnerTubeLogLevel.ERROR -> Log.e(TAG, sanitized)
@@ -205,14 +209,37 @@ class InnerTubeXResolver(
     private val excludedByVideo = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
 
     init {
+        val hasCachedBeforeWarm = repository.cachedJson.isNotBlank()
+        Log.i(
+            SPEED_TAG,
+            "[CONFIG] init_cache cached=$hasCachedBeforeWarm bytes=${repository.cachedJson.length} " +
+                "cachedAtMs=${repository.cachedAtMs} source=${repository.cachedSourceUrl.ifBlank { repository.sourceUrl }}"
+        )
         scope.launch {
-            delay(WARM_DELAY_MS)
-            runCatching { extractor.prewarm() }
-                .onFailure { t ->
-                    if (t !is CancellationException) {
-                        Log.w(TAG, "InnerTubeX prewarm skipped: ${t.message}")
-                    }
-                }
+            if (WARM_DELAY_MS > 0L) delay(WARM_DELAY_MS)
+            val warmStart = SystemClock.elapsedRealtime()
+            Log.i(SPEED_TAG, "[WARM] start t=$warmStart")
+            try {
+                extractor.prewarm()
+                val warmMs = (SystemClock.elapsedRealtime() - warmStart).coerceAtLeast(0L)
+                val cfgJson = repository.cachedJson
+                val cfgBytes = cfgJson.length
+                val cfgLoaded = cfgBytes > 0 && repository.cachedSourceUrl.contains("player_configs.json", ignoreCase = true)
+                Log.i(SPEED_TAG, "[WARM] done durMs=$warmMs status=OK")
+                Log.i(
+                    SPEED_TAG,
+                    "[CONFIG] faraday_player_configs loaded=$cfgLoaded bytes=$cfgBytes cachedAtMs=${repository.cachedAtMs} etag=${repository.cachedEtag.ifBlank { "-" }}"
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val warmMs = (SystemClock.elapsedRealtime() - warmStart).coerceAtLeast(0L)
+                Log.w(SPEED_TAG, "[WARM] error durMs=$warmMs err=${t.javaClass.simpleName}:${t.message}")
+                Log.w(
+                    SPEED_TAG,
+                    "[CONFIG] faraday_player_configs cached=${repository.cachedJson.isNotBlank()} bytes=${repository.cachedJson.length}"
+                )
+            }
         }
     }
 
@@ -342,6 +369,7 @@ class InnerTubeXResolver(
 
     companion object {
         private const val TAG = "InnerTubeXResolver"
+        internal const val SPEED_TAG = "ENBEES_SPEED"
         private const val PREFS_NAME = "innertubex_player_config"
         private const val KEY_JSON = "json"
         private const val KEY_CACHED_AT_MS = "cached_at_ms"
@@ -349,7 +377,7 @@ class InnerTubeXResolver(
         private const val KEY_ETAG = "etag"
         private const val PLAYER_CONFIG_SOURCE_URL =
             "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
-        private const val WARM_DELAY_MS = 2_000L
+        private const val WARM_DELAY_MS = 0L
         private const val MAX_MINTED_ENTRIES = 64
         const val EXCLUDE_TTL_MS = 10L * 60_000L
 

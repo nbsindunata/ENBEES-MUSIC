@@ -36,6 +36,7 @@ import androidx.media3.session.SessionResult
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.EnbeesDatabase
+import com.example.player.youtube.StreamResolver
 import com.example.repository.OnlineStreamRepository
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -392,6 +393,12 @@ class PlaybackService : MediaSessionService() {
                     if (player.volume < 0.99f) player.volume = 1.0f
                     publishRealTrackFormat(player)
                     refreshUsbIfRelevant(player)
+                    val currentItem = player.currentMediaItem
+                    StreamResolver.logPlayerFirstFrameIfPending(
+                        mediaId = currentItem?.mediaId,
+                        uriString = currentItem?.localConfiguration?.uri?.toString(),
+                        trigger = "STATE_READY"
+                    )
                 }
                 scheduleIdleStopIfNeeded(player)
             }
@@ -402,6 +409,12 @@ class PlaybackService : MediaSessionService() {
                     if (player.volume < 0.99f) {
                         player.volume = 1.0f
                     }
+                    val currentItem = player.currentMediaItem
+                    StreamResolver.logPlayerFirstFrameIfPending(
+                        mediaId = currentItem?.mediaId,
+                        uriString = currentItem?.localConfiguration?.uri?.toString(),
+                        trigger = "IS_PLAYING"
+                    )
                 }
                 scheduleIdleStopIfNeeded(player)
             }

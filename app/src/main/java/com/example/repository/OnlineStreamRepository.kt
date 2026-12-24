@@ -275,7 +275,6 @@ class OnlineStreamRepository(
         withContext(Dispatchers.IO) {
             try {
                 ensureNewPipeInitialized()
-                visitorDataProvider.ensureVisitorData(refresh = false)
                 val effectiveQuery = query.trim().ifBlank { "musik populer indonesia official audio" }
                 val searchExtractor = ServiceList.YouTube.getSearchExtractor(effectiveQuery)
                 searchExtractor.fetchPage()
@@ -644,7 +643,7 @@ class OnlineStreamRepository(
 
         val jobs = buildList {
             add(launch(Dispatchers.IO) {
-                withTimeoutOrNull(4200L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }?.let { b ->
+                withTimeoutOrNull(7500L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
                         buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
@@ -727,7 +726,10 @@ class OnlineStreamRepository(
                 )
             )
         } else if (finalBundle != null && finalBundle.tracks.isNotEmpty()) {
-            searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
+            val hasYouTube = finalBundle.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
+            if (hasYouTube) {
+                searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
+            }
         }
     }
 
@@ -754,7 +756,7 @@ class OnlineStreamRepository(
                 async { withTimeoutOrNull(3200L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() } },
                 async { withTimeoutOrNull(3400L) { runCatching { fetchBandcamp(cleanQuery) }.getOrNull() } },
                 async { withTimeoutOrNull(3600L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() } },
-                async { withTimeoutOrNull(4200L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() } }
+                async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() } }
             ).awaitAll().filterNotNull()
 
             if (bundles.isEmpty()) {
@@ -765,7 +767,10 @@ class OnlineStreamRepository(
 
             val resultBundle = buildMergedSearchBundle(bundles, cleanQuery)
             if (resultBundle.tracks.isNotEmpty()) {
-                searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), resultBundle)
+                val hasYouTube = resultBundle.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
+                if (hasYouTube) {
+                    searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), resultBundle)
+                }
             }
             Result.success(resultBundle)
         }
@@ -822,7 +827,7 @@ class OnlineStreamRepository(
         coroutineScope {
             val bundles = discoveryQueries.flatMap { q ->
                 listOf(
-                    async { withTimeoutOrNull(4200L) { runCatching { fetchYouTube(q) }.getOrNull() } },
+                    async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(q) }.getOrNull() } },
                     async { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } },
                     async { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
                 )
@@ -1966,7 +1971,15 @@ class OnlineStreamRepository(
         val uri = track.uriString
 
         getValidCachedStreamUrl(stableId)?.let { cached ->
-            if (!isStreamUrlFailed(cached)) return Result.success(trackWithCachedUrl(track, cached))
+            if (!isStreamUrlFailed(cached)) {
+                if (stableId.startsWith("enbees://youtube/", ignoreCase = true)) {
+                    val vid = extractVideoIdFromUrl(stableId) ?: stableId.removePrefix("enbees://youtube/")
+                    val t = android.os.SystemClock.elapsedRealtime()
+                    StreamResolver.markResolveStart(vid, t)
+                    Log.i(StreamResolver.SPEED_TAG, "[RESOLVE_START] videoId=$vid t=$t repo_cache_hit=true")
+                }
+                return Result.success(trackWithCachedUrl(track, cached))
+            }
         }
 
         val isVirtualEnbeesUri = stableId.startsWith("enbees://", ignoreCase = true) ||
@@ -2889,14 +2902,22 @@ class OnlineStreamRepository(
     private suspend fun fetchYouTube(query: String): OnlineSearchResultBundle = coroutineScope {
         val rawBundle = if (query.isBlank()) {
             val idDeferred = async {
-                withTimeoutOrNull(3300L) {
-                    searchYouTubeTracks("lagu populer indonesia hits official audio", limit = 10).getOrNull()
-                }
+                raceFirstNonNull(
+                    timeoutMs = 4500L,
+                    producers = listOf(
+                        { runCatching { fetchYouTubeViaInnerTube("lagu populer indonesia hits official audio") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
+                        { searchYouTubeTracks("lagu populer indonesia hits official audio", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
+                    )
+                )
             }
             val globalDeferred = async {
-                withTimeoutOrNull(3300L) {
-                    searchYouTubeTracks("top global hits official audio", limit = 10).getOrNull()
-                }
+                raceFirstNonNull(
+                    timeoutMs = 4500L,
+                    producers = listOf(
+                        { runCatching { fetchYouTubeViaInnerTube("top global hits official audio") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
+                        { searchYouTubeTracks("top global hits official audio", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
+                    )
+                )
             }
             val idRes = idDeferred.await()
             val glRes = globalDeferred.await()
@@ -2906,18 +2927,27 @@ class OnlineStreamRepository(
                 .distinctBy { it.id }
             OnlineSearchResultBundle(combinedTracks, combinedPlaylists)
         } else {
-            withTimeoutOrNull(3500L) {
-                searchYouTubeTracks(query, limit = 16).getOrNull()
-            } ?: OnlineSearchResultBundle(emptyList(), emptyList())
+            // Race direct InnerTube JSON search and NewPipeExtractor in parallel so whichever
+            // succeeds first returns immediately without waiting on sequential timeouts.
+            val primaryProducers = listOf<suspend () -> OnlineSearchResultBundle?>(
+                {
+                    runCatching { fetchYouTubeViaInnerTube(query) }
+                        .onFailure { Log.w(TAG, "InnerTube search failed: ${it.message}") }
+                        .getOrNull()
+                        ?.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
+                },
+                {
+                    searchYouTubeTracks(query, limit = 16)
+                        .onFailure { Log.w(TAG, "NewPipe search failed: ${it.message}") }
+                        .getOrNull()
+                        ?.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
+                }
+            )
+            raceFirstNonNull(timeoutMs = 4500L, producers = primaryProducers)
+                ?: OnlineSearchResultBundle(emptyList(), emptyList())
         }.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
             ?: run {
                 val producers = buildList<suspend () -> OnlineSearchResultBundle?> {
-                    if (query.isNotBlank()) {
-                        add {
-                            runCatching { fetchYouTubeViaInnerTube(query) }.getOrNull()
-                                ?.takeIf { it.tracks.isNotEmpty() || it.playlists.isNotEmpty() }
-                        }
-                    }
                     buildOrderedBaseUrls(preferredPipedBase, pipedInstances).forEach { base ->
                         add {
                             runCatching { fetchYouTubeViaPiped(base, query) }.getOrNull()
@@ -2933,7 +2963,7 @@ class OnlineStreamRepository(
                         }
                     }
                 }
-                raceFirstNonNull(timeoutMs = 2600L, producers = producers)
+                raceFirstNonNull(timeoutMs = 2800L, producers = producers)
                     ?: OnlineSearchResultBundle(emptyList(), emptyList())
             }
 
@@ -2948,14 +2978,15 @@ class OnlineStreamRepository(
     }
 
     private suspend fun fetchYouTubeViaInnerTube(query: String): OnlineSearchResultBundle {
-        val vData = visitorDataProvider.ensureVisitorData(refresh = false)
+        // Use cached visitorData immediately without stalling search on sw.js_data network call.
+        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
         val payload = JSONObject().apply {
             put("query", query)
             put("context", JSONObject().apply {
                 put("client", JSONObject().apply {
                     put("clientName", PlayerClientMatcher.WEB.clientName)
                     put("clientVersion", PlayerClientMatcher.WEB.clientVersion)
-                    put("hl", "id")
+                    put("hl", "en")
                     put("gl", "ID")
                     if (!vData.isNullOrBlank()) put("visitorData", vData)
                 })
@@ -3003,7 +3034,7 @@ class OnlineStreamRepository(
     private fun parseInnerTubeVideoRenderer(vr: JSONObject): TrackEntity? {
         val videoId = vr.optString("videoId").trim()
         if (videoId.isBlank()) return null
-        val durationMs = parseDurationMs(extractInnerTubeText(vr.optJSONObject("lengthText")))
+        val durationMs = parseInnerTubeDurationMs(extractInnerTubeText(vr.optJSONObject("lengthText")))
         if (durationMs <= 0L) return null
         val title = extractInnerTubeText(vr.optJSONObject("title")).ifBlank { return null }
         val artist = extractInnerTubeText(vr.optJSONObject("ownerText"))
@@ -4441,6 +4472,18 @@ class OnlineStreamRepository(
         return result
     }
 
+    internal fun parseInnerTubeDurationMs(raw: String): Long {
+        val text = raw.trim()
+        if (text.isBlank()) return 0L
+        val normalized = if (':' !in text && '.' in text) text.replace('.', ':') else text
+        val parts = normalized.split(":").mapNotNull { it.trim().toLongOrNull() }
+        return when (parts.size) {
+            2 -> ((parts[0] * 60L) + parts[1]) * 1000L
+            3 -> ((parts[0] * 3600L) + (parts[1] * 60L) + parts[2]) * 1000L
+            else -> parseDurationMs(raw)
+        }.coerceAtLeast(0L)
+    }
+
     private fun parseDurationMs(raw: Any?): Long {
         val text = raw?.toString()?.trim().orEmpty()
         if (text.isBlank() || text.equals("null", ignoreCase = true)) return 0L
@@ -4502,8 +4545,17 @@ class OnlineStreamRepository(
         val httpClient = if (fast) fastClient else client
         return runCatching {
             SharedYouTubeHttpClient.executeWithRetry(maxRetries = 2) {
-                httpClient.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        resp.body?.string()
+                    } else {
+                        Log.w(TAG, "POST $url failed: HTTP ${resp.code}")
+                        null
+                    }
+                }
             }
+        }.onFailure { t ->
+            Log.w(TAG, "POST $url exception: ${t.message}")
         }.getOrNull()
     }
 

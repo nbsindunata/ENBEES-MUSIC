@@ -1,6 +1,7 @@
 package com.example.player.youtube
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -164,7 +165,12 @@ class StreamResolver(
     }
 
     fun probe(url: String): ProbeResult {
-        if (!url.startsWith("http", ignoreCase = true)) return ProbeResult.REFUSED
+        val probeStart = SystemClock.elapsedRealtime()
+        val client = PlayerClient.extractClientNameParam(url) ?: "-"
+        if (!url.startsWith("http", ignoreCase = true)) {
+            Log.w(SPEED_TAG, "[PROBE] result=REFUSED httpCode=-1 durMs=0 client=$client reason=non_http")
+            return ProbeResult.REFUSED
+        }
         val rangeHeader = buildProbeRangeHeader(url)
         val headers = mediaHeadersFor(url)
         val reqBuilder = Request.Builder()
@@ -177,35 +183,52 @@ class StreamResolver(
             }
         }
 
-        return try {
+        var httpCode = -1
+        var reason = ""
+        val result = try {
             probeClient.newCall(reqBuilder.build()).execute().use { resp ->
-                val code = resp.code
-                if (code in REFUSED_HTTP_CODES) {
-                    return ProbeResult.REFUSED
-                }
-                if (code != 416 && !resp.isSuccessful) {
-                    return ProbeResult.UNREACHABLE
-                }
-                val contentType = resp.header("Content-Type").orEmpty().trim().lowercase(Locale.US)
-                if (code != 416 && contentType.isNotEmpty() && !contentType.startsWith("audio/")) {
-                    return ProbeResult.REFUSED
-                }
-                if (code == 416) {
-                    return ProbeResult.OK
-                }
-                val body = resp.body ?: return ProbeResult.UNREACHABLE
-                val hasProbeBytes = runCatching { body.source().request(PROBE_BYTES) }.getOrDefault(false)
-                if (hasProbeBytes || body.contentLength() in 1L..PROBE_BYTES) {
-                    ProbeResult.OK
-                } else {
+                httpCode = resp.code
+                if (httpCode in REFUSED_HTTP_CODES) {
+                    reason = "refused_http"
+                    ProbeResult.REFUSED
+                } else if (httpCode != 416 && !resp.isSuccessful) {
+                    reason = "http_error"
                     ProbeResult.UNREACHABLE
+                } else {
+                    val contentType = resp.header("Content-Type").orEmpty().trim().lowercase(Locale.US)
+                    if (httpCode != 416 && contentType.isNotEmpty() && !contentType.startsWith("audio/")) {
+                        reason = "non_audio_ct:$contentType"
+                        ProbeResult.REFUSED
+                    } else if (httpCode == 416) {
+                        ProbeResult.OK
+                    } else {
+                        val body = resp.body
+                        val hasProbeBytes = if (body != null) {
+                            runCatching { body.source().request(PROBE_BYTES) }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                        if (body != null && (hasProbeBytes || body.contentLength() in 1L..PROBE_BYTES)) {
+                            ProbeResult.OK
+                        } else {
+                            reason = "empty_body"
+                            ProbeResult.UNREACHABLE
+                        }
+                    }
                 }
             }
-        } catch (_: IOException) {
+        } catch (ioe: IOException) {
+            reason = "${ioe.javaClass.simpleName}:${ioe.message}"
             ProbeResult.UNREACHABLE
-        } catch (_: LinkageError) {
+        } catch (le: LinkageError) {
+            reason = "${le.javaClass.simpleName}:${le.message}"
             ProbeResult.UNREACHABLE
         }
+
+        val probeMs = (SystemClock.elapsedRealtime() - probeStart).coerceAtLeast(0L)
+        val suffix = if (reason.isNotBlank()) " reason=$reason" else ""
+        Log.i(SPEED_TAG, "[PROBE] result=${result.name} httpCode=$httpCode durMs=$probeMs client=$client$suffix")
+        return result
     }
 
     @Throws(IOException::class)
@@ -219,11 +242,20 @@ class StreamResolver(
             throw PermanentlyUnplayableException("ID video YouTube tidak valid.")
         }
 
+        val resolveStartMs = SystemClock.elapsedRealtime()
+        markResolveStart(cleanId, resolveStartMs)
+        Log.i(SPEED_TAG, "[RESOLVE_START] videoId=$cleanId t=$resolveStartMs maxKbps=$maxKbps requireM4a=$requireM4a")
+
         // 1. Check recent cache (TTL 20 min, max 32 entries)
-        getCachedStream(cleanId, maxKbps, requireM4a)?.let { return it }
+        getCachedStream(cleanId, maxKbps, requireM4a)?.let { cached ->
+            val cacheDurMs = (SystemClock.elapsedRealtime() - resolveStartMs).coerceAtLeast(0L)
+            Log.i(SPEED_TAG, "[RESOLVE_START] cache_hit videoId=$cleanId source=${cached.source} durMs=$cacheDurMs")
+            return cached
+        }
 
         // 2. Check unplayable cache (TTL 10 min)
         checkUnplayable(cleanId)?.let { reason ->
+            Log.w(SPEED_TAG, "[RESOLVE_START] unplayable_cache_hit videoId=$cleanId reason=$reason")
             throw PermanentlyUnplayableException(reason)
         }
 
@@ -261,18 +293,33 @@ class StreamResolver(
         if (innerTubeXResolver != null) {
             val skipClients = mutableSetOf<String>()
             for (attempt in 1..MAX_RESOLVE_ATTEMPTS) {
+                val itxStart = SystemClock.elapsedRealtime()
                 try {
                     val extracted = innerTubeXResolver.extract(
                         videoId = videoId,
                         maxKbps = maxKbps,
                         skipClients = skipClients,
                         requireM4a = requireM4a
-                    ) ?: continue
+                    )
+                    val itxMs = (SystemClock.elapsedRealtime() - itxStart).coerceAtLeast(0L)
+                    if (extracted == null) {
+                        Log.w(SPEED_TAG, "[ITX] attempt=$attempt videoId=$videoId profileId=- durMs=$itxMs result=null")
+                        continue
+                    }
 
                     val url = extracted.audioUrl.trim()
+                    Log.i(
+                        SPEED_TAG,
+                        "[ITX] attempt=$attempt videoId=$videoId profileId=${extracted.profileId} " +
+                            "durMs=$itxMs result=extracted client=${PlayerClient.extractClientNameParam(url) ?: "-"}"
+                    )
                     if (isLiveStreamUrl(url)) {
                         // 5. Live stream -> fetch HLS manifest URL via NewPipe
+                        val npStart = SystemClock.elapsedRealtime()
+                        Log.i(SPEED_TAG, "[NEWPIPE] live_hls_called videoId=$videoId")
                         val liveStream = extractLiveHlsViaNewPipe(videoId)
+                        val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                        Log.i(SPEED_TAG, "[NEWPIPE] live_hls_done videoId=$videoId durMs=$npMs success=${liveStream != null}")
                         if (liveStream != null) {
                             putCachedStream(videoId, liveStream, maxKbps, requireM4a)
                             return liveStream
@@ -310,14 +357,22 @@ class StreamResolver(
                         }
                     }
                 } catch (ce: CancellationException) {
+                    val itxMs = (SystemClock.elapsedRealtime() - itxStart).coerceAtLeast(0L)
+                    Log.w(SPEED_TAG, "[ITX] attempt=$attempt videoId=$videoId profileId=- durMs=$itxMs result=cancelled")
                     throw ce
                 } catch (pue: PermanentlyUnplayableException) {
+                    val itxMs = (SystemClock.elapsedRealtime() - itxStart).coerceAtLeast(0L)
+                    Log.w(SPEED_TAG, "[ITX] attempt=$attempt videoId=$videoId profileId=- durMs=$itxMs error=Permanent:${pue.message}")
                     markUnplayable(videoId, pue.message ?: "Konten YouTube tidak dapat diputar.")
                     throw pue
                 } catch (le: LinkageError) {
+                    val itxMs = (SystemClock.elapsedRealtime() - itxStart).coerceAtLeast(0L)
+                    Log.w(SPEED_TAG, "[ITX] attempt=$attempt videoId=$videoId profileId=- durMs=$itxMs error=LinkageError:${le.message}")
                     lastError = IOException("InnerTubeX linkage error", le)
                     break
                 } catch (t: Throwable) {
+                    val itxMs = (SystemClock.elapsedRealtime() - itxStart).coerceAtLeast(0L)
+                    Log.w(SPEED_TAG, "[ITX] attempt=$attempt videoId=$videoId profileId=- durMs=$itxMs error=${t.javaClass.simpleName}:${t.message}")
                     lastError = t
                     if (isPermanentFailure(t)) {
                         val msg = t.message ?: "Konten YouTube tidak dapat diputar."
@@ -331,22 +386,38 @@ class StreamResolver(
 
         // 6. Fallback engine: NewPipeExtractor (up to 3 attempts, backoff 1000L * attempt)
         for (attempt in 1..MAX_RESOLVE_ATTEMPTS) {
+            val npStart = SystemClock.elapsedRealtime()
+            Log.i(SPEED_TAG, "[NEWPIPE] called attempt=$attempt videoId=$videoId")
             try {
                 val resolved = extractStreamViaNewPipe(videoId, maxKbps, requireM4a)
+                val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                Log.i(
+                    SPEED_TAG,
+                    "[NEWPIPE] done attempt=$attempt videoId=$videoId durMs=$npMs success=${resolved != null} " +
+                        "source=${resolved?.source ?: "-"}"
+                )
                 if (resolved != null) {
                     putCachedStream(videoId, resolved, maxKbps, requireM4a)
                     return resolved
                 }
             } catch (ce: CancellationException) {
+                val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                Log.w(SPEED_TAG, "[NEWPIPE] cancelled attempt=$attempt videoId=$videoId durMs=$npMs")
                 throw ce
             } catch (pue: PermanentlyUnplayableException) {
+                val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                Log.w(SPEED_TAG, "[NEWPIPE] error attempt=$attempt videoId=$videoId durMs=$npMs err=Permanent:${pue.message}")
                 markUnplayable(videoId, pue.message ?: "Konten YouTube tidak dapat diputar.")
                 throw pue
             } catch (le: LinkageError) {
+                val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                Log.w(SPEED_TAG, "[NEWPIPE] error attempt=$attempt videoId=$videoId durMs=$npMs err=LinkageError:${le.message}")
                 val ioe = IOException("NewPipe linkage error", le)
                 lastError = ioe
                 break
             } catch (t: Throwable) {
+                val npMs = (SystemClock.elapsedRealtime() - npStart).coerceAtLeast(0L)
+                Log.w(SPEED_TAG, "[NEWPIPE] error attempt=$attempt videoId=$videoId durMs=$npMs err=${t.javaClass.simpleName}:${t.message}")
                 lastError = t
                 if (isPermanentFailure(t)) {
                     val msg = t.message ?: "Konten YouTube tidak dapat diputar."
@@ -610,6 +681,7 @@ class StreamResolver(
 
     companion object {
         private const val TAG = "StreamResolver"
+        internal const val SPEED_TAG = "ENBEES_SPEED"
         private const val MAX_RECENT_ENTRIES = 32
         private const val RECENT_TTL_MS = 20L * 60_000L
         private const val UNPLAYABLE_TTL_MS = 10L * 60_000L
@@ -623,6 +695,7 @@ class StreamResolver(
 
         private val newPipeInitialized = AtomicBoolean(false)
         private val newPipeInitLock = Any()
+        private val resolveStartByVideoId = ConcurrentHashMap<String, Long>()
 
         @Volatile
         private var instance: StreamResolver? = null
@@ -631,6 +704,33 @@ class StreamResolver(
             return instance ?: synchronized(this) {
                 instance ?: StreamResolver(context.applicationContext).also { instance = it }
             }
+        }
+
+        fun markResolveStart(videoId: String, elapsedMs: Long = SystemClock.elapsedRealtime()) {
+            val cleanId = videoId.trim()
+            if (cleanId.isNotBlank()) {
+                resolveStartByVideoId[cleanId] = elapsedMs
+            }
+        }
+
+        fun extractYouTubeVideoIdFromMedia(mediaId: String?, uriString: String?): String? {
+            ResolvingDataSource.extractEnbeesYouTubeVideoId(mediaId)?.let { return it }
+            ResolvingDataSource.extractEnbeesYouTubeVideoId(uriString)?.let { return it }
+            return uriString?.toHttpUrlOrNull()?.queryParameter("v")?.trim()?.takeIf { it.isNotBlank() }
+        }
+
+        fun logPlayerFirstFrameIfPending(
+            mediaId: String?,
+            uriString: String?,
+            trigger: String
+        ) {
+            val videoId = extractYouTubeVideoIdFromMedia(mediaId, uriString) ?: return
+            val startMs = resolveStartByVideoId.remove(videoId) ?: return
+            val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+            Log.i(
+                SPEED_TAG,
+                "[PLAYER_FIRST_FRAME] videoId=$videoId trigger=$trigger totalFromResolveStartMs=$elapsedMs"
+            )
         }
 
         internal fun isLiveStreamUrl(url: String): Boolean {

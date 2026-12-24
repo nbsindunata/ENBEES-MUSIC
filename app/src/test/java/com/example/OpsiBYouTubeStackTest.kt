@@ -414,4 +414,15 @@ class OpsiBYouTubeStackTest {
         assertTrue(AudioPlayerManager.shouldEvictCacheForError(http403, 403))
         assertTrue(AudioPlayerManager.shouldEvictCacheForError(http403, 410))
     }
+
+    @Test
+    fun onlineStreamRepository_parsesColonAndIndonesianDotYouTubeDurations() {
+        val repo = com.example.repository.OnlineStreamRepository(context = null)
+        assertEquals(163_000L, repo.parseInnerTubeDurationMs("2:43"))
+        assertEquals(163_000L, repo.parseInnerTubeDurationMs("2.43"))
+        assertEquals(298_000L, repo.parseInnerTubeDurationMs("4.58"))
+        assertEquals(3_763_000L, repo.parseInnerTubeDurationMs("1:02:43"))
+        assertEquals(3_763_000L, repo.parseInnerTubeDurationMs("1.02.43"))
+        assertEquals(0L, repo.parseInnerTubeDurationMs(""))
+    }
 }
