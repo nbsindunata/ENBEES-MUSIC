@@ -211,6 +211,50 @@ object LrcParser {
             }
     }
 
+    /**
+     * Re-sync auto-fetched lyrics when this track's version runs longer
+     * or shorter than the version the timestamps were made for (extended
+     * intro/outro, slower upload, radio edit). The giveaway is the gap
+     * after the last lyric line: a normal outro leaves roughly 3-20s.
+     * A much larger gap means the extra time is spread through the song,
+     * so every timestamp is stretched proportionally, anchored at the
+     * first line (the intro offset the singer actually starts at stays).
+     * Lyrics running past the track end are compressed the same way.
+     * Manual/AI/user-adjusted lyrics must not pass through here.
+     */
+    fun resyncSyncedLrcToTrackDuration(rawLrc: String, trackDurationMs: Long): String {
+        if (trackDurationMs <= 0L) return rawLrc
+        val parsed = parseSyncedLrc(rawLrc)
+        if (parsed.size < 8) return rawLrc
+        val firstStart = parsed.first().timeMs
+        val gaps = parsed.zipWithNext { a, b -> b.timeMs - a.timeMs }
+            .filter { it in 500L..30_000L }.sorted()
+        val medianGap = if (gaps.isEmpty()) 3_500L else gaps[gaps.size / 2]
+        val lastEnd = parsed.maxOf { it.endTimeMs ?: (it.timeMs + medianGap) }
+        if (lastEnd <= firstStart + 30_000L) return rawLrc
+        val outroGap = trackDurationMs - lastEnd
+        // Normal outro: nothing to fix.
+        if (outroGap in -3_000L..22_000L) return rawLrc
+        // Target outro ~12s; distribute the excess over the lyric body.
+        val targetLastEnd = trackDurationMs - 12_000L
+        if (targetLastEnd <= firstStart + 30_000L) return rawLrc
+        val scale = (targetLastEnd - firstStart).toDouble() / (lastEnd - firstStart).toDouble()
+        if (scale !in 0.80..1.30) return rawLrc
+        fun mapTime(t: Long): Long =
+            (firstStart + (t - firstStart) * scale).toLong().coerceAtLeast(0L)
+        val scaled = parsed.map { line ->
+            val newStart = mapTime(line.timeMs)
+            val newEnd = line.endTimeMs?.let { mapTime(it).coerceAtLeast(newStart) }
+            val newWords = line.words.map { w ->
+                val ws = mapTime(w.startMs)
+                val we = mapTime(w.endMs).coerceAtLeast(ws + 40L)
+                w.copy(startMs = ws, endMs = we)
+            }
+            line.copy(timeMs = newStart, endTimeMs = newEnd, words = newWords)
+        }
+        return formatLrc(scaled)
+    }
+
     fun shiftSyncedLrc(rawLrc: String, deltaMs: Long): String {
         val parsed = parseSyncedLrc(rawLrc)
         if (parsed.isEmpty()) return rawLrc

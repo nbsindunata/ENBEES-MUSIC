@@ -214,8 +214,22 @@ fun PlayerScreen(
     }
     val seekSliderValue = (effectivePositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
-    val parsedSynced = remember(lyrics?.syncedLyrics) {
-        LrcParser.parseSyncedLrc(lyrics?.syncedLyrics.orEmpty())
+    val parsedSynced = remember(lyrics?.syncedLyrics, lyrics?.source, track.durationMs) {
+        val raw = lyrics?.syncedLyrics.orEmpty()
+        val source = lyrics?.source.orEmpty()
+        // Auto-fetched lyrics may come from a shorter/longer version of
+        // the song; stretch them to this track's duration. Manual, AI
+        // and user-adjusted lyrics are already aligned to this track.
+        val isAutoLyrics = listOf("LRCLIB", "YouLyPlus", "Lyrics.ovh", "LyricsPlus")
+            .any { source.contains(it, ignoreCase = true) } &&
+            !source.contains("Adjusted", ignoreCase = true)
+        LrcParser.parseSyncedLrc(
+            if (isAutoLyrics) {
+                LrcParser.resyncSyncedLrcToTrackDuration(raw, track.durationMs)
+            } else {
+                raw
+            }
+        )
     }
     val audioSpecLine = remember(track.uriString, track.formatLabel, track.sampleRateHz, track.bitrateKbps, track.bitDepth, track.isLossless) {
         "${track.technicalSummary()} • Stereo"

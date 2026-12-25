@@ -657,7 +657,10 @@ class OnlineStreamRepository(
                 }
             }
 
-        val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
+        val sortedTracks = sortBySearchRelevanceThenQuality(
+            dedupeSameSongPerPlatform(uniqueTracks, cleanQuery),
+            cleanQuery
+        )
         val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
             .distinctBy { "${it.platform.name}:${it.id}" }
             .let { playlists ->
@@ -672,6 +675,76 @@ class OnlineStreamRepository(
             }
 
         return OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
+    }
+
+    /**
+     * One copy per platform for the same song. UGC platforms (Audius,
+     * SoundCloud, Archive) often carry the same track uploaded by four
+     * different accounts; search showed all four. Cluster by platform +
+     * core title + similar duration (uploader/artist text differs, so it
+     * cannot be part of the identity) and keep only the best-quality
+     * copy: Hi-Res/lossless first, then bitrate/sample rate, originality
+     * and artwork. Single-word titles with different artists are left
+     * alone — those are usually genuinely different songs.
+     */
+    private fun dedupeSameSongPerPlatform(
+        tracks: List<TrackEntity>,
+        cleanQuery: String
+    ): List<TrackEntity> {
+        if (tracks.size < 2) return tracks
+        fun qualityScore(t: TrackEntity): Double =
+            (if (t.isHiRes) 1000.0 else 0.0) +
+                (if (t.isLossless) 700.0 else 0.0) +
+                t.bitrateKbps.toDouble() +
+                t.sampleRateHz / 1000.0 +
+                computeOriginalityScore(t, cleanQuery) +
+                (if (t.filePath.startsWith("http", ignoreCase = true)) 25.0 else 0.0)
+        val queryNorm = MetadataParser.normalize(cleanQuery)
+        val groups = tracks.groupBy { t ->
+            val coreTitle = normalizeTitleForDuplicate(cleanRawTrackTitle(t.title))
+            "${t.folderName}|$coreTitle"
+        }
+        val kept = mutableListOf<TrackEntity>()
+        for ((key, group) in groups) {
+            if (group.size == 1) {
+                kept.add(group.first())
+                continue
+            }
+            val coreTitle = key.substringAfter('|')
+            val titleTokens = coreTitle.split(' ').filter { it.length >= 2 }
+            val sameArtist = group
+                .map { MetadataParser.normalize(cleanRawArtist(it.artist)) }
+                .distinct().size == 1
+            val collapsible = titleTokens.size >= 2 || sameArtist ||
+                (coreTitle.isNotBlank() && queryNorm.contains(coreTitle))
+            if (!collapsible) {
+                kept.addAll(group)
+                continue
+            }
+            // Cluster by duration: same song uploads land within ~20s of
+            // each other; a very different duration is a different version
+            // (live/extended) and keeps its own row.
+            val sorted = group.sortedBy { it.durationMs }
+            var cluster = mutableListOf<TrackEntity>()
+            fun flushCluster() {
+                if (cluster.isNotEmpty()) {
+                    kept.add(cluster.maxByOrNull { qualityScore(it) } ?: cluster.first())
+                    cluster = mutableListOf()
+                }
+            }
+            for (t in sorted) {
+                val ref = cluster.firstOrNull()
+                val sameCluster = ref == null ||
+                    t.durationMs == 0L || ref.durationMs == 0L ||
+                    kotlin.math.abs(t.durationMs - ref.durationMs) <= 20_000L
+                if (!sameCluster) flushCluster()
+                cluster.add(t)
+            }
+            flushCluster()
+        }
+        // Preserve the incoming order of the survivors.
+        val keptIds = kept.map { it.uriString }.toSet()
+        return tracks.filter { it.uriString in keptIds }
     }
 
     fun searchUnifiedStreaming(query: String): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
