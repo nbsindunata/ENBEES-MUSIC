@@ -3360,8 +3360,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val match = Regex(
             """Enbees Music Debug APK \(v(\d+\.\d+\.\d+), build #(\d+)\)"""
         ).find(html) ?: return null
-        val versionName = match.groupValues[1]
         val buildNumber = match.groupValues[2].toIntOrNull() ?: return null
+        val versionName = displayVersionName(match.groupValues[1], buildNumber)
         val apkUrl = "https://github.com/$repo/releases/download/latest/Enbees.Music.apk"
         val apkSizeBytes = runCatching {
             val head = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
@@ -3384,6 +3384,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             apkSizeBytes = apkSizeBytes,
             publishedAtMs = 0L
         )
+    }
+
+    /**
+     * Release titles still say v1.1.<run> (CI workflow), but from build
+     * 200 the app itself is versioned by hundreds: 200 -> 1.2.0,
+     * 305 -> 1.3.5. Normalize what the update card shows so it matches
+     * the installed package name after updating.
+     */
+    private fun displayVersionName(rawVersionName: String, buildNumber: Int?): String {
+        if (buildNumber != null && buildNumber >= 200) {
+            return "1.${buildNumber / 100}.${buildNumber % 100}"
+        }
+        return rawVersionName
     }
 
     private fun parseRemoteUpdate(json: String): RemoteUpdate? {
@@ -3416,12 +3429,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }.orEmpty()
         val buildNumber = Regex("""build\s*#?\s*(\d+)""", RegexOption.IGNORE_CASE)
             .find(releaseText)?.groupValues?.get(1)?.toIntOrNull()
-        // CI publishes versionName 1.1.<run> with versionCode 100 + <run>.
+        // CI publishes versionCode 100 + <run>. Version name is 1.1.<run>
+        // until build 199, then the hundreds scheme (200 -> 1.2.0).
         val versionCode = buildNumber?.plus(100) ?: versionMatch?.let {
             val major = it.groupValues[1].toIntOrNull()
             val minor = it.groupValues[2].toIntOrNull()
             val patch = it.groupValues[3].toIntOrNull()
-            if (major == 1 && minor == 1 && patch != null) 100 + patch else null
+            when {
+                major == 1 && minor == 1 && patch != null -> 100 + patch
+                major == 1 && minor != null && minor >= 2 && patch != null ->
+                    100 + minor * 100 + patch
+                else -> null
+            }
         }
         val publishedAtMs = listOf(
             asset.optString("updated_at"),
@@ -3432,7 +3451,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } ?: 0L
 
         return RemoteUpdate(
-            versionName = versionName.ifBlank { "latest" },
+            versionName = displayVersionName(versionName, buildNumber).ifBlank { "latest" },
             versionCode = versionCode,
             notes = root.optString("body").trim().take(600),
             apkUrl = apkUrl,

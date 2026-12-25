@@ -15,8 +15,19 @@ android {
     applicationId = "com.enbees.music"
     minSdk = 26
     targetSdk = 36
-    versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(2) ?: 2
-    versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
+    val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(2) ?: 2
+    val ciBuildNumber = ciVersionCode - 100
+    versionCode = ciVersionCode
+    // Hundreds version scheme, decided 2026-12-25: builds keep the
+    // 1.1.<build> name until 199, then the middle number becomes the
+    // hundreds digit — build 200 is v1.2.0, 305 is v1.3.5. Derived here
+    // from the version code so it holds even though CI still exports
+    // ANDROID_VERSION_NAME=1.1.<run>.
+    versionName = if (ciBuildNumber >= 200) {
+      "1.${ciBuildNumber / 100}.${ciBuildNumber % 100}"
+    } else {
+      System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
