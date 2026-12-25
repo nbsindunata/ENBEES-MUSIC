@@ -1428,8 +1428,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
                         audioPlayerManager.syncQueuePreservingCurrent(
-                            newQueue = interleaved.queue,
-                            smartRecommendedIds = interleaved.smartRecommendedIds,
+                            newQueueIn = interleaved.queue,
+                            smartRecommendedIdsIn = interleaved.smartRecommendedIds,
                             shuffleMode = ShuffleModeOption.SMART_SHUFFLE
                         )
                     }
@@ -3151,9 +3151,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (cleanedQueue.isNotEmpty()) {
                         audioPlayerManager.syncQueuePreservingCurrent(
-                            newQueue = cleanedQueue,
-                            smartRecommendedIds = emptySet(),
-                            shuffleMode = playerMode
+                            newQueueIn = cleanedQueue,
+                            smartRecommendedIdsIn = emptySet(),
+                            shuffleMode = playerMode,
+                            allowQueueShrink = true
                         )
                     } else {
                         audioPlayerManager.setShuffleModeOption(playerMode)

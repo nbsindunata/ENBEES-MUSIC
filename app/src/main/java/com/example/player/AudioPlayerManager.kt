@@ -522,7 +522,26 @@ class AudioPlayerManager(
         }
 
         val reconstructedItems = (0 until count).map { i -> mediaController.getMediaItemAt(i) }
-        val reconstructedQueue = reconstructedItems.map { it.toTrackEntity() }
+        val reconstructedRaw = reconstructedItems.map { it.toTrackEntity() }
+        // A controller reconnect can expose only a slice of the real
+        // queue; never let it truncate a longer queue we already hold
+        // for the same current track (queue "resetting" to a few songs).
+        val existingCurrent = _state.value.currentTrack
+        val reconstructedQueue = if (
+            queueTracks.size > reconstructedRaw.size &&
+            existingCurrent != null &&
+            queueTracks.any { it.stableId == existingCurrent.stableId || it.uriString == existingCurrent.uriString } &&
+            reconstructedRaw.any { it.stableId == existingCurrent.stableId || it.uriString == existingCurrent.uriString }
+        ) {
+            Log.w(
+                TAG,
+                "[QUEUE] reconnect exposed ${reconstructedRaw.size} items; " +
+                    "preserving existing queue of ${queueTracks.size}"
+            )
+            queueTracks
+        } else {
+            reconstructedRaw
+        }
         val reconstructedSmartIds = reconstructedItems.mapNotNullTo(HashSet()) { item ->
             if (item.mediaMetadata.extras?.getBoolean(EXTRA_IS_SMART_RECOMMENDATION, false) == true) {
                 item.mediaId.takeIf { it.isNotBlank() }
@@ -531,7 +550,11 @@ class AudioPlayerManager(
         queueTracks = reconstructedQueue
         controllerWindowStartIndex = 0
         controllerWindowSize = reconstructedQueue.size
-        val idx = mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
+        val controllerCurrentId = mediaController.currentMediaItem?.mediaId
+        val idx = reconstructedQueue.indexOfFirst {
+            it.stableId == controllerCurrentId || it.uriString == controllerCurrentId
+        }.takeIf { it >= 0 }
+            ?: mediaController.currentMediaItemIndex.coerceIn(0, reconstructedQueue.lastIndex)
         val current = reconstructedQueue[idx]
         val isPlaying = mediaController.isPlaying
         val isBuffering = mediaController.playbackState == Player.STATE_BUFFERING
@@ -703,18 +726,47 @@ class AudioPlayerManager(
     }
 
     fun syncQueuePreservingCurrent(
-        newQueue: List<TrackEntity>,
-        smartRecommendedIds: Set<String>,
-        shuffleMode: ShuffleModeOption
+        newQueueIn: List<TrackEntity>,
+        smartRecommendedIdsIn: Set<String>,
+        shuffleMode: ShuffleModeOption,
+        allowQueueShrink: Boolean = false
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post {
-                syncQueuePreservingCurrent(newQueue, smartRecommendedIds, shuffleMode)
+                syncQueuePreservingCurrent(newQueueIn, smartRecommendedIdsIn, shuffleMode, allowQueueShrink)
             }
             return
         }
-        if (newQueue.isEmpty()) return
+        if (newQueueIn.isEmpty()) return
         val current = _state.value.currentTrack
+        // Guard: a background refresh rebuilding from the original
+        // baseline must not collapse a long radio queue back to a few
+        // songs mid-playback. Merge instead: keep existing order, append
+        // genuinely new tracks. Only an explicit user action (turning
+        // Smart Shuffle off) may shrink the queue.
+        val shrinkBlocked = !allowQueueShrink &&
+            current != null &&
+            queueTracks.size > newQueueIn.size &&
+            queueTracks.any { it.stableId == current.stableId || it.uriString == current.uriString } &&
+            newQueueIn.any { it.stableId == current.stableId || it.uriString == current.uriString }
+        val newQueue = if (shrinkBlocked) {
+            val existingIds = queueTracks.map { it.stableId }.toSet()
+            val additions = newQueueIn.filter { it.stableId !in existingIds }
+            Log.w(
+                TAG,
+                "[QUEUE] blocked shrink ${queueTracks.size} -> ${newQueueIn.size}; " +
+                    "merged ${additions.size} new tracks instead"
+            )
+            queueTracks + additions
+        } else {
+            newQueueIn
+        }
+        val smartRecommendedIds = if (shrinkBlocked) {
+            (_state.value.smartRecommendedIds + smartRecommendedIdsIn)
+                .intersect(newQueue.map { it.stableId }.toSet())
+        } else {
+            smartRecommendedIdsIn
+        }
         val newCurrIdx = if (current != null) {
             newQueue.indexOfFirst { it.stableId == current.stableId || it.uriString == current.uriString }
         } else 0
@@ -745,7 +797,9 @@ class AudioPlayerManager(
         c.shuffleModeEnabled = (shuffleMode == ShuffleModeOption.REGULAR_SHUFFLE)
         val currCtrlIdx = c.currentMediaItemIndex.coerceIn(0, (c.mediaItemCount - 1).coerceAtLeast(0))
         val currItem = c.getMediaItemAt(currCtrlIdx)
-        val currentStillMatches = currItem.mediaId == current.stableId
+        val currentStillMatches = currItem.mediaId == current.stableId ||
+            currItem.mediaId == current.uriString ||
+            currItem.localConfiguration?.uri?.toString() == current.uriString
 
         if (!currentStillMatches) {
             val pos = c.currentPosition.coerceAtLeast(0L)
@@ -2062,9 +2116,16 @@ class AudioPlayerManager(
                 return ErrorRecoveryState(currentId, resetCount + 1, consecutiveSkips)
             }
 
-            // Auto-skip permanently unplayable tracks or tracks that failed after MAX_RECOVERIES,
-            // capped at MAX_CONSECUTIVE_SKIPS so an offline queue is not drained.
-            if (player.hasNextMediaItem() && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
+            // Auto-skip only truly unplayable tracks. Network/HTTP stream
+            // errors belong to the healing path, which re-resolves the
+            // SAME song and resumes mid-track; skipping here raced it and
+            // made songs jump to next by themselves mid-playback. If
+            // healing ultimately fails, the ViewModel advances instead.
+            val shouldAutoSkip = isPermanent ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                (resetCount >= MAX_RECOVERIES &&
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED)
+            if (shouldAutoSkip && player.hasNextMediaItem() && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
                 runCatching {
                     player.seekToNextMediaItem()
                     player.prepare()
