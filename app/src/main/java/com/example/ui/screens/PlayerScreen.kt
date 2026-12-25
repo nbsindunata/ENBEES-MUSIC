@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -230,6 +231,16 @@ fun PlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // Consume taps on empty player areas. The player overlays the
+            // library/home list; without this, a tap on a blank spot fell
+            // through to a track row behind it and opened that row's
+            // options menu (Koleksi Favorit / Unduh / Tidak Tertarik).
+            // Child controls still win their own taps.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
