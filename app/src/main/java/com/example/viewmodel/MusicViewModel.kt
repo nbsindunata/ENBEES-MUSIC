@@ -1024,15 +1024,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         ) {
                             return@launch
                         }
-                        smartShuffleSessionExcludedIds.add(nextTrack.stableId)
-                        smartShuffleTrackLabels[nextTrack.stableId] = buildSmartShuffleDisplayLabel(
-                            track = nextTrack,
+                        val repairedNext = withTimeoutOrNull(4_000L) {
+                            onlineStreamRepository.repairOnlineTrackMetadata(nextTrack)
+                        } ?: nextTrack
+                        smartShuffleSessionExcludedIds.add(repairedNext.stableId)
+                        smartShuffleTrackLabels[repairedNext.stableId] = buildSmartShuffleDisplayLabel(
+                            track = repairedNext,
                             detectedLanguage = nextInfo.detectedLanguage,
                             detectedGenre = nextInfo.detectedGenre
                         )
                         audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
                             currentTrackStableId = seedTrack.stableId,
-                            nextTrack = nextTrack,
+                            nextTrack = repairedNext,
                             isSmartRecommendation = smartStillActive
                         )
                     } catch (ce: CancellationException) {

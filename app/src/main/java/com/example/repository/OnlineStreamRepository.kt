@@ -1683,12 +1683,24 @@ class OnlineStreamRepository(
                     ?.takeIf { it.uriString.startsWith("http", ignoreCase = true) }
                     ?: return false
             }
-            val withArtwork = if (!ready.filePath.startsWith("http", ignoreCase = true)) {
+            val thumbnailed = if (!ready.filePath.startsWith("http", ignoreCase = true)) {
                 extractVideoIdFromUrl(ready.stableId)?.let { videoId ->
                     ready.copy(filePath = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
                 } ?: ready
             } else {
                 ready
+            }
+            // Broken artist ("Title - Single" as the artist) or a video
+            // thumbnail as cover: attach the official catalog artist,
+            // album and original artwork before it reaches the player.
+            val withArtwork = if (hasBrokenOnlineArtist(thumbnailed) ||
+                thumbnailed.filePath.contains("ytimg.com", ignoreCase = true) ||
+                !thumbnailed.filePath.startsWith("http", ignoreCase = true)
+            ) {
+                withTimeoutOrNull(3_500L) { repairOnlineTrackMetadata(thumbnailed) }
+                    ?: thumbnailed
+            } else {
+                thumbnailed
             }
             emittedTracks.add(withArtwork)
             resolvedTotal++
@@ -2044,6 +2056,110 @@ class OnlineStreamRepository(
                 }
                 sortByHighestAudioQuality(raw)
             }
+        }
+
+    fun hasBrokenOnlineArtist(track: TrackEntity): Boolean {
+        val artist = MetadataParser.normalize(track.artist)
+        if (artist.isBlank()) return true
+        if (artist in setOf("artis online", "unknown artist", "unknown", "various artists", "online artist")) return true
+        val title = MetadataParser.normalize(cleanRawTrackTitle(track.title))
+        val album = MetadataParser.normalize(track.album)
+        return artist == title || artist == album ||
+            artist == "$title single" || artist == "$album single" ||
+            track.artist.trim().endsWith("- Single", ignoreCase = true)
+    }
+
+    /**
+     * Attach the official catalog identity to an online track whose
+     * source metadata is broken (artist missing or equal to the
+     * album/single title) or whose artwork is a platform placeholder /
+     * video thumbnail. The catalog match must be an exact-title song;
+     * scoring prefers an artwork-path identity match, then the same
+     * album, then the closest duration, so the player shows the real
+     * artist and original cover instead of "Title - Single" as artist.
+     */
+    suspend fun repairOnlineTrackMetadata(track: TrackEntity): TrackEntity =
+        withContext(Dispatchers.IO) {
+            if (!track.isOnlineStream) return@withContext track
+            val needsArtist = hasBrokenOnlineArtist(track)
+            val art = track.filePath.trim()
+            val needsArtwork = !art.startsWith("http", ignoreCase = true) ||
+                art.contains("waveform", ignoreCase = true) ||
+                art.contains("ytimg.com", ignoreCase = true)
+            if (!needsArtist && !needsArtwork) return@withContext track
+
+            if (!needsArtist) {
+                val enrichment = enrichOnlineTrackMetadata(track)
+                    ?: return@withContext track
+                return@withContext track.copy(
+                    filePath = enrichment.artworkUrl ?: track.filePath,
+                    album = if (isGenericAlbumLabel(track.album)) {
+                        enrichment.officialAlbum ?: track.album
+                    } else {
+                        track.album
+                    }
+                )
+            }
+
+            val cleanTitle = cleanRawTrackTitle(track.title).trim()
+            if (cleanTitle.isBlank()) return@withContext track
+            val titleTokens = tokenizeForMatch(cleanTitle)
+            val albumNorm = MetadataParser.normalize(track.album)
+            val artPathKey = art.substringAfter("mzstatic.com", "")
+                .substringBeforeLast("/").takeIf { it.length > 12 }
+            var best: TrackEntity? = null
+            var bestScore = Double.NEGATIVE_INFINITY
+            for (country in listOf("", "&country=ID")) {
+                val url = "https://itunes.apple.com/search?term=${encode(cleanTitle)}" +
+                    "&media=music&entity=song&limit=25$country"
+                val body = httpGet(url, fast = true) ?: continue
+                val results = runCatching { JSONObject(body).optJSONArray("results") }
+                    .getOrNull() ?: continue
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val tName = obj.optString("trackName").trim()
+                    val aName = obj.optString("artistName").trim()
+                    if (tName.isBlank() || aName.isBlank()) continue
+                    val bareTitle = tName.substringBefore(" (").substringBefore(" [").trim()
+                    val titleOverlap = tokenOverlapScore(titleTokens, tokenizeForMatch(bareTitle))
+                    if (titleOverlap < 0.99) continue
+                    val collection = obj.optString("collectionName").trim()
+                    val durMs = obj.optLong("trackTimeMillis", 0L)
+                    val diffSec = if (track.durationMs > 0L && durMs > 0L) {
+                        abs(track.durationMs - durMs) / 1000.0
+                    } else {
+                        999.0
+                    }
+                    if (diffSec > 30.0) continue
+                    val artwork = obj.optString("artworkUrl100").trim()
+                        .replace("100x100bb", "1200x1200bb")
+                        .replace("http://", "https://")
+                        .takeIf { it.startsWith("https://") }
+                    var score = 100.0 - diffSec
+                    if (albumNorm.isNotBlank() &&
+                        MetadataParser.normalize(collection) == albumNorm
+                    ) score += 25.0
+                    if (artPathKey != null && artwork != null &&
+                        artwork.contains(artPathKey)
+                    ) score += 200.0
+                    // A real album (not another "Title - Single") is the
+                    // original-release impression the player should show.
+                    if (collection.isNotBlank() &&
+                        !collection.endsWith("- Single", ignoreCase = true)
+                    ) score += 6.0
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = track.copy(
+                            title = bareTitle,
+                            artist = aName,
+                            album = collection.ifBlank { track.album },
+                            filePath = artwork ?: track.filePath
+                        )
+                    }
+                }
+                if (best != null) break
+            }
+            best ?: track
         }
 
     suspend fun enrichOnlineTrackMetadata(track: TrackEntity): OnlineTrackEnrichment? = withContext(Dispatchers.IO) {
@@ -2699,8 +2815,18 @@ class OnlineStreamRepository(
                 }
             }
         }
+        val subtitleArtist = obj.optString("subtitle").trim()
+            .split("•", "·", "|")
+            .map { it.trim() }
+            .firstOrNull { segment ->
+                segment.isNotBlank() &&
+                    !segment.equals(title, ignoreCase = true) &&
+                    !segment.equals(obj.optString("album").trim(), ignoreCase = true) &&
+                    !segment.endsWith("- Single", ignoreCase = true) &&
+                    !segment.endsWith("- EP", ignoreCase = true)
+            }.orEmpty()
         val artist = unescapeHtmlEntities(
-            artistFromMap.ifBlank { obj.optString("subtitle").trim().substringBefore(" - ") }
+            artistFromMap.ifBlank { subtitleArtist }
                 .ifBlank { obj.optString("primary_artists").trim() }
                 .ifBlank { "Artis Online" }
         )
