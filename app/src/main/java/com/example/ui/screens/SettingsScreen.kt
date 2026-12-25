@@ -206,7 +206,8 @@ fun SettingsScreen(
                             Text(
                                 text = strings.darkThemeTitle,
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "${activeThemeInfo.title} • ${activeThemeInfo.isDarkLabel}",
@@ -458,7 +459,8 @@ fun SettingsScreen(
                         Text(
                             text = strings.backupSectionTitle,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = strings.backupSectionDesc,
@@ -1184,7 +1186,8 @@ fun SettingsScreen(
                         text = strings.supportTrakteerTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        color = accents.goldSoft
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
@@ -1231,7 +1234,8 @@ fun SettingsScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = strings.darkThemeTitle,
-                        style = MaterialTheme.typography.headlineSmall
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             },
@@ -1340,7 +1344,8 @@ fun SettingsScreen(
             title = {
                 Text(
                     text = strings.languageSectionTitle,
-                    style = MaterialTheme.typography.headlineSmall
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {

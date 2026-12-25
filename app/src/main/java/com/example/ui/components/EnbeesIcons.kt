@@ -52,14 +52,20 @@ object EnbeesIcons {
     val Library: ImageVector by lazy {
         icon("Library") {
             stroke {
-                moveTo(5.5f, 4.5f)
-                lineTo(5.5f, 19.5f)
-                moveTo(10f, 5.5f)
-                lineTo(10f, 19.5f)
-                moveTo(14.5f, 6.2f)
-                lineTo(19f, 19.2f)
-                moveTo(4.2f, 19.5f)
-                lineTo(12f, 19.5f)
+                // Album spines on a shelf with a leaning vinyl disc
+                moveTo(4.5f, 5f); lineTo(4.5f, 18.5f)
+                moveTo(8f, 5f); lineTo(8f, 18.5f)
+                moveTo(4.5f, 5f); lineTo(8f, 5f)
+                moveTo(11f, 6.5f); lineTo(11f, 18.5f)
+                moveTo(19.8f, 12.8f)
+                arcToRelative(5.3f, 5.3f, 0f, true, true, -10.6f, 0f)
+                arcToRelative(5.3f, 5.3f, 0f, true, true, 10.6f, 0f)
+                moveTo(3.5f, 20f); lineTo(20.5f, 20f)
+            }
+            filled {
+                moveTo(15.6f, 12.8f)
+                arcToRelative(1.1f, 1.1f, 0f, true, true, -2.2f, 0f)
+                arcToRelative(1.1f, 1.1f, 0f, true, true, 2.2f, 0f)
             }
         }
     }
@@ -67,14 +73,20 @@ object EnbeesIcons {
     val LibraryFilled: ImageVector by lazy {
         icon("LibraryFilled") {
             stroke(strokeWidth = 2.0f) {
-                moveTo(5.5f, 4.5f)
-                lineTo(5.5f, 19.5f)
-                moveTo(10f, 5.5f)
-                lineTo(10f, 19.5f)
-                moveTo(14.5f, 6.2f)
-                lineTo(19f, 19.2f)
-                moveTo(4.2f, 19.5f)
-                lineTo(12f, 19.5f)
+                // Album spines on a shelf with a leaning vinyl disc
+                moveTo(4.5f, 5f); lineTo(4.5f, 18.5f)
+                moveTo(8f, 5f); lineTo(8f, 18.5f)
+                moveTo(4.5f, 5f); lineTo(8f, 5f)
+                moveTo(11f, 6.5f); lineTo(11f, 18.5f)
+                moveTo(19.8f, 12.8f)
+                arcToRelative(5.3f, 5.3f, 0f, true, true, -10.6f, 0f)
+                arcToRelative(5.3f, 5.3f, 0f, true, true, 10.6f, 0f)
+                moveTo(3.5f, 20f); lineTo(20.5f, 20f)
+            }
+            filled {
+                moveTo(15.6f, 12.8f)
+                arcToRelative(1.1f, 1.1f, 0f, true, true, -2.2f, 0f)
+                arcToRelative(1.1f, 1.1f, 0f, true, true, 2.2f, 0f)
             }
         }
     }
@@ -82,21 +94,22 @@ object EnbeesIcons {
     val Playlists: ImageVector by lazy {
         icon("Playlists") {
             stroke {
-                moveTo(4.5f, 7f)
-                lineTo(15.5f, 7f)
-                moveTo(4.5f, 12f)
-                lineTo(13f, 12f)
-                moveTo(4.5f, 17f)
-                lineTo(11f, 17f)
-                moveTo(17.5f, 10.5f)
-                lineTo(17.5f, 17f)
-                moveTo(17.5f, 10.5f)
-                lineTo(20f, 11.4f)
+                // Stacked playlist cards with a play mark
+                moveTo(7.5f, 4.5f); lineTo(17.5f, 4.5f)
+                curveTo(18.9f, 4.5f, 20f, 5.6f, 20f, 7f)
+                lineTo(20f, 15f)
+                moveTo(4.5f, 8f); lineTo(15f, 8f)
+                curveTo(16.4f, 8f, 17.5f, 9.1f, 17.5f, 10.5f)
+                lineTo(17.5f, 17.5f)
+                curveTo(17.5f, 18.9f, 16.4f, 20f, 15f, 20f)
+                lineTo(7f, 20f)
+                curveTo(5.6f, 20f, 4.5f, 18.9f, 4.5f, 17.5f)
+                lineTo(4.5f, 8f)
+                close()
             }
-            stroke(strokeWidth = 1.65f) {
-                moveTo(17.5f, 17f)
-                arcToRelative(1.75f, 1.75f, 0f, true, true, -3.5f, 0f)
-                arcToRelative(1.75f, 1.75f, 0f, true, true, 3.5f, 0f)
+            filled {
+                moveTo(9.8f, 11.2f); lineTo(14.6f, 14f); lineTo(9.8f, 16.8f)
+                close()
             }
         }
     }
@@ -104,26 +117,21 @@ object EnbeesIcons {
     val Equalizer: ImageVector by lazy {
         icon("Equalizer") {
             stroke {
-                moveTo(6.5f, 4.5f)
-                lineTo(6.5f, 10.5f)
-                moveTo(6.5f, 14.5f)
-                lineTo(6.5f, 19.5f)
-                moveTo(4.8f, 12.5f)
-                lineTo(8.2f, 12.5f)
-
-                moveTo(12f, 4.5f)
-                lineTo(12f, 6.8f)
-                moveTo(12f, 10.8f)
-                lineTo(12f, 19.5f)
-                moveTo(10.3f, 8.8f)
-                lineTo(13.7f, 8.8f)
-
-                moveTo(17.5f, 4.5f)
-                lineTo(17.5f, 13.5f)
-                moveTo(17.5f, 17.5f)
-                lineTo(17.5f, 19.5f)
-                moveTo(15.8f, 15.5f)
-                lineTo(19.2f, 15.5f)
+                // Four fader rails with round knobs at musical heights
+                moveTo(5.5f, 4.5f); lineTo(5.5f, 19.5f)
+                moveTo(10.2f, 4.5f); lineTo(10.2f, 19.5f)
+                moveTo(14.8f, 4.5f); lineTo(14.8f, 19.5f)
+                moveTo(19.5f, 4.5f); lineTo(19.5f, 19.5f)
+            }
+            filled {
+                moveTo(7.4f, 9f); arcToRelative(1.9f, 1.9f, 0f, true, true, -3.8f, 0f)
+                arcToRelative(1.9f, 1.9f, 0f, true, true, 3.8f, 0f)
+                moveTo(12.1f, 15f); arcToRelative(1.9f, 1.9f, 0f, true, true, -3.8f, 0f)
+                arcToRelative(1.9f, 1.9f, 0f, true, true, 3.8f, 0f)
+                moveTo(16.7f, 7f); arcToRelative(1.9f, 1.9f, 0f, true, true, -3.8f, 0f)
+                arcToRelative(1.9f, 1.9f, 0f, true, true, 3.8f, 0f)
+                moveTo(21.4f, 12.5f); arcToRelative(1.9f, 1.9f, 0f, true, true, -3.8f, 0f)
+                arcToRelative(1.9f, 1.9f, 0f, true, true, 3.8f, 0f)
             }
         }
     }
@@ -148,19 +156,23 @@ object EnbeesIcons {
     val Settings: ImageVector by lazy {
         icon("Settings") {
             stroke {
-                // Clean minimalist hexagonal tuning nut
-                moveTo(12f, 3.8f)
-                lineTo(19f, 7.8f)
-                lineTo(19f, 16.2f)
-                lineTo(12f, 20.2f)
-                lineTo(5f, 16.2f)
-                lineTo(5f, 7.8f)
-                close()
+                // Tuning gear: ring, eight spokes, centre hub
+                moveTo(16.4f, 12f)
+                arcToRelative(4.4f, 4.4f, 0f, true, true, -8.8f, 0f)
+                arcToRelative(4.4f, 4.4f, 0f, true, true, 8.8f, 0f)
+                moveTo(12f, 3.6f); lineTo(12f, 6.2f)
+                moveTo(12f, 17.8f); lineTo(12f, 20.4f)
+                moveTo(3.6f, 12f); lineTo(6.2f, 12f)
+                moveTo(17.8f, 12f); lineTo(20.4f, 12f)
+                moveTo(6.1f, 6.1f); lineTo(7.9f, 7.9f)
+                moveTo(16.1f, 16.1f); lineTo(17.9f, 17.9f)
+                moveTo(17.9f, 6.1f); lineTo(16.1f, 7.9f)
+                moveTo(7.9f, 16.1f); lineTo(6.1f, 17.9f)
             }
-            stroke {
-                moveTo(14.8f, 12f)
-                arcToRelative(2.8f, 2.8f, 0f, true, true, -5.6f, 0f)
-                arcToRelative(2.8f, 2.8f, 0f, true, true, 5.6f, 0f)
+            filled {
+                moveTo(13.2f, 12f)
+                arcToRelative(1.2f, 1.2f, 0f, true, true, -2.4f, 0f)
+                arcToRelative(1.2f, 1.2f, 0f, true, true, 2.4f, 0f)
             }
         }
     }
