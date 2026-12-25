@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.PlaylistEntity
@@ -317,19 +319,50 @@ fun SettingsToggleRow(
     }
 }
 
+
+/**
+ * Artwork URL safe to show on a player surface right now.
+ *
+ * Online tracks often start with a platform thumbnail (YouTube fan-upload
+ * frame, waveform placeholder) that identity revision/enrichment replaces
+ * with the official cover a few hundred ms later. Showing the thumbnail
+ * first makes the player flash the wrong artwork, so suspicious artwork
+ * is held back behind the Enbees placeholder while revision runs. If no
+ * official cover arrives within the revision budget, the thumbnail is
+ * revealed rather than leaving the player blank forever.
+ */
+@Composable
+fun rememberPlayerArtworkUrl(track: TrackEntity?): String? {
+    val raw = track?.filePath?.takeIf { it.startsWith("http", ignoreCase = true) }
+    val suspicious = raw != null && track.isOnlineStream &&
+        (raw.contains("ytimg.com", ignoreCase = true) ||
+            raw.contains("waveform", ignoreCase = true))
+    var revealSuspicious by remember(track?.uriString) { mutableStateOf(false) }
+    LaunchedEffect(track?.uriString) {
+        if (suspicious) {
+            delay(3000L)
+            revealSuspicious = true
+        }
+    }
+    return if (suspicious && !revealSuspicious) null else raw
+}
+
 @Composable
 fun AlbumArtImage(
     track: TrackEntity?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
-    artSizePx: Int = 180
+    artSizePx: Int = 180,
+    hideUnrevisedArtwork: Boolean = false
 ) {
     val accents = LocalEnbeesAccents.current
     val context = LocalContext.current
     val artworkLoader = LocalTrackArtworkLoader.current
-    val remoteArtUrl = remember(track?.filePath) {
+    val playerArtUrl = rememberPlayerArtworkUrl(track)
+    val rawRemoteArtUrl = remember(track?.filePath) {
         track?.filePath?.takeIf { it.startsWith("http", ignoreCase = true) }
     }
+    val remoteArtUrl = if (hideUnrevisedArtwork) playerArtUrl else rawRemoteArtUrl
     val artBytes by produceState<ByteArray?>(
         initialValue = artworkLoader?.peekMemory(track?.uriString),
         key1 = track?.uriString,

@@ -192,6 +192,7 @@ class OnlineStreamRepository(
     private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
     private val streamResolver: StreamResolver? = context?.let { StreamResolver.getInstance(it) }
 ) {
+    private val appContext: Context? = context?.applicationContext
     private val newPipeDownloader by lazy {
         NewPipeOkHttpDownloader(newPipeHttpClient, cookieProvider, visitorDataProvider)
     }
@@ -1222,9 +1223,7 @@ class OnlineStreamRepository(
         withContext(Dispatchers.IO) {
             if (PowerDataSaverConfig.isPowerDataSaverEnabled) return@withContext
             val targets = tracks.asSequence()
-                .filter {
-                    it.isOnlineStream && getValidCachedStreamUrl(it.stableId) == null
-                }
+                .filter { it.isOnlineStream }
                 .distinctBy { it.stableId }
                 .take(maxCount.coerceIn(1, 8))
                 .toList()
@@ -1232,7 +1231,16 @@ class OnlineStreamRepository(
                 coroutineScope {
                     batch.map { track ->
                         async {
-                            withTimeoutOrNull(6_000L) { resolveSingleTrack(track) }
+                            // Identity revision rides along so a featured
+                            // tap opens with official title/artwork, not
+                            // a thumbnail that swaps mid-player.
+                            val reviseJob = async {
+                                withTimeoutOrNull(4_000L) { reviseOnlineTrackIdentity(track) }
+                            }
+                            if (getValidCachedStreamUrl(track.stableId) == null) {
+                                withTimeoutOrNull(6_000L) { resolveSingleTrack(track) }
+                            }
+                            reviseJob.await()
                         }
                     }.awaitAll()
                 }
@@ -2390,6 +2398,85 @@ class OnlineStreamRepository(
      * album, then the closest duration, so the player shows the real
      * artist and original cover instead of "Title - Single" as artist.
      */
+
+    @Volatile
+    private var diskRevisionCacheLoaded = false
+
+    /**
+     * Revised identities survive process death: a song revised once must
+     * open with its official title/artwork immediately on every later
+     * play, not flash the fan-upload thumbnail while the catalog query
+     * repeats. Stored as one small JSON file in filesDir, 30-day TTL.
+     */
+    private fun loadDiskRevisionCacheLocked() {
+        if (diskRevisionCacheLoaded) return
+        diskRevisionCacheLoaded = true
+        val file = appContext?.let { java.io.File(it.filesDir, "revised_identity_cache.json") }
+            ?: return
+        runCatching {
+            if (!file.isFile) return@runCatching
+            val root = JSONObject(file.readText())
+            val now = System.currentTimeMillis()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val stableId = keys.next()
+                val obj = root.optJSONObject(stableId) ?: continue
+                val atMs = obj.optLong("atMs", 0L)
+                if (now - atMs > 30L * 24 * 60 * 60_000L) continue
+                val title = obj.optString("title").trim()
+                val artist = obj.optString("artist").trim()
+                if (title.isBlank() || artist.isBlank()) continue
+                // Placeholder track; only identity fields are read back and
+                // copied onto the real track at lookup time.
+                val placeholder = TrackEntity(
+                    uriString = stableId,
+                    title = title,
+                    artist = artist,
+                    album = obj.optString("album"),
+                    filePath = obj.optString("artwork"),
+                    genre = obj.optString("genre")
+                )
+                revisedIdentityCache[stableId] = CachedRevision(
+                    atMs = atMs,
+                    revision = RevisedTrackIdentity(
+                        track = placeholder,
+                        year = obj.optInt("year", 0),
+                        trackNumber = obj.optInt("trackNumber", 0)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun saveDiskRevisionCacheLocked() {
+        val file = appContext?.let { java.io.File(it.filesDir, "revised_identity_cache.json") }
+            ?: return
+        runCatching {
+            val root = JSONObject()
+            for ((stableId, cached) in revisedIdentityCache) {
+                val revision = cached.revision ?: continue
+                root.put(
+                    stableId,
+                    JSONObject()
+                        .put("atMs", cached.atMs)
+                        .put("title", revision.track.title)
+                        .put("artist", revision.track.artist)
+                        .put("album", revision.track.album)
+                        .put("artwork", revision.track.filePath)
+                        .put("genre", revision.track.genre)
+                        .put("year", revision.year)
+                        .put("trackNumber", revision.trackNumber)
+                )
+            }
+            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(root.toString())
+            if (!tmp.renameTo(file)) {
+                file.writeText(root.toString())
+                tmp.delete()
+            }
+        }
+    }
+
     /**
      * Revise a swapped/junk online identity against the official catalog.
      *
@@ -2437,10 +2524,28 @@ class OnlineStreamRepository(
             if (!hasJunk && !hasBrokenOnlineArtist(track)) return@withContext null
 
             val cacheKey = track.stableId
+            synchronized(revisedIdentityCache) { loadDiskRevisionCacheLocked() }
             revisedIdentityCache[cacheKey]?.let { cached ->
-                val ttl = if (cached.revision != null) 6 * 60 * 60_000L else 30 * 60_000L
+                val ttl = if (cached.revision != null) {
+                    30L * 24 * 60 * 60_000L
+                } else {
+                    30 * 60_000L
+                }
                 if (System.currentTimeMillis() - cached.atMs < ttl) {
-                    return@withContext cached.revision
+                    val revision = cached.revision ?: return@withContext null
+                    // Identity fields onto the real track (disk entries
+                    // hold a placeholder track with only those fields).
+                    return@withContext revision.copy(
+                        track = track.copy(
+                            title = revision.track.title,
+                            artist = revision.track.artist,
+                            album = revision.track.album.ifBlank { track.album },
+                            genre = revision.track.genre.ifBlank { track.genre },
+                            filePath = revision.track.filePath
+                                .takeIf { it.startsWith("http", ignoreCase = true) }
+                                ?: track.filePath
+                        )
+                    )
                 }
             }
 
@@ -2533,6 +2638,9 @@ class OnlineStreamRepository(
             }
             revisedIdentityCache[cacheKey] =
                 CachedRevision(System.currentTimeMillis(), best)
+            if (best != null) {
+                synchronized(revisedIdentityCache) { saveDiskRevisionCacheLocked() }
+            }
             best
         }
 

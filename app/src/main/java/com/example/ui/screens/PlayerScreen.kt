@@ -1006,7 +1006,8 @@ private fun LyricsPlayerLayout(
                     .size(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onExitLyrics),
-                cornerRadius = 10.dp
+                cornerRadius = 10.dp,
+                hideUnrevisedArtwork = true
             )
 
             Box(

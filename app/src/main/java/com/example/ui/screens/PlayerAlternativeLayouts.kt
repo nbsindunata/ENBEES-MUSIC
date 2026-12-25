@@ -121,6 +121,7 @@ import com.example.player.AudioEngineBridge
 import com.example.player.AudioOutputState
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.LocalTrackArtworkLoader
+import com.example.ui.components.rememberPlayerArtworkUrl
 import com.example.ui.displayArtist
 import com.example.ui.displayTitle
 import com.example.ui.formatDurationClock
@@ -2255,9 +2256,12 @@ fun HighResTrackArtwork(
     val artworkLoader = LocalTrackArtworkLoader.current
 
     if (track.isOnlineStream && track.filePath.startsWith("http", ignoreCase = true)) {
-        var useFallback by remember(track.filePath) { mutableStateOf(false) }
+        // Hold back unrevised thumbnails so the player never flashes the
+        // wrong artwork before the official cover lands.
+        val displayArtUrl = rememberPlayerArtworkUrl(track)
+        var useFallback by remember(displayArtUrl) { mutableStateOf(false) }
         Box(modifier = modifier.background(Color(0xFF050506)), contentAlignment = Alignment.Center) {
-            if (useFallback) {
+            if (useFallback || displayArtUrl == null) {
                 Image(
                     painter = painterResource(id = R.drawable.enbees_logo),
                     contentDescription = track.title,
@@ -2267,9 +2271,9 @@ fun HighResTrackArtwork(
                         .padding(24.dp)
                 )
             }
-            AsyncImage(
+            if (displayArtUrl != null) AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(track.filePath)
+                    .data(displayArtUrl)
                     .size(720)
                     .crossfade(true)
                     .build(),

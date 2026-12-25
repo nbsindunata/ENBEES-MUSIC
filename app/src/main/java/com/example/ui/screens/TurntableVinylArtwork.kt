@@ -57,6 +57,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.TrackEntity
 import com.example.ui.components.LocalTrackArtworkLoader
+import com.example.ui.components.rememberPlayerArtworkUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
@@ -401,9 +402,10 @@ private fun VinylCenterLabelArt(
     val artworkLoader = LocalTrackArtworkLoader.current
 
     if (track.isOnlineStream && track.filePath.startsWith("http", ignoreCase = true)) {
-        var useFallback by remember(track.filePath) { mutableStateOf(false) }
+        val displayArtUrl = rememberPlayerArtworkUrl(track)
+        var useFallback by remember(displayArtUrl) { mutableStateOf(false) }
         Box(modifier = modifier.background(Color(0xFF050506)), contentAlignment = Alignment.Center) {
-            if (useFallback) {
+            if (useFallback || displayArtUrl == null) {
                 Image(
                     painter = painterResource(id = R.drawable.enbees_logo),
                     contentDescription = track.title,
@@ -413,9 +415,9 @@ private fun VinylCenterLabelArt(
                         .padding(14.dp)
                 )
             }
-            AsyncImage(
+            if (displayArtUrl != null) AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(track.filePath)
+                    .data(displayArtUrl)
                     .size(560)
                     .crossfade(true)
                     .build(),
