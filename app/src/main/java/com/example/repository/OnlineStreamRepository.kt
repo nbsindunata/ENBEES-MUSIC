@@ -178,23 +178,6 @@ class OnlineStreamRepository(
     private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
     private val streamResolver: StreamResolver? = context?.let { StreamResolver.getInstance(it) }
 ) {
-    companion object {
-        @Volatile
-        private var instance: OnlineStreamRepository? = null
-
-        /**
-         * One shared instance for ViewModel and PlaybackService: stream
-         * URL cache, in-flight resolves and the failed-URL registry must
-         * agree, otherwise healing in the service cannot stop the UI
-         * from handing back the same dead URL from its own cache.
-         */
-        fun getInstance(context: Context): OnlineStreamRepository =
-            instance ?: synchronized(this) {
-                instance ?: OnlineStreamRepository(context.applicationContext)
-                    .also { instance = it }
-            }
-    }
-
     private val newPipeDownloader by lazy {
         NewPipeOkHttpDownloader(newPipeHttpClient, cookieProvider, visitorDataProvider)
     }
@@ -5552,6 +5535,21 @@ class OnlineStreamRepository(
     }
 
     companion object {
+        @Volatile
+        private var instance: OnlineStreamRepository? = null
+
+        /**
+         * One shared instance for ViewModel and PlaybackService: stream
+         * URL cache, in-flight resolves and the failed-URL registry must
+         * agree, otherwise healing in the service cannot stop the UI
+         * from handing back the same dead URL from its own cache.
+         */
+        fun getInstance(context: Context): OnlineStreamRepository =
+            instance ?: synchronized(this) {
+                instance ?: OnlineStreamRepository(context.applicationContext)
+                    .also { instance = it }
+            }
+
         private const val TAG = "OnlineStreamRepository"
         private const val NEWPIPE_DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"

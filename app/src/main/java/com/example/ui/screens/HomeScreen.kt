@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -505,12 +506,12 @@ fun HomeScreen(
                 // cards instead of a tall stats strip + chip row, so the
                 // song list below starts higher and breathes.
                 val categories = listOf(
-                    Triple(EnbeesIcons.MusicNote, strings.libraryStatTracks, tracks.size) to LibraryFilterTab.ALL,
-                    Triple(EnbeesIcons.HiRes, strings.tabHiRes, hiResCount) to LibraryFilterTab.HIRES,
-                    Triple(EnbeesIcons.VinylDisc, strings.tabAlbums, tracks.map { it.album }.distinct().size) to LibraryFilterTab.ALBUMS,
-                    Triple(EnbeesIcons.Artist, strings.tabArtists, tracks.map { it.artist }.distinct().size) to LibraryFilterTab.ARTISTS,
-                    Triple(EnbeesIcons.Sparkles, "Genre", tracks.map { normalizedGenreName(it.genre) }.distinct().size) to LibraryFilterTab.GENRES,
-                    Triple(EnbeesIcons.Folder, strings.tabFolders, tracks.map { it.folderName }.distinct().size) to LibraryFilterTab.FOLDERS
+                    strings.libraryStatTracks to tracks.size to LibraryFilterTab.ALL,
+                    strings.tabHiRes to hiResCount to LibraryFilterTab.HIRES,
+                    strings.tabAlbums to tracks.map { it.album }.distinct().size to LibraryFilterTab.ALBUMS,
+                    strings.tabArtists to tracks.map { it.artist }.distinct().size to LibraryFilterTab.ARTISTS,
+                    "Genre" to tracks.map { normalizedGenreName(it.genre) }.distinct().size to LibraryFilterTab.GENRES,
+                    strings.tabFolders to tracks.map { it.folderName }.distinct().size to LibraryFilterTab.FOLDERS
                 )
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -521,9 +522,8 @@ fun HomeScreen(
                             rowItems.forEach { (info, tab) ->
                                 LibraryCategoryCard(
                                     motif = tab.name,
-                                    icon = info.first,
-                                    label = info.second,
-                                    count = info.third,
+                                    label = info.first,
+                                    count = info.second,
                                     modifier = Modifier.weight(1f),
                                     testTag = "library_category_${tab.name.lowercase()}"
                                 ) {
@@ -962,7 +962,9 @@ fun HomeScreen(
                                             val motifAccent = accents.goldAccent
                                             val motifSoft = accents.goldSoft
                                             Canvas(modifier = Modifier.matchParentSize()) {
-                                                drawGenreMotif(entry.key, motifAccent, motifSoft)
+                                                withTransform({ translate(left = -size.width * 0.13f) }) {
+                                                    drawGenreMotif(entry.key, motifAccent, motifSoft)
+                                                }
                                             }
                                         }
                                         Text(
@@ -1086,7 +1088,6 @@ private fun sortOptionLabel(option: LibrarySortOption, strings: AppStrings): Str
 @Composable
 private fun LibraryCategoryCard(
     motif: String,
-    icon: ImageVector,
     label: String,
     count: Int,
     modifier: Modifier = Modifier,
@@ -1117,24 +1118,12 @@ private fun LibraryCategoryCard(
             ) {
                 val motifAccent = accents.goldAccent
                 val motifSoft = accents.goldSoft
+                // Motif alone, centered: the small black icon chip made
+                // the card busy and fought the illustration.
                 Canvas(modifier = Modifier.matchParentSize()) {
-                    drawCategoryMotif(motif, motifAccent, motifSoft)
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 10.dp, bottom = 8.dp)
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(material.artworkRadius))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accents.goldAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    withTransform({ translate(left = -size.width * 0.15f) }) {
+                        drawCategoryMotif(motif, motifAccent, motifSoft)
+                    }
                 }
             }
             Column(
