@@ -51,7 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -273,6 +276,39 @@ fun PlayerScreen(
                 }
             )
     ) {
+        // Blurred artwork colour spreading to the edges, in every theme
+        // and layout (Poster already is the artwork full-bleed). The
+        // palette gradient stays underneath; a scrim keeps text readable.
+        if (selectedLayout != PlayerLayoutStyle.FULL_POSTER || showLyricsMode) {
+            val darkAtmosphere = palette.bottomBg.luminance() < 0.45f
+            AlbumArtImage(
+                track = track,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.35f
+                        scaleY = 1.35f
+                        alpha = if (darkAtmosphere) 0.46f else 0.34f
+                    }
+                    .blur(90.dp),
+                cornerRadius = 0.dp,
+                artSizePx = 240,
+                hideUnrevisedArtwork = true
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to palette.topBg.copy(alpha = 0.42f),
+                                0.55f to palette.midBg.copy(alpha = 0.58f),
+                                1.0f to palette.bottomBg.copy(alpha = 0.86f)
+                            )
+                        )
+                    )
+            )
+        }
         androidx.compose.runtime.CompositionLocalProvider(
             LocalPlayerQualityBadgeInfo provides qualityBadgeInfo,
             LocalPlayerBitPerfectActive provides usbBitPerfectState.isBitPerfectActive

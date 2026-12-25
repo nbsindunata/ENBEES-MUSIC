@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -2425,9 +2426,7 @@ fun SpeakerConePlayerLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg))
-            )
+
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -2777,7 +2776,7 @@ fun ReelToReelPlayerLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg)))
+
     ) {
         PlayerDragHandle(palette = palette, onClose = onClose)
         Column(
@@ -3081,7 +3080,7 @@ fun GununganPlayerLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg)))
+
     ) {
         PlayerDragHandle(palette = palette, onClose = onClose)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -3270,11 +3269,7 @@ fun OscilloscopePlayerLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0B100D), Color(0xFF0E130F), palette.bottomBg)
-                )
-            )
+
     ) {
         PlayerDragHandle(palette = palette, onClose = onClose)
         Column(

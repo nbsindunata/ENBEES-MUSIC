@@ -124,12 +124,12 @@ fun rememberPlayerAtmospherePalette(track: TrackEntity?): PlayerAtmospherePalett
             val artSoft = Color(ColorUtils.HSLToColor(floatArrayOf(hue, moodSat.coerceIn(0.24f, 0.60f), 0.86f)))
 
             // Blend artwork gently onto the active theme's own surfaces & accents
-            targetTop = lerp(themeHigh, artTop, 0.42f)
-            targetMid = lerp(themeMid, artMid, 0.36f)
-            targetBottom = lerp(themeBg, artBottom, 0.26f)
-            targetAccentGlow = lerp(themePrimary, artGlow, 0.42f)
-            targetAccentSoft = lerp(themePrimarySoft, artSoft, 0.35f)
-            targetControl = lerp(themeHighest, artTop, 0.32f).copy(alpha = 0.76f)
+            targetTop = lerp(themeHigh, artTop, 0.70f)
+            targetMid = lerp(themeMid, artMid, 0.62f)
+            targetBottom = lerp(themeBg, artBottom, 0.50f)
+            targetAccentGlow = lerp(themePrimary, artGlow, 0.62f)
+            targetAccentSoft = lerp(themePrimarySoft, artSoft, 0.55f)
+            targetControl = lerp(themeHighest, artTop, 0.45f).copy(alpha = 0.76f)
             targetControlActive = lerp(
                 lerp(themeHighest, themePrimary, 0.26f),
                 artGlow,
@@ -144,11 +144,11 @@ fun rememberPlayerAtmospherePalette(track: TrackEntity?): PlayerAtmospherePalett
             val artDeep = Color(ColorUtils.HSLToColor(floatArrayOf(hue, moodSat.coerceIn(0.36f, 0.72f), 0.34f)))
 
             // Keep Light themes genuinely light & cohesive with subtle artwork tinting
-            targetTop = lerp(themeHigh, artPastelTop, 0.38f)
-            targetMid = lerp(themeMid, artPastelMid, 0.28f)
-            targetBottom = lerp(themeBg, artPastelBottom, 0.18f)
-            targetAccentGlow = lerp(themePrimary, artDeep, 0.36f)
-            targetAccentSoft = lerp(themePrimary, artDeep, 0.32f)
+            targetTop = lerp(themeHigh, artPastelTop, 0.58f)
+            targetMid = lerp(themeMid, artPastelMid, 0.48f)
+            targetBottom = lerp(themeBg, artPastelBottom, 0.34f)
+            targetAccentGlow = lerp(themePrimary, artDeep, 0.55f)
+            targetAccentSoft = lerp(themePrimary, artDeep, 0.50f)
             targetControl = lerp(themeHighest, artPastelTop, 0.30f).copy(alpha = 0.82f)
             targetControlActive = lerp(themePrimary.copy(alpha = 0.22f), artPastelTop, 0.38f).copy(alpha = 0.94f)
             targetOnSurface = lerp(themeOnSurface, artDeep, 0.12f)
