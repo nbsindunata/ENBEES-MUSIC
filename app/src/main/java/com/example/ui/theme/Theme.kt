@@ -1602,111 +1602,12 @@ fun materialForTheme(option: AppThemeOption): ThemeMaterial = when (option.perso
 }
 
 /**
- * Draws the theme's card texture behind card content: ruled parchment lines
- * with a manuscript margin rule for Royal, vinyl rings for Signature,
- * engraved rules for Gilded, and so on. Very low alpha by design.
+ * Cards stay clean floating paper: ornaments live on the backdrop and the
+ * header divider only, never inside cards. Kept as a no-op so call sites
+ * stay unchanged if a subtle texture ever returns.
  */
-fun Modifier.enbeesCardTexture(material: ThemeMaterial, color: Color): Modifier = drawBehind {
-    val w = size.width
-    val h = size.height
-    val line = color.copy(alpha = 0.20f)
-    val faint = color.copy(alpha = 0.12f)
-    when (material.texture) {
-        CardTexture.NONE -> {
-            var y = 15.dp.toPx()
-            while (y < h) {
-                drawLine(faint, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-                y += 15.dp.toPx()
-            }
-            // Manuscript margin rule down the right edge, clear of the artwork.
-            drawLine(
-                color.copy(alpha = 0.32f),
-                Offset(w - 14.dp.toPx(), 6.dp.toPx()),
-                Offset(w - 14.dp.toPx(), h - 6.dp.toPx()),
-                strokeWidth = 1.4f
-            )
-            // Illuminated corner flourishes inside the double border.
-            val inset = 7.dp.toPx()
-            val arm = 13.dp.toPx()
-            listOf(
-                Offset(inset, inset) to Offset(1f, 1f),
-                Offset(w - inset, inset) to Offset(-1f, 1f),
-                Offset(inset, h - inset) to Offset(1f, -1f),
-                Offset(w - inset, h - inset) to Offset(-1f, -1f)
-            ).forEach { (origin, dir) ->
-                drawLine(line, origin, Offset(origin.x + arm * dir.x, origin.y), strokeWidth = 2f)
-                drawLine(line, origin, Offset(origin.x, origin.y + arm * dir.y), strokeWidth = 2f)
-                drawCircle(
-                    color = line,
-                    radius = 2.4f,
-                    center = Offset(origin.x + 5.dp.toPx() * dir.x, origin.y + 5.dp.toPx() * dir.y)
-                )
-            }
-        }
-        CardTexture.NONE -> {
-            val center = Offset(w, 0f)
-            listOf(0.35f, 0.55f, 0.75f).forEach { fraction ->
-                drawCircle(line, radius = h * fraction, center = center, style = Stroke(width = 1.1f))
-            }
-        }
-        CardTexture.NONE -> {
-            listOf(5.dp.toPx(), 8.dp.toPx(), h - 8.dp.toPx(), h - 5.dp.toPx()).forEach { y ->
-                drawLine(line, Offset(10.dp.toPx(), y), Offset(w - 10.dp.toPx(), y), strokeWidth = 1f)
-            }
-        }
-        CardTexture.NONE -> {
-            repeat(6) { index ->
-                val offset = index * 12.dp.toPx()
-                drawLine(faint, Offset(w - offset, 0f), Offset(w, offset), strokeWidth = 1.2f)
-            }
-        }
-        CardTexture.NONE -> {
-            repeat(2) { index ->
-                val radius = h * (0.7f + index * 0.35f)
-                drawArc(
-                    color = faint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.82f - radius, h - radius),
-                    size = Size(radius * 2, radius * 2),
-                    style = Stroke(width = 1.2f)
-                )
-            }
-        }
-        CardTexture.NONE -> {
-            val center = Offset(w - 18.dp.toPx(), 18.dp.toPx())
-            repeat(12) { index ->
-                val angle = Math.toRadians(index * 30.0)
-                val innerR = 9.dp.toPx()
-                val outerR = 13.dp.toPx()
-                drawLine(
-                    line,
-                    Offset(center.x + (innerR * kotlin.math.cos(angle)).toFloat(), center.y + (innerR * kotlin.math.sin(angle)).toFloat()),
-                    Offset(center.x + (outerR * kotlin.math.cos(angle)).toFloat(), center.y + (outerR * kotlin.math.sin(angle)).toFloat()),
-                    strokeWidth = 1.2f
-                )
-            }
-        }
-        CardTexture.NONE -> {
-            drawCircle(faint, radius = h * 0.55f, center = Offset(w, 0f))
-            drawCircle(line, radius = h * 0.55f, center = Offset(w, 0f), style = Stroke(width = 1f))
-        }
-        CardTexture.NONE -> {
-            repeat(4) { index ->
-                val startX = w * (0.72f + index * 0.08f)
-                drawLine(faint, Offset(startX, h), Offset(w, h - (w - startX)), strokeWidth = 1.1f)
-            }
-        }
-        CardTexture.NONE -> {
-            repeat(3) { index ->
-                val y = h - (6 + index * 7).dp.toPx()
-                drawLine(faint, Offset(0f, y), Offset(w, y), strokeWidth = 1.2f)
-            }
-        }
-        CardTexture.NONE -> Unit
-    }
-}
+@Suppress("UNUSED_PARAMETER")
+fun Modifier.enbeesCardTexture(material: ThemeMaterial, color: Color): Modifier = this
 
 /** Corner language per theme: pill-soft for Signature, bookish-small for Royal, angular for Forge. */
 fun shapesForTheme(option: AppThemeOption): Shapes = when (option.personality) {
