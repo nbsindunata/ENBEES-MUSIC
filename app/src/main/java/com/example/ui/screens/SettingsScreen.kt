@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Language
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1171,6 +1173,61 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.changelogButton, color = accents.goldSoft)
+                    }
+                }
+            }
+        }
+
+        item {
+            val uriHandler = LocalUriHandler.current
+            val supportMaterial = materialForTheme(LocalAppThemeOption.current)
+            Spacer(modifier = Modifier.height(6.dp))
+            EnbeesSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                cornerRadius = supportMaterial.cardRadius,
+                borderColor = accents.goldAccent.copy(alpha = 0.55f),
+                borderWidth = supportMaterial.borderWidth,
+                contentPadding = 20.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Coffee,
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp),
+                        tint = accents.goldAccent
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = strings.supportTrakteerTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.supportTrakteerDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = { uriHandler.openUri("https://teer.id/enbees_music") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accents.goldAccent,
+                            contentColor = Color(0xFF241708)
+                        ),
+                        modifier = Modifier.testTag("trakteer_support_button")
+                    ) {
+                        Text(
+                            text = strings.supportTrakteerButton,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

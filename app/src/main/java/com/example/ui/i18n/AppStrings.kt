@@ -211,6 +211,9 @@ class AppStrings {
     var upToDateTitle: String = "Enbees Music is Up to Date"
     var upToDateDesc: String = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build."
     var changelogButton: String = "Key Features"
+    var supportTrakteerTitle: String = "Support Enbees Music"
+    var supportTrakteerDesc: String = "Enbees Music is free and developed independently. If it accompanies your listening sessions, a small coffee via Trakteer helps development, fixes, and new features keep going. Never required — using and sharing the app already means a lot."
+    var supportTrakteerButton: String = "☕ Buy a Coffee on Trakteer"
     var changelogTitle: String = "Enbees Music Key Features"
     var changelogBody: String = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
         "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +

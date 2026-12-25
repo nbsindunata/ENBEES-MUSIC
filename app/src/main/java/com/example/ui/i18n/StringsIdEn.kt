@@ -171,6 +171,9 @@ fun indonesianStrings(): AppStrings = AppStrings().apply {
     upToDateTitle = "Enbees Music Sudah Versi Terbaru"
     upToDateDesc = "Mesin Hi-Res Audio, dekoder FLAC/WAV, dan sistem lirik berjalan pada rilis stabil terkini."
     changelogButton = "Fitur Unggulan"
+    supportTrakteerTitle = "Dukung Enbees Music"
+    supportTrakteerDesc = "Enbees Music gratis dan dikembangkan secara mandiri. Kalau aplikasi ini menemani sesi dengarmu, traktir kopi kecil lewat Trakteer membantu pengembangan, perbaikan, dan fitur baru tetap berjalan. Tidak wajib sama sekali — memakai dan membagikannya pun sudah sangat berarti."
+    supportTrakteerButton = "☕ Traktir Kopi di Trakteer"
     changelogTitle = "Fitur Unggulan Enbees Music"
     changelogBody = "• Mesin Audiophile Dual-Path: Media3 ExoPlayer dengan Bit-Perfect Bypass, USB DAC Eksklusif, Surround & Spatial Audio.\n" +
         "• Streaming Kilat Multi-Platform: Pencarian serentak super cepat bebas iklan dengan Smart Shuffle & Radio Genre Serupa.\n" +
@@ -428,6 +431,9 @@ fun englishStrings(): AppStrings = AppStrings().apply {
     upToDateTitle = "Enbees Music is Up to Date"
     upToDateDesc = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build."
     changelogButton = "Key Features"
+    supportTrakteerTitle = "Support Enbees Music"
+    supportTrakteerDesc = "Enbees Music is free and developed independently. If it accompanies your listening sessions, a small coffee via Trakteer helps development, fixes, and new features keep going. Never required — using and sharing the app already means a lot."
+    supportTrakteerButton = "☕ Buy a Coffee on Trakteer"
     changelogTitle = "Enbees Music Key Features"
     changelogBody = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
         "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +
