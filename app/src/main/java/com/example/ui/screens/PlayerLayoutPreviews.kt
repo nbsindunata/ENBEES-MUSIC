@@ -51,8 +51,8 @@ import com.example.ui.theme.LocalEnbeesAccents
 import java.util.Locale
 
 /**
- * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 9
- * Enbees Music player layouts (Signature, Turntable, Cassette, Vintage Radio, MiniDisc, Cover, Vinyl, Poster, Woofer).
+ * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 10
+ * Enbees Music player layouts (Signature, Turntable, Cassette, Radio, MiniDisc, Poster, Woofer, Reel, Gunungan, Oscilloscope).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -286,26 +286,6 @@ fun PlayerLayoutMiniPreview(
                 drawRoundRect(accentSoft, Offset(w * 0.41f, h * 0.82f), Size(w * 0.18f, 11f), CornerRadius(5f, 5f))
             }
 
-            PlayerLayoutStyle.MODERN_COVER -> {
-                drawRoundRect(accent.copy(alpha = 0.72f), Offset(w * 0.18f, h * 0.14f), Size(w * 0.64f, w * 0.64f), CornerRadius(14f, 14f))
-                drawLine(accentSoft, Offset(w * 0.16f, h * 0.66f), Offset(w * 0.62f, h * 0.66f), strokeWidth = 5f, cap = StrokeCap.Round)
-                drawLine(mutedLine, Offset(w * 0.16f, h * 0.73f), Offset(w * 0.45f, h * 0.73f), strokeWidth = 3.5f, cap = StrokeCap.Round)
-                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.86f))
-                drawCircle(mutedLine, radius = 5f, center = Offset(w * 0.30f, h * 0.86f))
-                drawCircle(mutedLine, radius = 5f, center = Offset(w * 0.70f, h * 0.86f))
-            }
-
-            PlayerLayoutStyle.CENTERED_VINYL -> {
-                val c = Offset(w * 0.50f, h * 0.37f)
-                val r = w * 0.34f
-                drawCircle(Color(0xFF0C0B0D), radius = r, center = c)
-                drawCircle(Color.White.copy(alpha = 0.14f), radius = r * 0.8f, center = c, style = Stroke(1.5f))
-                drawCircle(accent.copy(alpha = 0.72f), radius = r * 0.46f, center = c)
-                drawCircle(Color(0xFF0C0B0D), radius = 3.5f, center = c)
-                drawLine(accentSoft, Offset(w * 0.25f, h * 0.69f), Offset(w * 0.75f, h * 0.69f), strokeWidth = 5f, cap = StrokeCap.Round)
-                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.84f))
-            }
-
             PlayerLayoutStyle.SPEAKER_CONE -> {
                 // Oversized cropped woofer cone, art dust cap, right rail
                 val c = Offset(w * 0.30f, h * 0.36f)
@@ -325,6 +305,56 @@ fun PlayerLayoutMiniPreview(
                 }
                 drawLine(accentSoft, Offset(w * 0.08f, h * 0.80f), Offset(w * 0.58f, h * 0.80f), strokeWidth = 5f, cap = StrokeCap.Round)
                 drawLine(mutedLine, Offset(w * 0.08f, h * 0.87f), Offset(w * 0.40f, h * 0.87f), strokeWidth = 3.5f, cap = StrokeCap.Round)
+            }
+
+            PlayerLayoutStyle.REEL_TO_REEL -> {
+                drawRoundRect(Color(0xFF2A1D13), Offset(w * 0.06f, h * 0.16f), Size(w * 0.88f, h * 0.52f), CornerRadius(12f, 12f))
+                listOf(0.30f, 0.70f).forEach { fx ->
+                    val c = Offset(w * fx, h * 0.38f)
+                    drawCircle(Color(0xFF5E3323), radius = w * 0.15f, center = c)
+                    drawCircle(Color(0xFFD6D0C6), radius = w * 0.19f, center = c, style = Stroke(3f))
+                    drawCircle(Color(0xFF120D0A), radius = w * 0.055f, center = Offset(c.x, c.y - w * 0.11f))
+                    drawCircle(Color(0xFF120D0A), radius = w * 0.055f, center = Offset(c.x - w * 0.10f, c.y + w * 0.07f))
+                    drawCircle(Color(0xFF120D0A), radius = w * 0.055f, center = Offset(c.x + w * 0.10f, c.y + w * 0.07f))
+                    drawCircle(accentSoft, radius = 4f, center = c)
+                }
+                drawLine(Color(0xFFC48A64), Offset(w * 0.30f, h * 0.55f), Offset(w * 0.70f, h * 0.55f), strokeWidth = 3f, cap = StrokeCap.Round)
+                drawLine(accentSoft, Offset(w * 0.16f, h * 0.78f), Offset(w * 0.62f, h * 0.78f), strokeWidth = 5f, cap = StrokeCap.Round)
+                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.90f))
+            }
+
+            PlayerLayoutStyle.GUNUNGAN -> {
+                val arch = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.5f, h * 0.10f)
+                    cubicTo(w * 0.72f, h * 0.18f, w * 0.82f, h * 0.34f, w * 0.82f, h * 0.52f)
+                    cubicTo(w * 0.82f, h * 0.66f, w * 0.76f, h * 0.72f, w * 0.70f, h * 0.76f)
+                    lineTo(w * 0.30f, h * 0.76f)
+                    cubicTo(w * 0.24f, h * 0.72f, w * 0.18f, h * 0.66f, w * 0.18f, h * 0.52f)
+                    cubicTo(w * 0.18f, h * 0.34f, w * 0.28f, h * 0.18f, w * 0.5f, h * 0.10f)
+                    close()
+                }
+                drawPath(arch, accent.copy(alpha = 0.72f))
+                drawPath(arch, accentSoft.copy(alpha = 0.9f), style = Stroke(2.4f))
+                drawCircle(accentSoft, radius = 4f, center = Offset(w * 0.5f, h * 0.10f))
+                drawLine(accentSoft, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 5f, cap = StrokeCap.Round)
+            }
+
+            PlayerLayoutStyle.OSCILLOSCOPE -> {
+                drawRoundRect(Color(0xFF0A0F0C), Offset(w * 0.08f, h * 0.14f), Size(w * 0.84f, h * 0.48f), CornerRadius(10f, 10f))
+                for (i in 1..3) {
+                    drawLine(Color(0xFF2E4A36), Offset(w * (0.08f + i * 0.21f), h * 0.14f), Offset(w * (0.08f + i * 0.21f), h * 0.62f), strokeWidth = 1.4f)
+                    drawLine(Color(0xFF2E4A36), Offset(w * 0.08f, h * (0.14f + i * 0.12f)), Offset(w * 0.92f, h * (0.14f + i * 0.12f)), strokeWidth = 1.4f)
+                }
+                val wave = androidx.compose.ui.graphics.Path()
+                for (i in 0..40) {
+                    val fx = i / 40f
+                    val x = w * (0.12f + fx * 0.76f)
+                    val y = h * 0.38f - kotlin.math.sin(fx * 18f) * h * 0.13f * kotlin.math.sin(fx * 3.14f)
+                    if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
+                }
+                drawPath(wave, Color(0xFFFFD98A), style = Stroke(3f, cap = StrokeCap.Round))
+                drawLine(accentSoft, Offset(w * 0.16f, h * 0.76f), Offset(w * 0.62f, h * 0.76f), strokeWidth = 5f, cap = StrokeCap.Round)
+                drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.90f))
             }
 
             PlayerLayoutStyle.FULL_POSTER -> {

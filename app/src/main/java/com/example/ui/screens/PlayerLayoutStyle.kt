@@ -51,22 +51,6 @@ enum class PlayerLayoutStyle(
         subtitleEn = "Optical disc & dot LCD",
         icon = EnbeesIcons.Pipeline
     ),
-    MODERN_COVER(
-        key = "MODERN_COVER",
-        titleId = "Sampul Modern",
-        titleEn = "Modern Cover",
-        subtitleId = "Cover besar & rapi",
-        subtitleEn = "Bold cover & clean deck",
-        icon = EnbeesIcons.LayoutGrid
-    ),
-    CENTERED_VINYL(
-        key = "CENTERED_VINYL",
-        titleId = "Vinyl Tengah",
-        titleEn = "Centered Vinyl",
-        subtitleId = "Piringan simetris",
-        subtitleEn = "Symmetric spinning disc",
-        icon = EnbeesIcons.LibraryFilled
-    ),
     FULL_POSTER(
         key = "FULL_POSTER",
         titleId = "Poster Penuh",
@@ -82,6 +66,30 @@ enum class PlayerLayoutStyle(
         subtitleId = "Cone besar & rel kaca",
         subtitleEn = "Oversized cone & glass rail",
         icon = EnbeesIcons.OutputSpeaker
+    ),
+    REEL_TO_REEL(
+        key = "REEL_TO_REEL",
+        titleId = "Reel-to-Reel Studio",
+        titleEn = "Reel-to-Reel Studio",
+        subtitleId = "Gulungan pita mesin studio",
+        subtitleEn = "Open-reel studio deck",
+        icon = EnbeesIcons.LibraryFilled
+    ),
+    GUNUNGAN(
+        key = "GUNUNGAN",
+        titleId = "Gunungan",
+        titleEn = "Gunungan",
+        subtitleId = "Bingkai wayang & kawung emas",
+        subtitleEn = "Wayang arch & gold kawung",
+        icon = EnbeesIcons.LayoutGrid
+    ),
+    OSCILLOSCOPE(
+        key = "OSCILLOSCOPE",
+        titleId = "Osiloskop Hi-Res",
+        titleEn = "Hi-Res Oscilloscope",
+        subtitleId = "Gelombang sinyal & readout lab",
+        subtitleEn = "Signal trace & lab readouts",
+        icon = EnbeesIcons.Equalizer
     );
 
     fun title(isIndonesian: Boolean): String = if (isIndonesian) titleId else titleEn

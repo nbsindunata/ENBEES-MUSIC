@@ -2414,18 +2414,13 @@ fun SpeakerConePlayerLayout(
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
-    // Gentle cone excursion while playing: the whole driver breathes a
-    // fraction of a percent, like a woofer moving air on bass notes.
-    val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "woofer_pulse")
-    val pulse by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (playbackState.isPlaying && !playbackState.isBuffering) 1.018f else 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(durationMillis = 620, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "woofer_scale"
-    )
+    // Beat-following cone excursion: sharp attack on the beat, smooth
+    // decay between, plus expanding wave rings across the cone — the
+    // driver visibly pumps air instead of breathing on a fixed loop.
+    val beatTime = rememberBeatTime(playbackState.isPlaying, playbackState.isBuffering)
+    val beatPhase = (beatTime * 2.1f) % 1f
+    val pulse = 1f + 0.028f * kotlin.math.exp(-beatPhase * 3.4f) *
+        if (playbackState.isPlaying && !playbackState.isBuffering) 1f else 0f
 
     Column(
         modifier = Modifier
@@ -2511,6 +2506,20 @@ fun SpeakerConePlayerLayout(
                             ),
                             startAngle = 0f, sweepAngle = 360f, useCenter = true
                         )
+                        // Expanding beat waves rolling out across the cone
+                        if (playbackState.isPlaying && !playbackState.isBuffering) {
+                            for (i in 0 until 3) {
+                                val waveFrac = (beatTime * 0.85f + i / 3f) % 1f
+                                drawCircle(
+                                    color = palette.accentGlow.copy(
+                                        alpha = (1f - waveFrac) * 0.20f
+                                    ),
+                                    radius = r * (0.34f + waveFrac * 0.52f),
+                                    center = c,
+                                    style = Stroke(width = 3.2f * (1f - waveFrac) + 0.8f)
+                                )
+                            }
+                        }
                         // Dust-cap seat ring (artwork sits inside)
                         drawCircle(Color(0xFF0B0908), radius = r * 0.315f, center = c)
                         drawCircle(
@@ -2537,7 +2546,7 @@ fun SpeakerConePlayerLayout(
                         track = track,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .fillMaxSize(0.60f)
+                            .fillMaxSize(0.30f)
                             .clip(CircleShape)
                     )
                 }
@@ -2680,6 +2689,812 @@ fun SpeakerConePlayerLayout(
             onToggleLyrics = onOpenLyrics,
             onOpenPipeline = onOpenPipeline,
             onOpenOutputOptions = onOpenOutputOptions,
+            onOpenQueue = onOpenQueue
+        )
+    }
+}
+
+/** Seconds clock that only advances while playing; drives beat motion. */
+@Composable
+private fun rememberBeatTime(isPlaying: Boolean, isBuffering: Boolean): Float {
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, isBuffering) {
+        if (!isPlaying || isBuffering) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                } else {
+                    val delta = ((frameNanos - lastNanos) / 1_000_000_000f)
+                        .coerceIn(0f, 0.05f)
+                    timeSec += delta
+                    lastNanos = frameNanos
+                }
+            }
+        }
+    }
+    return timeSec
+}
+
+/**
+ * Layout: Reel-to-Reel Studio — open metal reels with differential
+ * rotation (fuller pack slower), brown tape path over the head block,
+ * artwork label under the tape path, shared bottom deck.
+ */
+@Composable
+fun ReelToReelPlayerLayout(
+    track: TrackEntity,
+    playbackState: PlayerUiState,
+    isOnlineTrack: Boolean,
+    parsedSynced: List<LrcLine>,
+    positionMs: Long,
+    durationMs: Long,
+    seekSliderValue: Float,
+    audioSpecLine: String,
+    palette: PlayerAtmospherePalette,
+    audioOutputState: AudioOutputState,
+    fallbackLyricHint: String,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTopActionClick: () -> Unit,
+    onSeekDrag: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutputOptions: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val progress = seekSliderValue.coerceIn(0f, 1f)
+    val leftPackNorm = 0.42f + 0.58f * sqrt(1f - progress)
+    val rightPackNorm = 0.42f + 0.58f * sqrt(progress)
+    var leftAngle by remember { mutableFloatStateOf(0f) }
+    var rightAngle by remember { mutableFloatStateOf(40f) }
+    val leftR by rememberUpdatedStateCompat(leftPackNorm)
+    val rightR by rememberUpdatedStateCompat(rightPackNorm)
+    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering) {
+        if (!playbackState.isPlaying || playbackState.isBuffering) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                } else {
+                    val delta = ((frameNanos - lastNanos) / 1_000_000_000f)
+                        .coerceIn(0f, 0.05f)
+                    leftAngle = (leftAngle - delta * 26f / leftR) % 360f
+                    rightAngle = (rightAngle - delta * 26f / rightR) % 360f
+                    lastNanos = frameNanos
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg)))
+    ) {
+        PlayerDragHandle(palette = palette, onClose = onClose)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF1D140E),
+                border = BorderStroke(1.5.dp, palette.accentGlow.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .shadow(20.dp, RoundedCornerShape(24.dp))
+                    .clickable(onClick = onTogglePlayPause)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF3A2818), Color(0xFF241A12), Color(0xFF17100B))
+                            )
+                        )
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "ENBEES REEL-TO-REEL",
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace, letterSpacing = 2.sp,
+                            color = palette.accentSoft
+                        )
+                        Text(
+                            "15 IPS • STEREO",
+                            fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                            color = palette.onSurfaceMuted
+                        )
+                    }
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1.62f)
+                    ) {
+                        val reelR = minOf(size.width * 0.235f, size.height * 0.44f)
+                        val leftC = Offset(size.width * 0.265f, size.height * 0.46f)
+                        val rightC = Offset(size.width * 0.735f, size.height * 0.46f)
+                        val leftPackR = reelR * leftPackNorm
+                        val rightPackR = reelR * rightPackNorm
+                        val guideL = Offset(size.width * 0.36f, size.height * 0.93f)
+                        val guideR = Offset(size.width * 0.64f, size.height * 0.93f)
+
+                        // Tape path: left pack -> guide -> head -> guide -> right pack
+                        val tape = Path().apply {
+                            moveTo(leftC.x - leftPackR * 0.55f, leftC.y + leftPackR * 0.84f)
+                            lineTo(guideL.x, guideL.y)
+                            lineTo(guideR.x, guideR.y)
+                            lineTo(rightC.x + rightPackR * 0.55f, rightC.y + rightPackR * 0.84f)
+                        }
+                        drawPath(tape, Color(0xFF4F2B1D), style = Stroke(7f, cap = StrokeCap.Round))
+                        drawPath(
+                            tape, Color(0xFFC48A64).copy(alpha = 0.55f),
+                            style = Stroke(2.2f, cap = StrokeCap.Round)
+                        )
+
+                        listOf(
+                            Triple(leftC, leftPackR, leftAngle),
+                            Triple(rightC, rightPackR, rightAngle)
+                        ).forEach { (c, packR, angle) ->
+                            // Brown tape pack with winding grooves
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFF5E3323), Color(0xFF3A1E14), Color(0xFF6B3C29)),
+                                    center = c, radius = packR
+                                ),
+                                radius = packR, center = c
+                            )
+                            var gr = reelR * 0.30f
+                            while (gr < packR - 2f) {
+                                drawCircle(
+                                    Color(0xFF28130B).copy(alpha = 0.4f),
+                                    radius = gr, center = c, style = Stroke(1.2f)
+                                )
+                                gr += 5f
+                            }
+                            // Machined metal flange with three cutout windows
+                            drawCircle(
+                                color = Color(0xFFB8B2A8).copy(alpha = 0.16f),
+                                radius = reelR, center = c
+                            )
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xFF8A8580), Color(0xFFE5E0D8),
+                                        Color(0xFF6B6660), Color(0xFFD6D0C6), Color(0xFF8A8580)
+                                    ),
+                                    center = c
+                                ),
+                                radius = reelR, center = c, style = Stroke(reelR * 0.075f)
+                            )
+                            rotateCanvas(angle, c) {
+                                for (i in 0 until 3) {
+                                    val a = Math.toRadians(i * 120.0)
+                                    val wc = Offset(
+                                        c.x + kotlin.math.cos(a).toFloat() * reelR * 0.63f,
+                                        c.y + kotlin.math.sin(a).toFloat() * reelR * 0.63f
+                                    )
+                                    drawCircle(Color(0xFF120D0A).copy(alpha = 0.88f), reelR * 0.27f, wc)
+                                    drawCircle(
+                                        Color(0xFFD6D0C6).copy(alpha = 0.75f),
+                                        reelR * 0.27f, wc, style = Stroke(2.4f)
+                                    )
+                                    // Spoke between windows
+                                    drawLine(
+                                        Color(0xFFCFC8BC).copy(alpha = 0.85f),
+                                        Offset(
+                                            c.x + kotlin.math.cos(a + 1.047).toFloat() * reelR * 0.30f,
+                                            c.y + kotlin.math.sin(a + 1.047).toFloat() * reelR * 0.30f
+                                        ),
+                                        Offset(
+                                            c.x + kotlin.math.cos(a + 1.047).toFloat() * reelR * 0.94f,
+                                            c.y + kotlin.math.sin(a + 1.047).toFloat() * reelR * 0.94f
+                                        ),
+                                        strokeWidth = reelR * 0.10f, cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                            // Hub + clamp
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFE5E0D8), Color(0xFF8A8580), Color(0xFF4A453F)),
+                                    center = c, radius = reelR * 0.24f
+                                ),
+                                radius = reelR * 0.24f, center = c
+                            )
+                            drawCircle(Color(0xFF1C1712), reelR * 0.085f, c)
+                            drawCircle(
+                                palette.accentGlow.copy(alpha = 0.9f),
+                                reelR * 0.24f, c, style = Stroke(2f)
+                            )
+                        }
+
+                        // Guide rollers + head block
+                        listOf(guideL, guideR).forEach { pt ->
+                            drawCircle(Color(0xFFD6D0C6), 9f, pt)
+                            drawCircle(Color(0xFF3A342E), 4f, pt)
+                        }
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                listOf(Color(0xFFD6D0C6), Color(0xFF8A8580), Color(0xFFC9C4BC))
+                            ),
+                            topLeft = Offset(size.width * 0.455f, size.height * 0.845f),
+                            size = androidx.compose.ui.geometry.Size(size.width * 0.09f, size.height * 0.11f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(5f, 5f)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF2A211A),
+                            topLeft = Offset(size.width * 0.482f, size.height * 0.90f),
+                            size = androidx.compose.ui.geometry.Size(size.width * 0.036f, size.height * 0.045f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f)
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HighResTrackArtwork(
+                            track = track,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, palette.accentGlow.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                track.displayTitle(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold, color = palette.accentSoft,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                track.displayArtist(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onSurfaceMuted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_favorite_button")
+                        ) {
+                            Icon(
+                                imageVector = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
+                                contentDescription = "Favorite",
+                                tint = if (track.isFavorite) Color(0xFFFF6B8A) else palette.onSurfaceMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SingleLineKaraokePreview(
+                    parsedSynced = parsedSynced, positionMs = positionMs,
+                    palette = palette, fallbackHint = fallbackLyricHint,
+                    onClick = onOpenLyrics, modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                ClassicTransportRow(
+                    playbackState = playbackState, isOnlineTrack = isOnlineTrack,
+                    palette = palette, onTopActionClick = onTopActionClick,
+                    onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
+                    onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
+                )
+            }
+        }
+        PlayerBottomDeck(
+            audioSpecLine = audioSpecLine, positionMs = positionMs,
+            durationMs = durationMs, seekSliderValue = seekSliderValue,
+            volumeFraction = audioOutputState.volumeFraction,
+            audioOutputState = audioOutputState, lyricsActive = false,
+            palette = palette, onSeekDrag = onSeekDrag, onSeekFinish = onSeekFinish,
+            onVolumeChange = onVolumeChange, onToggleLyrics = onOpenLyrics,
+            onOpenPipeline = onOpenPipeline, onOpenOutputOptions = onOpenOutputOptions,
+            onOpenQueue = onOpenQueue
+        )
+    }
+}
+
+@Composable
+private fun rememberUpdatedStateCompat(value: Float): androidx.compose.runtime.State<Float> =
+    androidx.compose.runtime.rememberUpdatedState(value)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.rotateCanvas(
+    degrees: Float,
+    pivot: Offset,
+    block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit
+) {
+    withTransform({ rotate(degrees, pivot) }, block)
+}
+
+/**
+ * Layout: Gunungan — artwork inside a wayang gunungan arch with a gold
+ * rim over a faint kawung field; clean Enbees identity, ornament kept
+ * to the background and the frame only.
+ */
+@Composable
+fun GununganPlayerLayout(
+    track: TrackEntity,
+    playbackState: PlayerUiState,
+    isOnlineTrack: Boolean,
+    parsedSynced: List<LrcLine>,
+    positionMs: Long,
+    durationMs: Long,
+    seekSliderValue: Float,
+    audioSpecLine: String,
+    palette: PlayerAtmospherePalette,
+    audioOutputState: AudioOutputState,
+    fallbackLyricHint: String,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTopActionClick: () -> Unit,
+    onSeekDrag: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutputOptions: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val archShape = remember {
+        GenericShape { size, _ ->
+            val w = size.width
+            val h = size.height
+            moveTo(w * 0.5f, 0f)
+            cubicTo(w * 0.72f, h * 0.10f, w * 0.97f, h * 0.30f, w * 0.97f, h * 0.58f)
+            cubicTo(w * 0.97f, h * 0.82f, w * 0.90f, h * 0.94f, w * 0.82f, h)
+            lineTo(w * 0.18f, h)
+            cubicTo(w * 0.10f, h * 0.94f, w * 0.03f, h * 0.82f, w * 0.03f, h * 0.58f)
+            cubicTo(w * 0.03f, h * 0.30f, w * 0.28f, h * 0.10f, w * 0.5f, 0f)
+            close()
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg)))
+    ) {
+        PlayerDragHandle(palette = palette, onClose = onClose)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Faint kawung field, background only
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = size.width / 5.2f
+                var row = 0
+                var y = step * 0.4f
+                while (y < size.height) {
+                    var x = if (row % 2 == 0) step * 0.4f else step * 0.9f
+                    while (x < size.width) {
+                        drawCircle(
+                            color = palette.accentGlow.copy(alpha = 0.055f),
+                            radius = step * 0.52f, center = Offset(x, y),
+                            style = Stroke(1.6f)
+                        )
+                        x += step
+                    }
+                    y += step * 0.86f
+                    row++
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly
+            ) {
+                BoxWithConstraints(contentAlignment = Alignment.Center) {
+                    val archW = minOf(maxWidth * 0.80f, 300.dp)
+                    val archH = archW * 1.24f
+                    Box(
+                        modifier = Modifier
+                            .size(archW + 22.dp, archH + 22.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(palette.accentGlow.copy(alpha = 0.22f), Color.Transparent)
+                                ),
+                                CircleShape
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(archW, archH)
+                            .shadow(24.dp, archShape)
+                            .clip(archShape)
+                            .border(2.dp, palette.accentGlow.copy(alpha = 0.85f), archShape)
+                            .clickable(onClick = onTogglePlayPause)
+                    ) {
+                        HighResTrackArtwork(
+                            track = track,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f))
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(7.dp)
+                                .border(0.9.dp, Color.White.copy(alpha = 0.35f), archShape)
+                        )
+                    }
+                    // Apex jewel
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .size(11.dp)
+                            .graphicsLayer { rotationZ = 45f }
+                            .background(palette.accentSoft)
+                            .border(1.dp, palette.accentGlow)
+                    )
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(Modifier.width(34.dp).height(1.dp).background(palette.accentGlow.copy(alpha = 0.7f)))
+                        Box(
+                            Modifier.size(6.dp).graphicsLayer { rotationZ = 45f }
+                                .background(palette.accentSoft)
+                        )
+                        Box(Modifier.width(34.dp).height(1.dp).background(palette.accentGlow.copy(alpha = 0.7f)))
+                    }
+                    Text(
+                        track.displayTitle(),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 23.sp, fontWeight = FontWeight.Bold
+                        ),
+                        color = palette.accentSoft, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            track.displayArtist(),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                            color = palette.onSurfaceMuted, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("now_playing_favorite_button")
+                        ) {
+                            Icon(
+                                imageVector = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
+                                contentDescription = "Favorite",
+                                tint = if (track.isFavorite) Color(0xFFFF6B8A) else palette.onSurfaceMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    SingleLineKaraokePreview(
+                        parsedSynced = parsedSynced, positionMs = positionMs,
+                        palette = palette, fallbackHint = fallbackLyricHint,
+                        onClick = onOpenLyrics, modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                    ClassicTransportRow(
+                        playbackState = playbackState, isOnlineTrack = isOnlineTrack,
+                        palette = palette, onTopActionClick = onTopActionClick,
+                        onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
+                    )
+                }
+            }
+        }
+        PlayerBottomDeck(
+            audioSpecLine = audioSpecLine, positionMs = positionMs,
+            durationMs = durationMs, seekSliderValue = seekSliderValue,
+            volumeFraction = audioOutputState.volumeFraction,
+            audioOutputState = audioOutputState, lyricsActive = false,
+            palette = palette, onSeekDrag = onSeekDrag, onSeekFinish = onSeekFinish,
+            onVolumeChange = onVolumeChange, onToggleLyrics = onOpenLyrics,
+            onOpenPipeline = onOpenPipeline, onOpenOutputOptions = onOpenOutputOptions,
+            onOpenQueue = onOpenQueue
+        )
+    }
+}
+
+/**
+ * Layout: Oscilloscope Hi-Res — audio-lab trace over a measurement
+ * grid, mono readouts, small artwork; the "every bit is a promise"
+ * layout for listeners who want to see the signal.
+ */
+@Composable
+fun OscilloscopePlayerLayout(
+    track: TrackEntity,
+    playbackState: PlayerUiState,
+    isOnlineTrack: Boolean,
+    parsedSynced: List<LrcLine>,
+    positionMs: Long,
+    durationMs: Long,
+    seekSliderValue: Float,
+    audioSpecLine: String,
+    palette: PlayerAtmospherePalette,
+    audioOutputState: AudioOutputState,
+    fallbackLyricHint: String,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTopActionClick: () -> Unit,
+    onSeekDrag: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutputOptions: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val beatTime = rememberBeatTime(playbackState.isPlaying, playbackState.isBuffering)
+    val amplitude = if (playbackState.isPlaying && !playbackState.isBuffering) 1f else 0.14f
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF0B100D), Color(0xFF0E130F), palette.bottomBg)
+                )
+            )
+    ) {
+        PlayerDragHandle(palette = palette, onClose = onClose)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF0A0F0C),
+                border = BorderStroke(1.2.dp, Color(0xFF3E5A46).copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .shadow(18.dp, RoundedCornerShape(20.dp))
+                    .clickable(onClick = onTogglePlayPause)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "ENBEES AUDIO LAB",
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace, letterSpacing = 2.sp,
+                            color = Color(0xFF9FD8AE)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(7.dp).clip(CircleShape)
+                                    .background(
+                                        if (playbackState.isPlaying) Color(0xFF4ADE80)
+                                        else Color(0xFF36503E)
+                                    )
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (playbackState.isPlaying) "LIVE" else "HOLD",
+                                fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF9FD8AE).copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(218.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF071009))
+                    ) {
+                        val gridColor = Color(0xFF2E4A36).copy(alpha = 0.55f)
+                        val cols = 10
+                        val rows = 6
+                        for (i in 0..cols) {
+                            val x = size.width * i / cols
+                            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                        }
+                        for (i in 0..rows) {
+                            val y = size.height * i / rows
+                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
+                        }
+                        drawLine(
+                            Color(0xFF4A7A58).copy(alpha = 0.8f),
+                            Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.4f
+                        )
+                        // Beat envelope: sharp attack, smooth decay, twice a bar
+                        val beatPhase = (beatTime * 2.1f) % 1f
+                        val envelope = amplitude *
+                            (0.55f + 0.45f * kotlin.math.exp(-beatPhase * 3.2f))
+                        fun trace(phaseShift: Float, ampScale: Float): Path {
+                            val path = Path()
+                            val steps = 140
+                            for (i in 0..steps) {
+                                val fx = i / steps.toFloat()
+                                val x = fx * size.width
+                                val t = beatTime * 6.5f + phaseShift
+                                val wave = sin(fx * 22f - t * 3.1f) * 0.52f +
+                                    sin(fx * 47f - t * 5.3f) * 0.28f +
+                                    sin(fx * 9f - t * 1.7f) * 0.34f
+                                val window = sin(fx * PI.toFloat()).coerceAtLeast(0.12f)
+                                val y = size.height / 2f -
+                                    wave * envelope * ampScale * window * size.height * 0.34f
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            return path
+                        }
+                        drawPath(
+                            trace(1.9f, 0.55f),
+                            Color(0xFF4ADE80).copy(alpha = 0.28f),
+                            style = Stroke(2f, cap = StrokeCap.Round)
+                        )
+                        drawPath(
+                            trace(0f, 1f),
+                            palette.accentGlow.copy(alpha = 0.30f),
+                            style = Stroke(9f, cap = StrokeCap.Round)
+                        )
+                        drawPath(
+                            trace(0f, 1f),
+                            Color(0xFFFFD98A),
+                            style = Stroke(3f, cap = StrokeCap.Round)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "FORMAT" to track.formatLabel.ifBlank { "AUDIO" },
+                            "POSISI" to com.example.ui.formatDurationClock(positionMs),
+                            "DURASI" to com.example.ui.formatDurationClock(durationMs)
+                        ).forEach { (label, value) ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF101812))
+                                    .border(0.75.dp, Color(0xFF2E4A36), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    label, fontSize = 8.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFF7FA98C)
+                                )
+                                Text(
+                                    value, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFFD8F3DE), maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        audioSpecLine,
+                        fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
+                        color = palette.accentSoft.copy(alpha = 0.9f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenPipeline)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HighResTrackArtwork(
+                    track = track,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, palette.accentGlow.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        track.displayTitle(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = palette.accentSoft,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        track.displayArtist(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceMuted, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("now_playing_favorite_button")
+                ) {
+                    Icon(
+                        imageVector = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
+                        contentDescription = "Favorite",
+                        tint = if (track.isFavorite) Color(0xFFFF6B8A) else palette.onSurfaceMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SingleLineKaraokePreview(
+                    parsedSynced = parsedSynced, positionMs = positionMs,
+                    palette = palette, fallbackHint = fallbackLyricHint,
+                    onClick = onOpenLyrics, modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                ClassicTransportRow(
+                    playbackState = playbackState, isOnlineTrack = isOnlineTrack,
+                    palette = palette, onTopActionClick = onTopActionClick,
+                    onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
+                    onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
+                )
+            }
+        }
+        PlayerBottomDeck(
+            audioSpecLine = audioSpecLine, positionMs = positionMs,
+            durationMs = durationMs, seekSliderValue = seekSliderValue,
+            volumeFraction = audioOutputState.volumeFraction,
+            audioOutputState = audioOutputState, lyricsActive = false,
+            palette = palette, onSeekDrag = onSeekDrag, onSeekFinish = onSeekFinish,
+            onVolumeChange = onVolumeChange, onToggleLyrics = onOpenLyrics,
+            onOpenPipeline = onOpenPipeline, onOpenOutputOptions = onOpenOutputOptions,
             onOpenQueue = onOpenQueue
         )
     }
