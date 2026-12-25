@@ -97,22 +97,22 @@ fun EqualizerScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header + Master Toggle
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.eqTitle,
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = accents.goldSoft
                     )
                     Text(
@@ -145,7 +145,7 @@ fun EqualizerScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onToggleBitPerfect(!eqState.bitPerfectMode) }
                     .testTag("bit_perfect_card"),
@@ -157,7 +157,7 @@ fun EqualizerScreen(
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -166,18 +166,12 @@ fun EqualizerScreen(
                         contentDescription = null,
                         tint = if (eqState.bitPerfectMode) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.bitPerfectTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (eqState.bitPerfectMode) accents.goldSoft else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = strings.bitPerfectDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = strings.bitPerfectTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (eqState.bitPerfectMode) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
                     Switch(
                         checked = eqState.bitPerfectMode,
                         onCheckedChange = onToggleBitPerfect,
@@ -190,40 +184,30 @@ fun EqualizerScreen(
             }
         }
 
-        // Frequency Response Curve Visualizer
+        // Hero: active preset + response curve + band faders in one card
         item {
             EnbeesSurfaceCard(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                borderWidth = 1.dp
+                borderWidth = 1.dp,
+                contentPadding = 16.dp
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = null,
-                            tint = accents.goldAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.eqCurveTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = accents.goldSoft
-                        )
-                    }
+                    Text(
+                        text = if (eqState.bitPerfectMode) strings.bitPerfectTitle
+                        else eqState.activePresetName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft
+                    )
                     Text(
                         text = "${eqState.minDb.toInt()} dB s/d +${eqState.maxDb.toInt()} dB",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
                 EqResponseCurveCanvas(
                     bands = eqState.bands,
                     minDb = eqState.minDb,
@@ -233,18 +217,14 @@ fun EqualizerScreen(
                     gridColor = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp)
+                        .height(92.dp)
                 )
-            }
-        }
-
-        // Vertical Band Fader Rack
-        item {
-            EnbeesSurfaceCard(contentPadding = 10.dp) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     eqState.bands.forEach { band ->
@@ -260,43 +240,36 @@ fun EqualizerScreen(
             }
         }
 
-        // Custom EQ Slots (Custom 1 & Custom 2) + General & Audiophile Presets
+        // Presets: one simple chip row (custom first, then built-in)
         item {
             val customSlots = presets.filter { it.name == "Custom 1" || it.name == "Custom 2" || !it.isBuiltIn }
             val generalPresets = presets.filter { it.isBuiltIn && it.name != "Custom 1" && it.name != "Custom 2" }
+            val allPresets = customSlots + generalPresets
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.eqCustomSlotsTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accents.goldSoft
-                        )
-                        Text(
-                            text = strings.eqCustomSlotsDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Preset",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft
+                    )
                     TextButton(onClick = { showSavePresetDialog = true }) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(strings.eqAddPreset)
                     }
                 }
-
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(customSlots, key = { it.id }) { preset ->
+                    items(allPresets, key = { it.id }) { preset ->
                         val isSelected = eqState.activePresetName == preset.name && !eqState.bitPerfectMode
                         FilterChip(
                             selected = isSelected,
@@ -321,32 +294,6 @@ fun EqualizerScreen(
                         )
                     }
                 }
-
-                Text(
-                    text = strings.eqGeneralPresetsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                )
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(generalPresets, key = { it.id }) { preset ->
-                        val isSelected = eqState.activePresetName == preset.name && !eqState.bitPerfectMode
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onApplyPreset(preset) },
-                            label = { Text(preset.name) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accents.goldAccent,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("eq_preset_${preset.name}")
-                        )
-                    }
-                }
             }
         }
 
@@ -354,7 +301,7 @@ fun EqualizerScreen(
         item {
             val spatialEnabled = !eqState.bitPerfectMode
             EnbeesSurfaceCard(
-                contentPadding = 16.dp,
+                contentPadding = 14.dp,
                 borderWidth = if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) 1.dp else 0.75.dp,
                 borderColor = if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) {
                     accents.goldAccent.copy(alpha = 0.75f)
@@ -363,7 +310,7 @@ fun EqualizerScreen(
                 },
                 modifier = Modifier.testTag("eq_surround_spatial_card")
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -373,25 +320,20 @@ fun EqualizerScreen(
                             contentDescription = "Surround and Spatial Audio",
                             tint = accents.goldAccent
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Surround & Spatial",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accents.goldSoft,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (eqState.bitPerfectMode) {
                             Text(
-                                text = "Surround & Spatial Audio",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = accents.goldSoft
-                            )
-                            Text(
-                                text = if (eqState.bitPerfectMode) {
-                                    "Nonaktif saat mode Bit-Perfect aktif"
-                                } else {
-                                    "Terpisah dari preset EQ — tidak mengubah slider kustom"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Bit-Perfect",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -452,32 +394,14 @@ fun EqualizerScreen(
                         }
                     }
 
-                    if (spatialEnabled && (eqState.surroundMode != SurroundMode.OFF || eqState.spatialAudioMode != SpatialAudioMode.OFF)) {
-                        val activeSummary = listOfNotNull(
-                            eqState.surroundMode.takeIf { it != SurroundMode.OFF }?.let { "Surround ${it.label}" },
-                            eqState.spatialAudioMode.takeIf { it != SpatialAudioMode.OFF }?.label
-                        ).joinToString(" + ")
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = accents.hiResGoldBg,
-                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = "Aktif via DSP Virtualizer: $activeSummary (otomatis bypass pada USB Bit-Perfect)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accents.goldSoft,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
 
         // Analog & Spatial Effects (Bass Boost, Virtualizer, Pre-Amp)
         item {
-            EnbeesSurfaceCard(contentPadding = 18.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            EnbeesSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = strings.eqAnalogEffectsTitle,
                         style = MaterialTheme.typography.titleMedium,
@@ -494,7 +418,7 @@ fun EqualizerScreen(
                     )
 
                     DspEffectSlider(
-                        title = "3D Soundstage (Virtualizer)",
+                        title = "Soundstage 3D",
                         valueLabel = "${(eqState.virtualizerStrength / 10)}%",
                         value = eqState.virtualizerStrength.toFloat(),
                         valueRange = 0f..1000f,
@@ -503,7 +427,7 @@ fun EqualizerScreen(
                     )
 
                     DspEffectSlider(
-                        title = "Pre-Amp Loudness Gain",
+                        title = "Pre-Amp",
                         valueLabel = "+${String.format("%.1f", eqState.preAmpDb)} dB",
                         value = eqState.preAmpDb,
                         valueRange = 0f..12f,
@@ -649,7 +573,7 @@ private fun VerticalEqFader(
         Box(
             modifier = Modifier
                 .width(48.dp)
-                .height(150.dp)
+                .height(132.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, minDb, maxDb) {
                     if (!enabled) return@pointerInput
@@ -688,7 +612,7 @@ private fun VerticalEqFader(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = ((132f * fraction).coerceIn(0f, 132f)).dp)
+                    .padding(bottom = ((114f * fraction).coerceIn(0f, 114f)).dp)
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(if (enabled) accents.goldSoft else MaterialTheme.colorScheme.outline)

@@ -14,7 +14,11 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 object AlbumArtResolver {
 
@@ -23,6 +27,8 @@ object AlbumArtResolver {
     }
 
     private val knownNoArt = ConcurrentHashMap.newKeySet<String>()
+    // At most 3 catalog lookups at once so a long list scroll does not burst.
+    private val catalogSemaphore = kotlinx.coroutines.sync.Semaphore(3)
     private val inFlightLocks = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     fun peekMemory(uriString: String?): ByteArray? {
@@ -122,6 +128,26 @@ object AlbumArtResolver {
                         memoryCache.put(key, compact)
                     }
                     return@withContext compact
+                }
+
+                // No embedded/persisted cover: look the song up in the
+                // official catalog (strict title+artist match) and attach
+                // its artwork, so local files without a cover still look
+                // like the original release. A miss is remembered for a
+                // week instead of retrying on every scroll.
+                if (!catalogMissIsFresh(context, track)) {
+                    val fetched = catalogSemaphore.withPermitCompat {
+                        fetchCatalogArtwork(track)
+                    }
+                    if (fetched != null && fetched.isNotEmpty()) {
+                        val compact = compactIfOversized(fetched)
+                        if (compact.size <= MAX_MEMORY_ART_BYTES) {
+                            memoryCache.put(key, compact)
+                        }
+                        saveDownloadedArtwork(context, key, track.title, track.artist, compact)
+                        return@withContext compact
+                    }
+                    rememberCatalogMiss(context, track)
                 }
 
                 knownNoArt.add(key)
@@ -583,4 +609,103 @@ object AlbumArtResolver {
             }
         }
     }
+
+    private suspend fun <T> kotlinx.coroutines.sync.Semaphore.withPermitCompat(
+        block: () -> T
+    ): T {
+        acquire()
+        try {
+            return block()
+        } finally {
+            release()
+        }
+    }
+
+    private fun catalogMissFile(context: Context, track: TrackEntity): File {
+        val dir = File(context.applicationContext.filesDir, "downloaded_art")
+        val metaKey = "${normalizeArtKeyPart(track.artist)}|${normalizeArtKeyPart(track.title)}"
+        return File(dir, "miss_${metaKey.hashCode().toUInt().toString(16)}.txt")
+    }
+
+    private fun catalogMissIsFresh(context: Context, track: TrackEntity): Boolean {
+        val file = catalogMissFile(context, track)
+        if (!file.exists()) return false
+        val at = runCatching { file.readText().trim().toLong() }.getOrNull() ?: return false
+        return System.currentTimeMillis() - at < 7L * 24 * 60 * 60 * 1000
+    }
+
+    private fun rememberCatalogMiss(context: Context, track: TrackEntity) {
+        runCatching {
+            val file = catalogMissFile(context, track)
+            file.parentFile?.mkdirs()
+            file.writeText(System.currentTimeMillis().toString())
+        }
+    }
+
+    /**
+     * Official-catalog artwork for a local track. Strict on purpose:
+     * normalized title must match exactly and the artist must overlap,
+     * so a cover version never gets dressed as the original. Obscure
+     * tracks simply keep the Enbees placeholder.
+     */
+    private fun fetchCatalogArtwork(track: TrackEntity): ByteArray? {
+        val title = normalizeArtKeyPart(track.title)
+        val artist = normalizeArtKeyPart(track.artist)
+        if (title.isBlank() || artist.isBlank()) return null
+        val term = URLEncoder.encode("${track.artist} ${track.title}", "UTF-8")
+        for (country in listOf("&country=ID", "")) {
+            val body = httpGetText(
+                "https://itunes.apple.com/search?term=$term&media=music&entity=song&limit=10$country"
+            ) ?: continue
+            val results = runCatching { JSONObject(body).optJSONArray("results") }
+                .getOrNull() ?: continue
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val catalogTitle = normalizeArtKeyPart(obj.optString("trackName"))
+                val catalogArtist = normalizeArtKeyPart(obj.optString("artistName"))
+                if (catalogTitle != title) continue
+                val artistTokens = artist.split(' ').filter { it.length > 2 }.toSet()
+                val catalogTokens = catalogArtist.split(' ').filter { it.length > 2 }.toSet()
+                val overlap = artistTokens.intersect(catalogTokens).size
+                if (overlap == 0 || overlap * 2 < artistTokens.size) continue
+                val catalogDuration = obj.optLong("trackTimeMillis", 0L)
+                if (track.durationMs > 0L && catalogDuration > 0L &&
+                    kotlin.math.abs(track.durationMs - catalogDuration) > 25_000L
+                ) continue
+                val artworkUrl = obj.optString("artworkUrl100").trim()
+                    .replace("100x100bb", "600x600bb")
+                    .replace("http://", "https://")
+                if (!artworkUrl.startsWith("https://")) continue
+                val bytes = httpGetBytes(artworkUrl)
+                if (bytes != null && bytes.size > 2_000) return bytes
+            }
+        }
+        return null
+    }
+
+    private fun httpGetText(url: String): String? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 4_000
+        conn.readTimeout = 4_000
+        conn.setRequestProperty("User-Agent", "EnbeesMusic/1.1")
+        try {
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun httpGetBytes(url: String): ByteArray? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 4_000
+        conn.readTimeout = 6_000
+        conn.setRequestProperty("User-Agent", "EnbeesMusic/1.1")
+        try {
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.use { it.readBytes() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 }
