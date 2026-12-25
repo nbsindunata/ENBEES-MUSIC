@@ -54,7 +54,7 @@ class SmartShuffleAiService {
             ),
             "recommendations" to Schema.array(
                 items = recommendationItemSchema,
-                description = "12 distinct real playable studio songs by varied artists sharing BOTH the exact same vocal language and closely matching genre, release year/era, and mood as the seed song — zero duplicate titles or alternate versions"
+                description = "20 distinct famous real playable studio songs by varied peer artists sharing BOTH the exact same vocal language and closely matching genre, release year/era, and mood as the seed song — zero duplicate titles or alternate versions, never children/novelty songs or generic beats"
             )
         )
     )
@@ -200,7 +200,7 @@ class SmartShuffleAiService {
 
         val prompt = buildString {
             appendLine("You are an expert universal musicologist and radio curator for Enbees Music (similar to Spotify Song Radio & Smart Shuffle across ALL genres worldwide).")
-            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 12 seamless, HIGH-HYPE / POPULAR charting follow-up songs + 4 genre-matched search queries.")
+            appendLine("FIRST, identify the exact singer/band and song below using your music knowledge and catalog metadata hint. Classify its true specific genre/subgenre, vocal language, era/decade, and mood. THEN curate 20 seamless, famous, HIGH-HYPE / POPULAR charting follow-up songs + 4 genre-matched search queries.")
             appendLine()
             appendLine("Primary Seed Song (Analyze carefully — NEVER assume a default genre!):")
             appendLine("- Title: $cleanTitle")
@@ -249,13 +249,15 @@ class SmartShuffleAiService {
             appendLine("2. Set detectedGenre to a specific, accurate subgenre (e.g., 'Alternative R&B & Dark Synth-Pop', '2000s Indonesian Alternative Slow Rock', '80s Japanese City Pop', 'Classic Heavy Metal', 'Indonesian Indie Folk').")
             appendLine("3. Set detectedReleaseYear to the seed song's exact 4-digit original release year. Prioritize HIGH-HYPE, trending, viral, or acclaimed charting songs in that exact subgenre released within roughly ±6 years (max ±10 years if needed).")
             appendLine("4. NEVER match tracks merely by sharing a word in the title (for example, if the seed title is 'One Of The Girls', do NOT recommend unrelated pop songs titled 'One' or 'Girl'; recommend true Alternative R&B / Dark Synth-Pop peer hits like SZA, The Weeknd, Don Toliver, Brent Faiyaz, Chase Atlantic, Frank Ocean, Daniel Caesar).")
-            appendLine("5. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 12 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, sonic vibe, and mood.")
-            appendLine("6. Order recommendations from highest-rated viral/iconic Song Radio matches (#1-#6) to cohesive acclaimed peers (#7-#12). Include varied peer artists (max 2 songs by the seed artist).")
+            appendLine("5. Set detectedLanguage to the seed song's exact primary vocal language. EVERY SINGLE ONE of the 20 recommendations MUST share that EXACT vocal language and match the seed song's genre, release year/era, sonic vibe, and mood.")
+            appendLine("6. Order recommendations from highest-rated viral/iconic Song Radio matches (#1-#8) to cohesive acclaimed peers (#9-#20). Include varied peer artists (max 2 songs by the seed artist). Prefer songs a genre expert would name first: the peer artist's best-known studio hits, not obscure uploads.")
             appendLine("7. Generate 4 concise, high-precision `searchQueries` written in the natural language of the genre/region incorporating charting hits + matching era so live YouTube search returns popular exact-genre songs (e.g., 'alternative rnb hits dark synth pop 2023 2024', 'lagu slow rock indonesia 2005 2010').")
             appendLine("8. Use exact official studio song titles & artist names (no mashups, slowed/reverb, nightcore, DJ remixes, or karaoke unless the seed song itself is one).")
             appendLine("9. STRICT ZERO DUPLICATES: NEVER include the seed song, the same song twice, alternate versions (live/acoustic/remaster/lyric/video) of the same song, or anything from the Excluded list below.")
+            appendLine("10. EXPERT RADIO ONLY: NEVER recommend children/nursery/novelty songs (Baby Shark, Pinkfong, Cocomelon, lagu anak/balita), generic lofi/type/chill beats, background/study/sleep/royalty-free music, or anonymous beat uploads unless the seed song itself is exactly that kind of track. Every recommendation must be a real, named, vocal studio song by a known artist in the seed genre.")
+            appendLine("11. GENRE PEERS, NOT MOOD NEIGHBOURS: match the seed subgenre and scene. Example: Indonesian alternative slow rock (Ipang, BIP, Kotak, Nidji, D'Masiv, Letto, Ungu, Padi, Sheila On 7, Dewa 19, Noah/Peterpan, Cokelat, Gigi, Naff, Radja, Ada Band, Element, Kerispatih, Kangen Band, ST12, Wali, Armada) must stay with famous Indonesian slow-rock/alternative band hits of a similar era — never modern solo pop, dangdut, lofi, or 90s tembang kenangan oldies unless the seed itself is from that era. Hip-hop/R&B seeds stay with famous hip-hop/R&B vocal hits, never lofi beats.")
             if (!allowIndianBollywood) {
-                appendLine("10. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks because the seed song is NOT Indian/Hindi.")
+                appendLine("12. STRICTLY PROHIBITED: Do NOT recommend Hindi, Bollywood, Bhojpuri, Punjabi, Tamil, or Telugu songs/soundtracks because the seed song is NOT Indian/Hindi.")
             }
             if (recentExclusionLines.isNotBlank()) {
                 appendLine()

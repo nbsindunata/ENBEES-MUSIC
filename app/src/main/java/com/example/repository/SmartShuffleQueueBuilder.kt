@@ -82,9 +82,13 @@ object SmartShuffleQueueBuilder {
             }
         }
 
-        // For short queues (1-2 tracks), append 1 recommendation so Smart Shuffle still flows.
-        if (insertedIds.isEmpty() && recIndex < uniqueRecs.size) {
-            val rec = uniqueRecs[recIndex]
+        // Radio tail: every remaining recommendation is appended after the
+        // originals so the queue stays long. The listener can keep tapping
+        // Next through same-genre songs instead of hitting the end after a
+        // single recommendation; tracks are already resolved, so skipping
+        // through them does not wait on the network.
+        while (recIndex < uniqueRecs.size) {
+            val rec = uniqueRecs[recIndex++]
             result.add(rec)
             insertedIds.add(rec.stableId)
         }

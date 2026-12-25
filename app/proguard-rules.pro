@@ -86,3 +86,31 @@
 -keep class * implements android.os.Parcelable {
     public static final android.os.Parcelable$Creator *;
 }
+
+## Optional / reference-only classes R8 must not fail the build over.
+## These libraries ship consumer rules for their real entry points; the
+## warnings are for optional integrations (Play services variants, Rhino
+## desktop APIs, annotation-only jars) that are absent on Android.
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.libraries.**
+-dontwarn com.google.errorprone.**
+-dontwarn com.google.protobuf.**
+-dontwarn androidx.credentials.**
+-dontwarn androidx.media3.**
+-dontwarn org.mozilla.**
+-dontwarn org.schabi.newpipe.**
+-dontwarn com.metrolist.**
+-dontwarn io.ktor.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+-dontwarn com.squareup.**
+-dontwarn kotlinx.**
+-dontwarn javax.annotation.**
+-dontwarn javax.script.**
+-dontwarn org.checkerframework.**
+-dontwarn org.codehaus.mojo.**
+-dontwarn org.jetbrains.annotations.**
+-dontwarn java.awt.**
+-dontwarn sun.misc.**

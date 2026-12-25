@@ -756,18 +756,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         audioPlayerManager.skipNext()
         val snap = playbackState.value
         val active = snap.currentTrack
-        if (active != null && active.isOnlineStream) {
+        if (active != null &&
+            (active.isOnlineStream || _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE)
+        ) {
             rapidSkipJob = viewModelScope.launch {
                 delay(180L)
                 val latest = playbackState.value
                 val current = latest.currentTrack ?: return@launch
-                if (current.isOnlineStream) {
+                if (current.isOnlineStream ||
+                    _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+                ) {
                     val remaining = (latest.queue.size - 1 - latest.currentIndex).coerceAtLeast(0)
-                    if (remaining < 8) {
+                    if (remaining < 12) {
                         ensureLongSameGenreQueueAhead(
                             anchor = smartShuffleAnchorTrack ?: current,
-                            minAhead = 8,
-                            targetTotalAhead = 14
+                            minAhead = 12,
+                            targetTotalAhead = 20
                         )
                     }
                 }
@@ -860,13 +864,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         val nextIdx = currentIdx + 1
         if (nextIdx < snapshot.queue.size) {
-            if (readyTrack.isOnlineStream) {
+            if (readyTrack.isOnlineStream ||
+                _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+            ) {
                 val remainingAhead = (snapshot.queue.size - 1 - currentIdx).coerceAtLeast(0)
-                if (remainingAhead < 8) {
+                if (remainingAhead < 12) {
                     ensureLongSameGenreQueueAhead(
                         anchor = smartShuffleAnchorTrack ?: readyTrack,
-                        minAhead = 8,
-                        targetTotalAhead = 14
+                        minAhead = 12,
+                        targetTotalAhead = 20
                     )
                 }
             }
@@ -957,11 +963,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val remainingAhead = trigger.queueSize - 1 - trigger.currentIndex
                 if (trigger.currentIndex < 0) return@collectLatest
-                if (seedTrack.isOnlineStream && remainingAhead < 6) {
+                if ((seedTrack.isOnlineStream || trigger.enabled) && remainingAhead < 12) {
                     ensureLongSameGenreQueueAhead(
                         anchor = smartShuffleAnchorTrack ?: seedTrack,
-                        minAhead = 6,
-                        targetTotalAhead = 14
+                        minAhead = 12,
+                        targetTotalAhead = 20
                     )
                 }
                 if (remainingAhead >= 1) {
@@ -1171,19 +1177,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun ensureLongSameGenreQueueAhead(
         anchor: TrackEntity,
-        minAhead: Int = 6,
-        targetTotalAhead: Int = 14
+        minAhead: Int = 12,
+        targetTotalAhead: Int = 20,
+        delayMs: Long = 0L
     ) {
-        if (!anchor.isOnlineStream) return
+        // Local seeds get the same long same-genre radio as online seeds
+        // when Smart Shuffle is on; previously a local song only ever got
+        // one recommendation appended, so Next ran out immediately.
+        if (!anchor.isOnlineStream &&
+            _shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE
+        ) return
         val snapshot = playbackState.value
         if (snapshot.repeatMode != PlaybackRepeatMode.OFF) return
         val remainingAhead = (snapshot.queue.size - 1 - snapshot.currentIndex).coerceAtLeast(0)
         if (remainingAhead >= minAhead) return
         if (sameGenreQueueFillJob?.isActive == true) return
 
-        val desiredCount = (targetTotalAhead - remainingAhead).coerceIn(4, 14)
+        val desiredCount = (targetTotalAhead - remainingAhead).coerceIn(6, 20)
         sameGenreQueueFillJob = viewModelScope.launch(Dispatchers.IO) {
             try {
+                // Let the song that just started win the network first;
+                // recommendations stream into the queue one by one after.
+                if (delayMs > 0L) delay(delayMs)
                 val latestSnapshot = playbackState.value
                 val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
                 val dbRecent = runCatching { trackDao.getRecentlyPlayedTracksLimit20() }.getOrDefault(emptyList())
@@ -1202,7 +1217,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     latestSnapshot.queue.forEach { add(it.stableId) }
                     sessionRecent.forEach { add(it.stableId) }
                 }
-                val isSmartMode = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
                 onlineStreamRepository.buildSameGenreRadioQueue(
                     anchorTrack = anchor,
                     recentlyPlayedTracks = historyTracks,
@@ -1239,7 +1253,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         ) {
                             audioPlayerManager.appendSmartShuffleTrackIfMissing(
                                 track = readyTrack,
-                                isSmartRecommendation = isSmartMode
+                                isSmartRecommendation = true
                             )
                         }
                     }
@@ -1257,7 +1271,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         baseOriginals: List<TrackEntity>,
         desiredCount: Int
     ): List<TrackEntity> {
-        val count = desiredCount.coerceIn(1, 5)
+        val count = desiredCount.coerceIn(1, 12)
         val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
         val historyTracks = (sessionRecent + last100PlayedTracks.value.take(15)).distinctBy { it.stableId }
         val combinedRecent = (historyTracks + baseOriginals).distinctBy { it.stableId }
@@ -1346,7 +1360,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 delay(deferDelayMs)
             }
             if (_shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE) return@launch
-            val desiredRecs = ((baseOriginals.size + 2) / 3).coerceIn(1, 5)
+            if (baseOriginals.size <= 3) {
+                // Single-song radio: stream ~20 same-genre recommendations
+                // into the queue as each one resolves, instead of waiting
+                // for a batch and inserting a single track.
+                ensureLongSameGenreQueueAhead(
+                    anchor = anchor,
+                    minAhead = 20,
+                    targetTotalAhead = 20,
+                    delayMs = 2_500L
+                )
+                return@launch
+            }
+            val desiredRecs = ((baseOriginals.size + 2) / 3).coerceIn(3, 12)
             val recs = fetchSmartShuffleRecommendationsBatch(
                 anchorTrack = anchor,
                 baseOriginals = baseOriginals,
@@ -2185,6 +2211,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             val syncedQueue = resolvedQueue.map { it.withSyncedFavorite(favIds) }
                             startControllerQueue(syncedTrack, syncedQueue, alreadyDeduped = true)
                             onReadyToPlay()
+                            ensureLongSameGenreQueueAhead(
+                                anchor = track,
+                                minAhead = 12,
+                                targetTotalAhead = 20,
+                                delayMs = 4_000L
+                            )
                             preResolveQueueJob?.cancel()
                             preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
                                 try {
@@ -2192,7 +2224,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                     onlineStreamRepository.preResolveUpcomingTracks(
                                         selectedTrack = track,
                                         queue = dedupedQueue,
-                                        maxCount = 12
+                                        maxCount = 2
                                     ) { nextResolved ->
                                         if (playRequestToken.get() != requestToken) return@preResolveUpcomingTracks
                                         withContext(Dispatchers.Main) {
@@ -2202,13 +2234,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                                 )
                                             }
                                         }
-                                    }
-                                    if (playRequestToken.get() == requestToken) {
-                                        ensureLongSameGenreQueueAhead(
-                                            anchor = track,
-                                            minAhead = 10,
-                                            targetTotalAhead = 14
-                                        )
                                     }
                                 } catch (ce: CancellationException) {
                                     throw ce

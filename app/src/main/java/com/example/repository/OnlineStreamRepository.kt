@@ -618,8 +618,16 @@ class OnlineStreamRepository(
                 "${it.folderName}|${it.title.trim().lowercase()}|${it.artist.trim().lowercase()}|${it.formatLabel}|${it.bitrateKbps}"
             }
             .let { list ->
-                if (cleanQuery.isBlank() && !allowBollywood) {
-                    list.filterNot { isIndianOrBollywoodTrack(it) }
+                if (cleanQuery.isBlank()) {
+                    // Expert discovery home: children's/novelty songs and
+                    // generic background beats never belong in Featured or
+                    // Quick picks, however many views they have. They stay
+                    // findable through an explicit search.
+                    list.filterNot { track ->
+                        isChildrensOrNoveltyTrack(track) ||
+                            isGenericBackgroundBeatTrack(track) ||
+                            (!allowBollywood && isIndianOrBollywoodTrack(track))
+                    }
                 } else {
                     list
                 }
@@ -628,6 +636,16 @@ class OnlineStreamRepository(
         val sortedTracks = sortBySearchRelevanceThenQuality(uniqueTracks, cleanQuery)
         val mergedPlaylists = interleaveLists(bundles.map { it.playlists })
             .distinctBy { "${it.platform.name}:${it.id}" }
+            .let { playlists ->
+                if (cleanQuery.isBlank()) {
+                    playlists.filterNot { playlist ->
+                        isChildrensOrNoveltyText("${playlist.title} ${playlist.creator}") ||
+                            isGenericBackgroundBeatText("${playlist.title} ${playlist.creator}")
+                    }
+                } else {
+                    playlists
+                }
+            }
 
         return OnlineSearchResultBundle(tracks = sortedTracks, playlists = mergedPlaylists)
     }
@@ -1085,7 +1103,7 @@ class OnlineStreamRepository(
         preferredUserGenres: List<String> = emptyList(),
         preferredUserArtists: List<String> = emptyList()
     ): List<SmartShuffleSelectionResult> = withContext(Dispatchers.IO) {
-        val targetCount = count.coerceIn(1, 8)
+        val targetCount = count.coerceIn(1, 20)
         val picked = mutableListOf<SmartShuffleSelectionResult>()
         val dynamicExcludedIds = extraExcludedStableIds.toMutableSet()
         val dynamicExcludedIdentityKeys = extraExcludedIdentityKeys.toMutableSet()
@@ -1558,7 +1576,7 @@ class OnlineStreamRepository(
         preferredUserArtists: List<String> = emptyList(),
         onTrackReady: suspend (SmartShuffleSelectionResult) -> Unit
     ): Int = withContext(Dispatchers.IO) {
-        val goal = targetCount.coerceIn(1, 20)
+        val goal = targetCount.coerceIn(1, 24)
         val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack)
         val parsedAnchor = MetadataParser.parse(anchorTrack)
         val genreEraProfile = detectGenreAndEraProfile(anchorTrack)
@@ -3056,8 +3074,8 @@ class OnlineStreamRepository(
                 raceFirstNonNull(
                     timeoutMs = 4500L,
                     producers = listOf(
-                        { runCatching { fetchYouTubeViaInnerTube("lagu populer indonesia hits official audio") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
-                        { searchYouTubeTracks("lagu populer indonesia hits official audio", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
+                        { runCatching { fetchYouTubeViaInnerTube("lagu pop rock indonesia terpopuler official audio -anak -balita") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
+                        { searchYouTubeTracks("lagu pop rock indonesia terpopuler official audio -anak -balita", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
                     )
                 )
             }
@@ -3065,8 +3083,8 @@ class OnlineStreamRepository(
                 raceFirstNonNull(
                     timeoutMs = 4500L,
                     producers = listOf(
-                        { runCatching { fetchYouTubeViaInnerTube("top global hits official audio") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
-                        { searchYouTubeTracks("top global hits official audio", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
+                        { runCatching { fetchYouTubeViaInnerTube("popular songs top hits official audio -kids -nursery") }.getOrNull()?.takeIf { it.tracks.isNotEmpty() } },
+                        { searchYouTubeTracks("popular songs top hits official audio -kids -nursery", limit = 16).getOrNull()?.takeIf { it.tracks.isNotEmpty() } }
                     )
                 )
             }
@@ -4989,6 +5007,10 @@ class OnlineStreamRepository(
          * their negative score no matter what bitrate they claim.
          */
         private fun trendingScore(track: TrackEntity): Int {
+            // Defence in depth for personalized reranking paths that do not
+            // pass through the blank-discovery filter above.
+            if (isChildrensOrNoveltyTrack(track)) return -100
+            if (isGenericBackgroundBeatTrack(track)) return -70
             val originality = computeOriginalityScore(track, "")
             if (originality < 0) return originality
             var score = when {
@@ -5238,6 +5260,45 @@ class OnlineStreamRepository(
             return isHlsBody || isHlsContentType
         }
 
+        private val CHILDRENS_OR_NOVELTY_MARKERS = listOf(
+            "baby shark", "pinkfong", "cocomelon", "nursery rhyme", "nursery rhymes",
+            "kids song", "kids songs", "children song", "children's song", "childrens song",
+            "lagu anak", "anak anak", "lagu balita", "balita", "toddler song",
+            "preschool song", "kindergarten song", "super simple songs", "chu chu tv",
+            "little angel kids", "bounce patrol", "wheels on the bus", "old macdonald",
+            "twinkle twinkle little star", "abc song", "phonics song", "counting song",
+            "learn colors", "belajar berhitung", "mengenal warna", "mengenal huruf",
+            "dongeng anak", "kartun anak", "lagu paud", "lagu tk ", "kids cartoon",
+            "children cartoon", "educational song for kids", "song for kids",
+            "songs for kids", "for children", "mini stars kids"
+        )
+
+        private val GENERIC_BACKGROUND_BEAT_MARKERS = listOf(
+            "type beat", "chill beat", "lofi beat", "lo-fi beat", "hip hop beat",
+            "hip-hop beat", "rap beat", "instrumental beat", "background music",
+            "royalty free music", "no copyright music", "copyright free music",
+            "free download beat", "beat tape", "study music", "sleep music",
+            "meditation music", "relaxing background", "cafe music", "jazz cafe",
+            "bossa nova cafe", "music for studying", "music for sleeping",
+            "chill beats to", "beats to relax", "beats to study"
+        )
+
+        fun isChildrensOrNoveltyText(rawText: String): Boolean {
+            val lower = " ${rawText.lowercase()} "
+            return CHILDRENS_OR_NOVELTY_MARKERS.any { lower.contains(it) }
+        }
+
+        fun isGenericBackgroundBeatText(rawText: String): Boolean {
+            val lower = " ${rawText.lowercase()} "
+            return GENERIC_BACKGROUND_BEAT_MARKERS.any { lower.contains(it) }
+        }
+
+        fun isChildrensOrNoveltyTrack(track: TrackEntity): Boolean =
+            isChildrensOrNoveltyText("${track.title} ${track.artist} ${track.album}")
+
+        fun isGenericBackgroundBeatTrack(track: TrackEntity): Boolean =
+            isGenericBackgroundBeatText("${track.title} ${track.artist} ${track.album}")
+
         private val KNOWN_GENRE_KEYWORDS = listOf(
             "pop", "rock", "jazz", "hip hop", "hip-hop", "rap", "r&b", "soul",
             "electronic", "edm", "dance", "house", "techno", "trance", "indie",
@@ -5448,21 +5509,48 @@ class OnlineStreamRepository(
             }
         }
 
-        private val INDO_SLOW_ROCK_ARTISTS = setOf(
-            "ipang", "ipang lazuardi", "bip", "pas band", "kotak", "drive",
-            "d'masiv", "dmasiv", "nidji", "letto", "seventeen", "st12", "wali",
-            "repvblik", "armada", "govinda", "flanella", "utopia", "once mekel",
-            "caffein", "base jam", "j-rocks", "power slaves", "god bless", "grass rock",
-            "mahadewa", "the rock", "t.r.i.a.d", "bondan prakoso", "superman is dead",
-            "endank soekamti", "marcello tahitoe", "ello", "cakra khan", "glenn fredly",
+        // 2000s Indonesian alternative / slow-rock bands. Ipang belongs
+        // here, not with 90s tembang kenangan: recommending Nike Ardilla
+        // era oldies after "Sekali Lagi" is the wrong radio.
+        private val INDO_MODERN_SLOW_ROCK_ARTISTS = setOf(
+            "ipang", "ipang lazuardi", "bip", "kotak", "drive", "d'masiv", "dmasiv",
+            "nidji", "letto", "seventeen", "st12", "wali", "repvblik", "armada",
+            "govinda", "flanella", "utopia", "caffein", "j-rocks", "ungu", "padi",
+            "sheila on 7", "dewa", "dewa 19", "peterpan", "noah", "cokelat", "gigi",
+            "naff", "radja", "ada band", "element", "kerispatih", "kangen band",
+            "samsons", "vierra", "last child", "for revenge", "stand here alone",
+            "hyndia", "wings band", "d bagindas", "bagindas", "hijau daun",
+            "killing me inside", "vagetoz", "sindentosca", "bondan prakoso",
+            "superman is dead", "endank soekamti", "pas band", "kla project",
+            "ari lasso", "once mekel", "marcello tahitoe", "ello", "cakra khan",
+            "virgoun", "anji", "judika", "andmesh"
+        )
+
+        private val INDO_CLASSIC_SLOW_ROCK_ARTISTS = setOf(
             "nike ardilla", "inka christie", "poppy mercury", "sultan", "stinky",
-            "dewa", "dewa 19", "kla project", "peterpan", "noah", "chrisye",
-            "jamrud", "iwan fals", "padi", "sheila on 7", "ari lasso", "slank",
-            "cokelat", "boomerang", "gigi", "naff", "radja", "ada band", "ungu",
-            "element", "kerispatih", "kangen band", "deddy dores", "nicky astria",
-            "amy search", "exists", "iklim", "slam", "spoon", "may", "wings",
-            "ebiet g ade", "tommy j pisa", "betharia sonata", "broery marantika",
-            "andmesh", "judika", "rossa", "bcl", "krisdayanti", "vierra", "samsons"
+            "power slaves", "god bless", "grass rock", "mahadewa", "the rock",
+            "t.r.i.a.d", "base jam", "chrisye", "jamrud", "iwan fals", "slank",
+            "boomerang", "deddy dores", "nicky astria", "amy search", "exists",
+            "iklim", "slam", "spoon", "may", "wings", "ebiet g ade",
+            "tommy j pisa", "betharia sonata", "broery marantika", "glenn fredly",
+            "rossa", "bcl", "krisdayanti"
+        )
+
+        private val INDO_SLOW_ROCK_ARTISTS =
+            INDO_MODERN_SLOW_ROCK_ARTISTS + INDO_CLASSIC_SLOW_ROCK_ARTISTS
+
+        private val HIPHOP_RNB_ARTISTS = setOf(
+            "kendrick lamar", "sza", "drake", "the weeknd", "travis scott",
+            "post malone", "eminem", "jay-z", "kanye west", "ye", "j cole",
+            "childish gambino", "frank ocean", "daniel caesar", "brent faiyaz",
+            "don toliver", "chase atlantic", "partynextdoor", "summer walker",
+            "h.e.r", "giveon", "khalid", "doja cat", "nicki minaj", "cardi b",
+            "megan thee stallion", "lil nas x", "jack harlow", "21 savage",
+            "future", "metro boomin", "tyler the creator", "asap rocky",
+            "a$ap rocky", "logic", "nf", "macklemore", "wiz khalifa",
+            "usher", "chris brown", "trey songz", "ne-yo", "alicia keys",
+            "beyonce", "rihanna", "tinashe", "jhene aiko", "kehlani",
+            "rich brian", "niko", "warren hue", "saykoji", "iye", "ramengvrl"
         )
 
         private val INDO_DANGDUT_MARKERS = setOf(
@@ -5491,16 +5579,44 @@ class OnlineStreamRepository(
                     searchKeywords = listOf("lagu dangdut populer indonesia", "dangdut klasik terbaik")
                 )
             }
-            if (matchesKnownArtistSet(normArtist, combined, INDO_SLOW_ROCK_ARTISTS) ||
+            if (matchesKnownArtistSet(normArtist, combined, INDO_MODERN_SLOW_ROCK_ARTISTS)) {
+                return GenreEraProfile(
+                    genreLabel = "Indonesian Alternative Slow Rock",
+                    eraLabel = "2000s",
+                    searchKeywords = listOf(
+                        "lagu slow rock indonesia 2000an populer official audio",
+                        "band indonesia 2000an lagu hits official audio",
+                        "lagu rock alternatif indonesia terpopuler official audio",
+                        "slow rock indonesia terbaik official audio"
+                    )
+                )
+            }
+            if (matchesKnownArtistSet(normArtist, combined, INDO_CLASSIC_SLOW_ROCK_ARTISTS) ||
                 combined.contains("slow rock") || combined.contains("lawas") ||
-                combined.contains("90an") || combined.contains("nostalgia")
+                combined.contains("90an") || combined.contains("nostalgia") ||
+                combined.contains("tembang kenangan")
             ) {
                 return GenreEraProfile(
                     genreLabel = "Indonesian Slow Rock",
                     eraLabel = "90s Classics",
                     searchKeywords = listOf(
-                        "lagu slow rock indonesia populer 90an",
-                        "tembang kenangan slow rock indonesia terbaik"
+                        "lagu slow rock indonesia populer 90an official audio",
+                        "tembang kenangan slow rock indonesia terbaik official audio",
+                        "lagu rock indonesia 90an terpopuler official audio"
+                    )
+                )
+            }
+            if (matchesKnownArtistSet(normArtist, combined, HIPHOP_RNB_ARTISTS) ||
+                listOf("hip hop", "hip-hop", "r&b", "rnb", "rap ").any { combined.contains(it) }
+            ) {
+                return GenreEraProfile(
+                    genreLabel = "Hip-Hop / Alternative R&B",
+                    eraLabel = "Modern",
+                    searchKeywords = listOf(
+                        "hip hop r&b hits official audio",
+                        "alternative rnb popular songs official audio",
+                        "best hip hop songs official audio",
+                        "r&b hits official audio"
                     )
                 )
             }
@@ -5677,6 +5793,16 @@ class OnlineStreamRepository(
                 "warner music indonesia", "universal music indonesia", "hp music", "pelangi",
                 "slow rock", "tembang", "kenangan", "lagu", "musik", "indo", "indonesia", "90an", "2000an"
             )
+            val anchorProfile = detectGenreAndEraProfile(finishedTrack)
+            val anchorTextLower = "${finishedTrack.title} ${finishedTrack.artist} ${finishedTrack.album}".lowercase()
+            val anchorIsKids = isChildrensOrNoveltyTrack(finishedTrack)
+            val anchorWantsBeat = listOf(
+                "lofi", "lo-fi", "chillhop", "jazzhop", "type beat", "instrumental beat",
+                "background music", "study music", "sleep music"
+            ).any { anchorTextLower.contains(it) }
+            val anchorIsIndoSlowRock = anchorProfile.genreLabel.contains("Slow Rock", ignoreCase = true)
+            val anchorIsHipHopRnb = anchorProfile.genreLabel.contains("Hip-Hop", ignoreCase = true)
+            val anchorIsDangdut = anchorProfile.genreLabel.contains("Dangdut", ignoreCase = true)
             val filtered = candidates.filter { cand ->
                 val candParsed = MetadataParser.parse(cand)
                 val candIdKey = trueIdentityKeyOrNull(cand)
@@ -5712,7 +5838,40 @@ class OnlineStreamRepository(
                     (candArtistNorm.isNotBlank() && candArtistNorm in rejectedArtists) ||
                     (rejectedGenres.isNotEmpty() && rejectedGenres.any { candTextLower.contains(it) })
 
+                val kidsAllowed = anchorIsKids || !isChildrensOrNoveltyTrack(cand)
+                val beatAllowed = anchorWantsBeat || !isGenericBackgroundBeatTrack(cand)
+                val genreCompatible = when {
+                    anchorIsIndoSlowRock ->
+                        matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_SLOW_ROCK_ARTISTS) ||
+                            listOf(
+                                "slow rock", "rock indonesia", "band indonesia",
+                                "rock alternatif", "alternative rock indonesia"
+                            ).any { candTextLower.contains(it) } ||
+                            (
+                                candLang == TrackLanguage.INDONESIAN &&
+                                    !matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_MODERN_POP_ARTISTS) &&
+                                    INDO_LABEL_HINTS.any { candTextLower.contains(it) } &&
+                                    computeOriginalityScore(cand, "") >= 110
+                                )
+                    anchorIsHipHopRnb ->
+                        matchesKnownArtistSet(candArtistNorm, candTextLower, HIPHOP_RNB_ARTISTS) ||
+                            listOf("hip hop", "hip-hop", "r&b", "rnb", " rap ").any {
+                                " $candTextLower ".contains(it)
+                            } ||
+                            (
+                                candLang == TrackLanguage.ENGLISH &&
+                                    computeOriginalityScore(cand, "") >= 130
+                                )
+                    anchorIsDangdut ->
+                        matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_DANGDUT_MARKERS) ||
+                            listOf("dangdut", "koplo", "campursari").any { candTextLower.contains(it) }
+                    else -> true
+                }
+
                 bollywoodAllowed &&
+                    kidsAllowed &&
+                    beatAllowed &&
+                    genreCompatible &&
                     !blockSaavnForNonIndian &&
                     !rejectedMatch &&
                     cand.stableId !in refStableIds &&
@@ -5739,6 +5898,8 @@ class OnlineStreamRepository(
             if (listOf("cover", "karaoke", "slowed", "reverb", "nightcore", "8d", "tutorial", "reaction").any { lower.contains(it) }) {
                 score -= 1.2
             }
+            if (isChildrensOrNoveltyTrack(track)) score -= 5.0
+            if (isGenericBackgroundBeatTrack(track)) score -= 3.0
             return score
         }
 

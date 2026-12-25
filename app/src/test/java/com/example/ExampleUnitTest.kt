@@ -1751,11 +1751,14 @@ class ExampleUnitTest {
             originalsPerRecommendation = 3
         )
 
-        // 6 originals + 2 interleaved recommendations (after track 3 and after track 6) = 8 items
-        assertEquals(8, result.queue.size)
-        assertEquals(2, result.smartRecommendedIds.size)
+        // 6 originals + 2 interleaved recommendations (after track 3 and
+        // after track 6) + the remaining recommendation as radio tail, so
+        // Next keeps walking through same-genre songs = 9 items
+        assertEquals(9, result.queue.size)
+        assertEquals(3, result.smartRecommendedIds.size)
         assertEquals("enbees://youtube/rec_1", result.queue[3].stableId)
         assertEquals("enbees://youtube/rec_2", result.queue[7].stableId)
+        assertEquals("enbees://youtube/rec_3", result.queue[8].stableId)
 
         // User saves rec_1 via '+', leaving only rec_2 in smartRecommendedIds
         val remainingSmartIds = result.smartRecommendedIds - "enbees://youtube/rec_1"
@@ -1988,21 +1991,50 @@ class ExampleUnitTest {
             folderName = "ONLINE:YOUTUBE",
             durationMs = 266_000L
         )
+        val babyShark = TrackEntity(
+            uriString = "enbees://youtube/baby_shark",
+            title = "Baby Shark (Official Video)",
+            artist = "Mini Stars, Pinkfong",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 140_000L
+        )
+        val lofiBeat = TrackEntity(
+            uriString = "enbees://youtube/lofi_beat",
+            title = "Lofi RB Soul Hip Hop Chill Beat",
+            artist = "lovesongs",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 180_000L
+        )
+        val modernPop = TrackEntity(
+            uriString = "enbees://youtube/tulus_hati",
+            title = "Hati-Hati di Jalan (Official Music Video)",
+            artist = "Tulus",
+            album = "Manusia",
+            folderName = "ONLINE:YOUTUBE",
+            durationMs = 242_000L
+        )
 
         assertEquals(
             OnlineStreamRepository.TrackLanguage.INDONESIAN,
             OnlineStreamRepository.detectTrackLanguageHint(ipangSeed)
         )
         val profile = OnlineStreamRepository.detectGenreAndEraProfile(ipangSeed)
-        assertEquals("Indonesian Slow Rock", profile.genreLabel)
+        assertEquals("Indonesian Alternative Slow Rock", profile.genreLabel)
+        assertTrue(profile.searchKeywords.any { it.contains("2000an") })
         assertTrue(OnlineStreamRepository.isIndianOrBollywoodTrack(populerJawaniSaavn))
         assertEquals(
             OnlineStreamRepository.TrackLanguage.ENGLISH,
             OnlineStreamRepository.detectTrackLanguageHint(coldplayDrive)
         )
 
+        assertTrue(OnlineStreamRepository.isChildrensOrNoveltyTrack(babyShark))
+        assertTrue(OnlineStreamRepository.isGenericBackgroundBeatTrack(lofiBeat))
         val filtered = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
-            candidates = listOf(populerJawaniSaavn, coldplayDrive, dewa19, padi),
+            candidates = listOf(
+                populerJawaniSaavn, coldplayDrive, babyShark, lofiBeat, modernPop, dewa19, padi
+            ),
             finishedTrack = ipangSeed,
             recentlyPlayedStableIds = emptySet(),
             expectedLanguage = OnlineStreamRepository.TrackLanguage.INDONESIAN
@@ -2322,8 +2354,21 @@ class ExampleUnitTest {
             isHiRes = false
         )
 
+        val babyShark = TrackEntity(
+            uriString = "enbees://youtube/baby_shark_trending",
+            title = "Baby Shark (Official Video)",
+            artist = "Mini Stars, Pinkfong",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE",
+            mimeType = "audio/flac",
+            bitrateKbps = 2900,
+            sampleRateHz = 96_000,
+            bitDepth = 24,
+            isLossless = true,
+            isHiRes = true
+        )
         val sorted = OnlineStreamRepository.sortTrendingPopularHiResFirst(
-            listOf(mp3Track, slowedRemix, aac320Track, cdFlacTrack, hiResTrack)
+            listOf(mp3Track, slowedRemix, babyShark, aac320Track, cdFlacTrack, hiResTrack)
         )
         assertEquals(
             listOf(
@@ -2331,7 +2376,8 @@ class ExampleUnitTest {
                 cdFlacTrack.uriString,
                 aac320Track.uriString,
                 mp3Track.uriString,
-                slowedRemix.uriString
+                slowedRemix.uriString,
+                babyShark.uriString
             ),
             sorted.map { it.uriString }
         )
