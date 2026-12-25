@@ -65,6 +65,7 @@ class MusicLibraryScanner(
         val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf("3000") // At least 3 seconds to skip short notification clips
 
+        var querySucceeded = false
         runCatching {
             context.contentResolver.query(
                 collection,
@@ -189,16 +190,21 @@ class MusicLibraryScanner(
                         isRemovedByUser = (existing?.isRemovedByUser ?: false) || isBlacklisted
                     )
                 }
+                querySucceeded = true
             }
         }
 
         if (discovered.isNotEmpty()) {
             trackDao.upsertTracks(discovered)
             trackDao.deleteRemovedMediaStoreTracks(discovered.map { it.uriString })
-        } else {
-            // Only remove stale MediaStore entries if MediaStore genuinely returned 0 tracks
+        } else if (querySucceeded && existingByUri.isEmpty()) {
+            // Genuinely empty device and nothing stored: safe to clean.
             trackDao.deleteAllMediaStoreTracks()
         }
+        // Otherwise the query failed (permission revoked, MediaStore
+        // error, SD card unmounted) or returned empty while a library
+        // exists. Never wipe stored tracks/favorites/play counts on a
+        // failed scan — stale rows are recoverable, deleted ones are not.
 
         discovered.count { !it.isRemovedByUser }
     }

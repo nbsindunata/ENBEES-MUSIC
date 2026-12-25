@@ -215,7 +215,7 @@ object LrcParser {
      * Re-sync auto-fetched lyrics when this track's version runs longer
      * or shorter than the version the timestamps were made for (extended
      * intro/outro, slower upload, radio edit). The giveaway is the gap
-     * after the last lyric line: a normal outro leaves roughly 3-20s.
+     * after the last lyric line: a normal outro can leave up to ~40s.
      * A much larger gap means the extra time is spread through the song,
      * so every timestamp is stretched proportionally, anchored at the
      * first line (the intro offset the singer actually starts at stays).
@@ -233,13 +233,20 @@ object LrcParser {
         val lastEnd = parsed.maxOf { it.endTimeMs ?: (it.timeMs + medianGap) }
         if (lastEnd <= firstStart + 30_000L) return rawLrc
         val outroGap = trackDurationMs - lastEnd
-        // Normal outro: nothing to fix.
-        if (outroGap in -3_000L..22_000L) return rawLrc
-        // Target outro ~12s; distribute the excess over the lyric body.
-        val targetLastEnd = trackDurationMs - 12_000L
+        // Normal outro: nothing to fix. This window must stay wide: many
+        // songs end vocals 20-30s before the track ends (fade-out /
+        // instrumental tail). Calm Down (3:59) ends singing at ~3:36;
+        // the old 22s threshold read that 23s outro as a longer version
+        // and stretched every timestamp ~5%, leaving lyrics ~6s behind
+        // by the second chorus. Only a clearly abnormal gap (>40s of
+        // silence after the last line, or lyrics running >15s past the
+        // track end) means a genuinely different-length version.
+        if (outroGap in -15_000L..40_000L) return rawLrc
+        // Target outro ~15s; distribute the excess over the lyric body.
+        val targetLastEnd = trackDurationMs - 15_000L
         if (targetLastEnd <= firstStart + 30_000L) return rawLrc
         val scale = (targetLastEnd - firstStart).toDouble() / (lastEnd - firstStart).toDouble()
-        if (scale !in 0.80..1.30) return rawLrc
+        if (scale !in 0.85..1.20) return rawLrc
         fun mapTime(t: Long): Long =
             (firstStart + (t - firstStart) * scale).toLong().coerceAtLeast(0L)
         val scaled = parsed.map { line ->

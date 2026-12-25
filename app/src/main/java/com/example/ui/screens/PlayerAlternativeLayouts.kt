@@ -1311,10 +1311,10 @@ fun FullPosterPlayerLayout(
         posterOverlapsOf(preparedEntries, positionMs)
     }
     val currentEntry = activeEntries.lastOrNull()
-    // During a long instrumental gap there is no current entry. The old
-    // fallback showed the first plain line again ("Kalau saja aku...")
-    // mid-song; instead show interlude dots with the upcoming line
-    // underneath, so what is displayed is what will be sung next.
+    // During a long instrumental gap there is no current entry. Show the
+    // upcoming line itself, dimmed (not yet white), so the eye already
+    // rests on what will be sung next; it turns white when its time
+    // comes. No interlude dots.
     val upcomingEntry = remember(preparedEntries, positionMs) {
         preparedEntries.firstOrNull { it.startMs > positionMs + POSTER_ENTER_LEAD_MS }
     }
@@ -1634,7 +1634,8 @@ fun FullPosterPlayerLayout(
                         val lyricBoxHeightDp = maxHeight.value
                         val textMeasurer = rememberTextMeasurer()
                         val displayText = when {
-                            showOpeningInterlude || inLyricGap -> "• • •"
+                            showOpeningInterlude || inLyricGap ->
+                                upcomingEntry?.text?.takeIf { it.isNotBlank() } ?: fallbackLyricHint
                             currentEntry != null -> currentEntry.text
                             preparedEntries.isEmpty() && plainLines.isNotEmpty() -> plainLines.first()
                             else -> fallbackLyricHint
@@ -1736,7 +1737,7 @@ fun FullPosterPlayerLayout(
                                         fontWeight = FontWeight.ExtraBold,
                                         shadow = wordGlow
                                     ),
-                                    color = if (showOpeningInterlude || inLyricGap) Color.White.copy(alpha = 0.68f) else Color.White,
+                                    color = if (showOpeningInterlude || inLyricGap) Color.White.copy(alpha = 0.42f) else Color.White,
                                     maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1757,7 +1758,7 @@ fun FullPosterPlayerLayout(
                                 )
                             }
 
-                            if (nextEntryText.isNotBlank() && !showOpeningInterlude) {
+                            if (nextEntryText.isNotBlank() && !showOpeningInterlude && !inLyricGap) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = nextEntryText,

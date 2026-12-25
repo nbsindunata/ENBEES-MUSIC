@@ -284,7 +284,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var hasCompletedInitialBackupRestore = false
     private val scanner = MusicLibraryScanner(application, trackDao, deletedSongDao)
     private val lyricsRepository = LyricsRepository(application, lyricsDao)
-    private val onlineStreamRepository = OnlineStreamRepository(application)
+    private val onlineStreamRepository = OnlineStreamRepository.getInstance(application)
     private val trackDownloader = OnlineTrackDownloader(application, onlineStreamRepository)
     private val powerDataOptimizerAiService = PowerDataOptimizerAiService()
     private val lyricsAiSyncService = LyricsAiSyncService()
@@ -2106,7 +2106,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             _onlineError.value = null
                             _isSearchingOnline.value = false
                             viewModelScope.launch {
-                                onlineStreamRepository.prewarmYouTubeTracks(bundle.tracks, maxCount = 2)
+                                // Warm exactly the featured five the home
+                                // carousel shows (same selection as UI),
+                                // plus the first quick picks behind them.
+                                val featured = bundle.tracks
+                                    .distinctBy { it.stableId }
+                                    .filter {
+                                        it.filePath.startsWith("http", ignoreCase = true) &&
+                                            !it.filePath.contains("waveform", ignoreCase = true)
+                                    }
+                                    .ifEmpty { bundle.tracks }
+                                    .take(5)
+                                val featuredIds = featured.map { it.stableId }.toSet()
+                                val quickPicks = bundle.tracks
+                                    .distinctBy { it.stableId }
+                                    .filterNot { it.stableId in featuredIds }
+                                    .take(3)
+                                onlineStreamRepository.prewarmFeaturedTracks(
+                                    featured + quickPicks,
+                                    maxCount = 8
+                                )
                             }
                         } else {
                             _rawOnlineTracks.value = emptyList()
@@ -2129,7 +2148,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 if (!prewarmLaunched) {
                                     prewarmLaunched = true
                                     viewModelScope.launch {
-                                        onlineStreamRepository.prewarmYouTubeTracks(bundle.tracks, maxCount = 2)
+                                        onlineStreamRepository.prewarmFeaturedTracks(
+                                            bundle.tracks,
+                                            maxCount = 5
+                                        )
                                     }
                                 }
                             } else if (!receivedAnyResult) {
@@ -2420,6 +2442,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         queue: List<TrackEntity> = filteredTracks.value,
         clearCustomPlaylistContext: Boolean = true
     ) {
+        // Last click wins: a slow online resolve/heal from the previous
+        // tap must not hijack this local track when it finally returns.
+        playRequestToken.incrementAndGet()
+        resolveOnlineTrackJob?.cancel()
+        streamHealingJob?.cancel()
+        preResolveQueueJob?.cancel()
+        _resolvingOnlineTrackUri.value = null
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null
         resetSmartShuffleSession()
         setSmartShuffleSeedAnchor(track, queue)

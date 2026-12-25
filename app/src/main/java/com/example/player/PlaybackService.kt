@@ -85,7 +85,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private val streamRepository by lazy { OnlineStreamRepository(applicationContext) }
+    private val streamRepository by lazy { OnlineStreamRepository.getInstance(applicationContext) }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {

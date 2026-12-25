@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,6 +178,23 @@ class OnlineStreamRepository(
     private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
     private val streamResolver: StreamResolver? = context?.let { StreamResolver.getInstance(it) }
 ) {
+    companion object {
+        @Volatile
+        private var instance: OnlineStreamRepository? = null
+
+        /**
+         * One shared instance for ViewModel and PlaybackService: stream
+         * URL cache, in-flight resolves and the failed-URL registry must
+         * agree, otherwise healing in the service cannot stop the UI
+         * from handing back the same dead URL from its own cache.
+         */
+        fun getInstance(context: Context): OnlineStreamRepository =
+            instance ?: synchronized(this) {
+                instance ?: OnlineStreamRepository(context.applicationContext)
+                    .also { instance = it }
+            }
+    }
+
     private val newPipeDownloader by lazy {
         NewPipeOkHttpDownloader(newPipeHttpClient, cookieProvider, visitorDataProvider)
     }
@@ -278,6 +296,12 @@ class OnlineStreamRepository(
 
     private val soundCloudTranscodingCache = ConcurrentHashMap<String, String>()
     private val resolvedStreamUrlCache = ConcurrentHashMap<String, String>()
+
+    // One extraction per track at a time: a click on a featured song joins
+    // the warm-up already running for it instead of starting a second,
+    // competing extraction from zero.
+    private val inFlightResolves =
+        ConcurrentHashMap<String, CompletableDeferred<Result<TrackEntity>>>()
     private val cipherOpsCache = ConcurrentHashMap<String, List<YouTubeAuthHelper.CipherOp>>()
     private val failedStreamUrls = ConcurrentHashMap<String, Long>()
 
@@ -1185,27 +1209,36 @@ class OnlineStreamRepository(
         return bundle.copy(tracks = filteredTracks)
     }
 
-    suspend fun prewarmYouTubeTracks(tracks: List<TrackEntity>, maxCount: Int = 2) = withContext(Dispatchers.IO) {
-        if (PowerDataSaverConfig.isPowerDataSaverEnabled) return@withContext
-        val targets = tracks.asSequence()
-            .filter {
-                OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE &&
-                    getValidCachedStreamUrl(it.stableId) == null
-            }
-            .distinctBy { it.stableId }
-            .take(maxCount.coerceIn(1, 3))
-            .toList()
-        if (targets.isEmpty()) return@withContext
-        coroutineScope {
-            targets.map { track ->
-                async {
-                    withTimeoutOrNull(4500L) {
-                        resolveSingleTrack(track)
-                    }
+    suspend fun prewarmYouTubeTracks(tracks: List<TrackEntity>, maxCount: Int = 2) =
+        prewarmFeaturedTracks(tracks, maxCount)
+
+    /**
+     * Featured songs are on stage: resolve their stream URLs in the
+     * background as soon as the home bundle lands, whatever platform they
+     * came from, so a tap plays from cache instead of extracting first.
+     * Batches of three keep the network polite; a click during warm-up
+     * joins the in-flight resolve (see inFlightResolves).
+     */
+    suspend fun prewarmFeaturedTracks(tracks: List<TrackEntity>, maxCount: Int = 5) =
+        withContext(Dispatchers.IO) {
+            if (PowerDataSaverConfig.isPowerDataSaverEnabled) return@withContext
+            val targets = tracks.asSequence()
+                .filter {
+                    it.isOnlineStream && getValidCachedStreamUrl(it.stableId) == null
                 }
-            }.awaitAll()
+                .distinctBy { it.stableId }
+                .take(maxCount.coerceIn(1, 8))
+                .toList()
+            targets.chunked(3).forEach { batch ->
+                coroutineScope {
+                    batch.map { track ->
+                        async {
+                            withTimeoutOrNull(6_000L) { resolveSingleTrack(track) }
+                        }
+                    }.awaitAll()
+                }
+            }
         }
-    }
 
     suspend fun resolvePlayableQueue(
         selectedTrack: TrackEntity,
@@ -2683,6 +2716,35 @@ class OnlineStreamRepository(
         resolveSingleTrackResult(track).getOrNull()
 
     private suspend fun resolveSingleTrackResult(track: TrackEntity): Result<TrackEntity> {
+        val key = track.stableId
+        val mine = CompletableDeferred<Result<TrackEntity>>()
+        val existing = inFlightResolves.putIfAbsent(key, mine)
+        if (existing != null) {
+            return try {
+                existing.await()
+            } catch (ce: CancellationException) {
+                // The warm-up that owned this resolve timed out; the click
+                // that joined it retries as owner instead of failing.
+                if (currentCoroutineContext().isActive) resolveSingleTrackResult(track)
+                else throw ce
+            }
+        }
+        return try {
+            val result = resolveSingleTrackResultInternal(track)
+            mine.complete(result)
+            result
+        } catch (ce: CancellationException) {
+            mine.completeExceptionally(ce)
+            throw ce
+        } catch (t: Throwable) {
+            mine.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightResolves.remove(key, mine)
+        }
+    }
+
+    private suspend fun resolveSingleTrackResultInternal(track: TrackEntity): Result<TrackEntity> {
         val stableId = track.stableId
         val uri = track.uriString
 
@@ -2769,15 +2831,16 @@ class OnlineStreamRepository(
                 if (probed.finalUrl != candidateUrl) {
                     registerHeadersForDirectUrl(candidateUrl, PLAYBACK_HTTP_USER_AGENT)
                 }
-                if (chosenTrack == null) {
-                    chosenTrack = track.copy(
-                        uriString = probed.finalUrl,
-                        canonicalUri = stableId,
-                        mimeType = if (probed.isHls) "application/x-mpegURL" else track.mimeType
-                    )
-                } else if (probed.finalUrl != chosenTrack.uriString) {
-                    backupUrls.add(probed.finalUrl)
-                }
+                // First playable URL wins immediately. Probing the 160/96
+                // downgrades for backups used to add two round-trips
+                // before featured songs could start; heal-on-failure
+                // covers the backup role instead.
+                chosenTrack = track.copy(
+                    uriString = probed.finalUrl,
+                    canonicalUri = stableId,
+                    mimeType = if (probed.isHls) "application/x-mpegURL" else track.mimeType
+                )
+                break
             } else {
                 markStreamUrlFailed(candidateUrl)
             }
