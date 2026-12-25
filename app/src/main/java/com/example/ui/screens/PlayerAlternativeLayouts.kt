@@ -3033,9 +3033,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.rotateCanvas(
 }
 
 /**
- * Layout: Gunungan — artwork inside a wayang gunungan arch with a gold
- * rim over a faint kawung field; clean Enbees identity, ornament kept
- * to the background and the frame only.
+ * Layout: Gunungan Hidup — a full wayang kayon drawn in original line
+ * art (tree of life, kala head, tiger and bull, guardian figures,
+ * pendopo house) with the artwork set into the house doorway. While
+ * playing, the whole gunungan sways right-left around its base pivot
+ * like a dalang waving the kayon, tip swinging widest; the artwork is
+ * part of the same rotating group, so it follows the sway exactly.
+ * Pausing eases the amplitude back to upright.
  */
 @Composable
 fun GununganPlayerLayout(
@@ -3064,19 +3068,17 @@ fun GununganPlayerLayout(
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
-    val archShape = remember {
-        GenericShape { size, _ ->
-            val w = size.width
-            val h = size.height
-            moveTo(w * 0.5f, 0f)
-            cubicTo(w * 0.72f, h * 0.10f, w * 0.97f, h * 0.30f, w * 0.97f, h * 0.58f)
-            cubicTo(w * 0.97f, h * 0.82f, w * 0.90f, h * 0.94f, w * 0.82f, h)
-            lineTo(w * 0.18f, h)
-            cubicTo(w * 0.10f, h * 0.94f, w * 0.03f, h * 0.82f, w * 0.03f, h * 0.58f)
-            cubicTo(w * 0.03f, h * 0.30f, w * 0.28f, h * 0.10f, w * 0.5f, 0f)
-            close()
-        }
-    }
+    val swayClock = rememberBeatTime(playbackState.isPlaying, playbackState.isBuffering)
+    val swayAmplitude by animateFloatAsState(
+        targetValue = if (playbackState.isPlaying && !playbackState.isBuffering) 1f else 0f,
+        animationSpec = tween(durationMillis = 750),
+        label = "gunungan_sway_amplitude"
+    )
+    // Slow dalang wave (3.6s) plus a quicker tip flutter (1.8s).
+    val swayDeg = swayAmplitude * (
+        sin(swayClock * 1.745f) * 3.1f + sin(swayClock * 3.491f + 0.7f) * 0.55f
+        )
+    val glowPulse = swayAmplitude * (0.5f + 0.5f * sin(swayClock * 3.491f))
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3109,56 +3111,467 @@ fun GununganPlayerLayout(
                 verticalArrangement = Arrangement.SpaceEvenly
             ) {
                 BoxWithConstraints(contentAlignment = Alignment.Center) {
-                    val archW = minOf(maxWidth * 0.80f, 300.dp)
-                    val archH = archW * 1.24f
+                    val gunW = minOf(maxWidth * 0.88f, 322.dp)
+                    val gunH = gunW * 1.30f
+                    // Breathing halo behind the kayon
                     Box(
                         modifier = Modifier
-                            .size(archW + 22.dp, archH + 22.dp)
+                            .size(gunW + 34.dp, gunH + 34.dp)
                             .background(
                                 Brush.radialGradient(
-                                    listOf(palette.accentGlow.copy(alpha = 0.22f), Color.Transparent)
+                                    listOf(
+                                        palette.accentGlow.copy(alpha = 0.15f + 0.09f * glowPulse),
+                                        Color.Transparent
+                                    )
                                 ),
                                 CircleShape
                             )
                     )
+                    // Ground shadow stays planted while the kayon waves
                     Box(
                         modifier = Modifier
-                            .size(archW, archH)
-                            .shadow(24.dp, archShape)
-                            .clip(archShape)
-                            .border(2.dp, palette.accentGlow.copy(alpha = 0.85f), archShape)
+                            .align(Alignment.BottomCenter)
+                            .size(gunW * 0.60f, 16.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)
+                                ),
+                                CircleShape
+                            )
+                    )
+                    // The living gunungan: one rotating group, pivot at
+                    // the base, so tip swings widest and the artwork in
+                    // the house doorway follows right-left with it.
+                    Box(
+                        modifier = Modifier
+                            .size(gunW, gunH)
+                            .graphicsLayer {
+                                rotationZ = swayDeg
+                                transformOrigin =
+                                    androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.97f)
+                            }
                             .clickable(onClick = onTogglePlayPause)
                     ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            fun pt(x: Float, y: Float) = Offset(w * x, h * y)
+                            val cream = Color(0xFFF3E3C2)
+                            val goldLine = palette.accentGlow
+                            val thin = (w * 0.0055f).coerceAtLeast(1.4f)
+                            val med = (w * 0.0085f).coerceAtLeast(2f)
+
+                            fun silhouette(inset: Float): Path = Path().apply {
+                                moveTo(w * 0.5f, h * (0.006f + inset))
+                                cubicTo(
+                                    w * (0.66f - inset * 0.4f), h * (0.10f + inset),
+                                    w * (0.88f - inset), h * 0.28f,
+                                    w * (0.93f - inset), h * 0.47f
+                                )
+                                cubicTo(
+                                    w * (0.965f - inset), h * 0.62f,
+                                    w * (0.94f - inset), h * 0.78f,
+                                    w * (0.885f - inset), h * 0.90f
+                                )
+                                cubicTo(
+                                    w * (0.85f - inset), h * 0.955f,
+                                    w * (0.80f - inset * 0.5f), h * (0.985f - inset),
+                                    w * 0.72f, h * (0.992f - inset)
+                                )
+                                lineTo(w * 0.28f, h * (0.992f - inset))
+                                cubicTo(
+                                    w * (0.20f + inset * 0.5f), h * (0.985f - inset),
+                                    w * (0.15f + inset), h * 0.955f,
+                                    w * (0.115f + inset), h * 0.90f
+                                )
+                                cubicTo(
+                                    w * (0.06f + inset), h * 0.78f,
+                                    w * (0.035f + inset), h * 0.62f,
+                                    w * (0.07f + inset), h * 0.47f
+                                )
+                                cubicTo(
+                                    w * (0.12f + inset), h * 0.28f,
+                                    w * (0.34f + inset * 0.4f), h * (0.10f + inset),
+                                    w * 0.5f, h * (0.006f + inset)
+                                )
+                                close()
+                            }
+
+                            // Soft cast shadow, then the leather body
+                            withTransform({ translate(0f, h * 0.012f) }) {
+                                drawPath(silhouette(0f), Color.Black.copy(alpha = 0.35f))
+                            }
+                            drawPath(
+                                silhouette(0f),
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF33200F), Color(0xFF1D1108),
+                                        Color(0xFF2A180B), Color(0xFF170D06)
+                                    )
+                                )
+                            )
+                            drawPath(
+                                silhouette(0f), goldLine.copy(alpha = 0.9f),
+                                style = Stroke(med + 1f)
+                            )
+                            drawPath(
+                                silhouette(0.022f), cream.copy(alpha = 0.45f),
+                                style = Stroke(thin)
+                            )
+
+                            // Flame curls hugging the inner edge
+                            for (side in listOf(-1f, 1f)) {
+                                var i = 0
+                                while (i < 7) {
+                                    val fy = 0.20f + i * 0.105f
+                                    val fx = 0.5f + side * (0.30f + 0.085f * sin(i * 1.15f))
+                                    val curl = Path().apply {
+                                        moveTo(w * fx, h * fy)
+                                        quadraticBezierTo(
+                                            w * (fx + side * 0.055f), h * (fy - 0.028f),
+                                            w * (fx + side * 0.012f), h * (fy - 0.058f)
+                                        )
+                                        quadraticBezierTo(
+                                            w * (fx - side * 0.02f), h * (fy - 0.03f),
+                                            w * fx, h * fy
+                                        )
+                                    }
+                                    drawPath(
+                                        curl, goldLine.copy(alpha = 0.5f),
+                                        style = Stroke(thin, cap = StrokeCap.Round)
+                                    )
+                                    i++
+                                }
+                            }
+
+                            // Tree of life: trunk, symmetric branches, leaves
+                            val trunk = Path().apply {
+                                moveTo(w * 0.478f, h * 0.545f)
+                                quadraticBezierTo(w * 0.49f, h * 0.36f, w * 0.5f, h * 0.16f)
+                                quadraticBezierTo(w * 0.51f, h * 0.36f, w * 0.522f, h * 0.545f)
+                                close()
+                            }
+                            drawPath(trunk, Color(0xFF4A2C15))
+                            drawPath(trunk, cream.copy(alpha = 0.55f), style = Stroke(thin))
+                            val branchRows = listOf(
+                                Triple(0.20f, 0.30f, 0.135f),
+                                Triple(0.28f, 0.40f, 0.205f),
+                                Triple(0.365f, 0.465f, 0.29f),
+                                Triple(0.45f, 0.50f, 0.375f)
+                            )
+                            for (side in listOf(-1f, 1f)) {
+                                for ((by, reach, tipY) in branchRows) {
+                                    val branch = Path().apply {
+                                        moveTo(w * 0.5f, h * by)
+                                        quadraticBezierTo(
+                                            w * (0.5f + side * reach * 0.55f), h * (by - 0.045f),
+                                            w * (0.5f + side * reach), h * tipY
+                                        )
+                                    }
+                                    drawPath(
+                                        branch, cream.copy(alpha = 0.75f),
+                                        style = Stroke(med, cap = StrokeCap.Round)
+                                    )
+                                    // Leaf clusters along the branch
+                                    var k = 0
+                                    while (k < 4) {
+                                        val f = 0.35f + k * 0.2f
+                                        val lx = 0.5f + side * reach * f
+                                        val ly = by + (tipY - by) * f - 0.03f * sin(f * 3.14f)
+                                        drawCircle(
+                                            goldLine.copy(alpha = 0.55f),
+                                            radius = w * 0.016f, center = pt(lx, ly),
+                                            style = Stroke(thin)
+                                        )
+                                        drawCircle(
+                                            cream.copy(alpha = 0.8f),
+                                            radius = w * 0.005f, center = pt(lx, ly)
+                                        )
+                                        k++
+                                    }
+                                    // Bird silhouette at the branch tip
+                                    val bx = 0.5f + side * reach
+                                    val bird = Path().apply {
+                                        moveTo(w * (bx - side * 0.028f), h * (tipY - 0.012f))
+                                        quadraticBezierTo(
+                                            w * bx, h * (tipY - 0.034f),
+                                            w * (bx + side * 0.03f), h * (tipY - 0.014f)
+                                        )
+                                    }
+                                    drawPath(
+                                        bird, cream.copy(alpha = 0.85f),
+                                        style = Stroke(med, cap = StrokeCap.Round)
+                                    )
+                                }
+                            }
+
+                            // Kala head guarding the house roof
+                            val kala = pt(0.5f, 0.53f)
+                            var spike = 0
+                            while (spike < 9) {
+                                val a = (spike / 8f - 0.5f) * 2.4f
+                                drawLine(
+                                    goldLine.copy(alpha = 0.8f),
+                                    Offset(
+                                        kala.x + sin(a) * w * 0.045f,
+                                        kala.y - kotlin.math.cos(a) * h * 0.030f
+                                    ),
+                                    Offset(
+                                        kala.x + sin(a) * w * 0.075f,
+                                        kala.y - kotlin.math.cos(a) * h * 0.052f
+                                    ),
+                                    strokeWidth = med, cap = StrokeCap.Round
+                                )
+                                spike++
+                            }
+                            drawCircle(Color(0xFF3A2113), w * 0.052f, kala)
+                            drawCircle(cream.copy(alpha = 0.85f), w * 0.052f, kala, style = Stroke(med))
+                            drawCircle(cream, w * 0.009f, pt(0.482f, 0.526f))
+                            drawCircle(cream, w * 0.009f, pt(0.518f, 0.526f))
+                            val grin = Path().apply {
+                                moveTo(w * 0.472f, h * 0.543f)
+                                quadraticBezierTo(w * 0.5f, h * 0.558f, w * 0.528f, h * 0.543f)
+                            }
+                            drawPath(grin, cream.copy(alpha = 0.85f), style = Stroke(thin, cap = StrokeCap.Round))
+
+                            // Tiger (left) and bull (right) over peacock fans
+                            for (side in listOf(-1f, 1f)) {
+                                fun mx(x: Float) = if (side < 0f) x else 1f - x
+                                // Peacock fan behind the beast
+                                var feather = 0
+                                while (feather < 5) {
+                                    val fa = (feather / 4f - 0.5f) * 1.9f
+                                    val base = pt(mx(0.30f), 0.665f)
+                                    val tip = Offset(
+                                        base.x + sin(fa) * w * 0.16f * -side,
+                                        base.y - kotlin.math.cos(fa) * h * 0.085f
+                                    )
+                                    drawLine(
+                                        goldLine.copy(alpha = 0.45f), base, tip,
+                                        strokeWidth = thin, cap = StrokeCap.Round
+                                    )
+                                    drawCircle(
+                                        goldLine.copy(alpha = 0.6f), w * 0.011f, tip,
+                                        style = Stroke(thin)
+                                    )
+                                    feather++
+                                }
+                                // Body, head, legs, tail
+                                val body = Path().apply {
+                                    moveTo(w * mx(0.185f), h * 0.575f)
+                                    quadraticBezierTo(w * mx(0.27f), h * 0.545f, w * mx(0.375f), h * 0.565f)
+                                    quadraticBezierTo(w * mx(0.415f), h * 0.60f, w * mx(0.385f), h * 0.625f)
+                                    quadraticBezierTo(w * mx(0.28f), h * 0.645f, w * mx(0.20f), h * 0.63f)
+                                    quadraticBezierTo(w * mx(0.165f), h * 0.605f, w * mx(0.185f), h * 0.575f)
+                                    close()
+                                }
+                                drawPath(body, Color(0xFF2E1B0E))
+                                drawPath(body, cream.copy(alpha = 0.85f), style = Stroke(med))
+                                val headC = pt(mx(0.405f), 0.568f)
+                                drawCircle(Color(0xFF2E1B0E), w * 0.034f, headC)
+                                drawCircle(cream.copy(alpha = 0.85f), w * 0.034f, headC, style = Stroke(med))
+                                drawCircle(cream, w * 0.006f, pt(mx(0.412f), 0.564f))
+                                if (side < 0f) {
+                                    // Tiger stripes + ear
+                                    var stripe = 0
+                                    while (stripe < 4) {
+                                        val sx = 0.23f + stripe * 0.038f
+                                        drawLine(
+                                            goldLine.copy(alpha = 0.75f),
+                                            pt(sx, 0.562f), pt(sx + 0.012f, 0.625f),
+                                            strokeWidth = thin, cap = StrokeCap.Round
+                                        )
+                                        stripe++
+                                    }
+                                    drawCircle(cream.copy(alpha = 0.85f), w * 0.011f, pt(0.392f, 0.54f), style = Stroke(thin))
+                                } else {
+                                    // Bull horns + hump
+                                    val horn = Path().apply {
+                                        moveTo(w * mx(0.388f), h * 0.545f)
+                                        quadraticBezierTo(w * mx(0.405f), h * 0.518f, w * mx(0.432f), h * 0.53f)
+                                        moveTo(w * mx(0.42f), h * 0.545f)
+                                        quadraticBezierTo(w * mx(0.44f), h * 0.522f, w * mx(0.452f), h * 0.545f)
+                                    }
+                                    drawPath(horn, cream.copy(alpha = 0.9f), style = Stroke(med, cap = StrokeCap.Round))
+                                    drawCircle(goldLine.copy(alpha = 0.7f), w * 0.02f, pt(mx(0.345f), 0.555f), style = Stroke(thin))
+                                }
+                                for (legX in listOf(0.215f, 0.255f, 0.335f, 0.37f)) {
+                                    drawLine(
+                                        cream.copy(alpha = 0.85f),
+                                        pt(mx(legX), 0.632f), pt(mx(legX - 0.006f), 0.672f),
+                                        strokeWidth = med, cap = StrokeCap.Round
+                                    )
+                                }
+                                val tail = Path().apply {
+                                    moveTo(w * mx(0.182f), h * 0.585f)
+                                    quadraticBezierTo(
+                                        w * mx(0.135f), h * 0.60f,
+                                        w * mx(0.15f), h * 0.655f
+                                    )
+                                }
+                                drawPath(tail, cream.copy(alpha = 0.8f), style = Stroke(med, cap = StrokeCap.Round))
+                            }
+
+                            // Pendopo house: patterned roof over the doorway
+                            val roof = Path().apply {
+                                moveTo(w * 0.295f, h * 0.672f)
+                                lineTo(w * 0.705f, h * 0.672f)
+                                lineTo(w * 0.615f, h * 0.578f)
+                                lineTo(w * 0.385f, h * 0.578f)
+                                close()
+                            }
+                            drawPath(roof, Color(0xFF402613))
+                            drawPath(roof, goldLine.copy(alpha = 0.9f), style = Stroke(med))
+                            var lattice = 0
+                            while (lattice < 6) {
+                                val f = lattice / 5f
+                                drawLine(
+                                    cream.copy(alpha = 0.35f),
+                                    pt(0.315f + f * 0.37f, 0.668f),
+                                    pt(0.395f + f * 0.21f, 0.584f),
+                                    strokeWidth = thin
+                                )
+                                drawLine(
+                                    cream.copy(alpha = 0.35f),
+                                    pt(0.685f - f * 0.37f, 0.668f),
+                                    pt(0.605f - f * 0.21f, 0.584f),
+                                    strokeWidth = thin
+                                )
+                                lattice++
+                            }
+                            drawLine(
+                                goldLine, pt(0.375f, 0.576f), pt(0.625f, 0.576f),
+                                strokeWidth = med + 1f, cap = StrokeCap.Round
+                            )
+                            // Doorway cavity behind the artwork
+                            drawRoundRect(
+                                Color(0xFF120A05),
+                                topLeft = pt(0.345f, 0.678f),
+                                size = androidx.compose.ui.geometry.Size(w * 0.31f, h * 0.222f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.02f, w * 0.02f)
+                            )
+                            // Pillars with capitals
+                            for (px in listOf(0.328f, 0.672f)) {
+                                drawLine(
+                                    cream.copy(alpha = 0.9f),
+                                    pt(px, 0.678f), pt(px, 0.902f),
+                                    strokeWidth = med + 1.5f, cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    goldLine.copy(alpha = 0.9f),
+                                    pt(px - 0.02f, 0.686f), pt(px + 0.02f, 0.686f),
+                                    strokeWidth = med, cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    goldLine.copy(alpha = 0.9f),
+                                    pt(px - 0.02f, 0.894f), pt(px + 0.02f, 0.894f),
+                                    strokeWidth = med, cap = StrokeCap.Round
+                                )
+                            }
+                            // Guardian figures flanking the house
+                            for (side in listOf(-1f, 1f)) {
+                                fun mx(x: Float) = if (side < 0f) x else 1f - x
+                                val gx = mx(0.185f)
+                                drawCircle(Color(0xFF2E1B0E), w * 0.030f, pt(gx, 0.735f))
+                                drawCircle(cream.copy(alpha = 0.9f), w * 0.030f, pt(gx, 0.735f), style = Stroke(med))
+                                // Crown spikes
+                                var cs = 0
+                                while (cs < 3) {
+                                    val ca = (cs - 1) * 0.55f
+                                    drawLine(
+                                        goldLine.copy(alpha = 0.9f),
+                                        Offset(w * gx + sin(ca) * w * 0.026f, h * 0.735f - kotlin.math.cos(ca) * w * 0.028f),
+                                        Offset(w * gx + sin(ca) * w * 0.042f, h * 0.735f - kotlin.math.cos(ca) * w * 0.05f),
+                                        strokeWidth = thin, cap = StrokeCap.Round
+                                    )
+                                    cs++
+                                }
+                                val robe = Path().apply {
+                                    moveTo(w * mx(0.155f), h * 0.775f)
+                                    lineTo(w * mx(0.215f), h * 0.775f)
+                                    lineTo(w * mx(0.235f), h * 0.905f)
+                                    lineTo(w * mx(0.135f), h * 0.905f)
+                                    close()
+                                }
+                                drawPath(robe, Color(0xFF2E1B0E))
+                                drawPath(robe, cream.copy(alpha = 0.8f), style = Stroke(med))
+                                // Shield with star, spear in outer hand
+                                val shieldC = pt(mx(0.185f), 0.835f)
+                                drawCircle(Color(0xFF402613), w * 0.042f, shieldC)
+                                drawCircle(goldLine.copy(alpha = 0.9f), w * 0.042f, shieldC, style = Stroke(med))
+                                var star = 0
+                                while (star < 5) {
+                                    val a1 = -1.5708f + star * 1.2566f
+                                    val a2 = a1 + 2.5133f
+                                    drawLine(
+                                        cream.copy(alpha = 0.9f),
+                                        Offset(shieldC.x + kotlin.math.cos(a1) * w * 0.026f, shieldC.y + sin(a1) * w * 0.026f),
+                                        Offset(shieldC.x + kotlin.math.cos(a2) * w * 0.026f, shieldC.y + sin(a2) * w * 0.026f),
+                                        strokeWidth = thin, cap = StrokeCap.Round
+                                    )
+                                    star++
+                                }
+                                drawLine(
+                                    cream.copy(alpha = 0.85f),
+                                    pt(mx(0.115f), 0.72f), pt(mx(0.115f), 0.91f),
+                                    strokeWidth = med, cap = StrokeCap.Round
+                                )
+                                val spearTip = Path().apply {
+                                    moveTo(w * mx(0.115f), h * 0.688f)
+                                    lineTo(w * mx(0.128f), h * 0.725f)
+                                    lineTo(w * mx(0.102f), h * 0.725f)
+                                    close()
+                                }
+                                drawPath(spearTip, goldLine.copy(alpha = 0.95f))
+                            }
+                            // House steps
+                            var stepI = 0
+                            while (stepI < 3) {
+                                val sy = 0.912f + stepI * 0.022f
+                                val insetX = 0.315f - stepI * 0.022f
+                                drawLine(
+                                    cream.copy(alpha = 0.75f - stepI * 0.15f),
+                                    pt(insetX, sy), pt(1f - insetX, sy),
+                                    strokeWidth = med, cap = StrokeCap.Round
+                                )
+                                stepI++
+                            }
+                            // Apex jewel
+                            val jewel = Path().apply {
+                                moveTo(w * 0.5f, h * 0.028f)
+                                lineTo(w * 0.522f, h * 0.058f)
+                                lineTo(w * 0.5f, h * 0.088f)
+                                lineTo(w * 0.478f, h * 0.058f)
+                                close()
+                            }
+                            drawPath(jewel, palette.accentSoft)
+                            drawPath(jewel, goldLine, style = Stroke(thin))
+                        }
+                        // Artwork set into the house doorway — inside the
+                        // rotating group, so it sways with the gunungan.
                         HighResTrackArtwork(
                             track = track,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f))
-                                    )
+                                .align(Alignment.TopStart)
+                                .offset(x = gunW * 0.35f, y = gunH * 0.682f)
+                                .size(gunW * 0.30f, gunH * 0.214f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .border(
+                                    1.4.dp, palette.accentGlow.copy(alpha = 0.9f),
+                                    RoundedCornerShape(7.dp)
                                 )
                         )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(7.dp)
-                                .border(0.9.dp, Color.White.copy(alpha = 0.35f), archShape)
-                        )
+                        // Threshold line over the doorway's lower edge
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawLine(
+                                palette.accentGlow.copy(alpha = 0.9f),
+                                Offset(size.width * 0.335f, size.height * 0.902f),
+                                Offset(size.width * 0.665f, size.height * 0.902f),
+                                strokeWidth = 3f, cap = StrokeCap.Round
+                            )
+                        }
                     }
-                    // Apex jewel
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .size(11.dp)
-                            .graphicsLayer { rotationZ = 45f }
-                            .background(palette.accentSoft)
-                            .border(1.dp, palette.accentGlow)
-                    )
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp),

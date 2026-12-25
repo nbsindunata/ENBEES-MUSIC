@@ -333,8 +333,18 @@ fun PlayerLayoutMiniPreview(
                     cubicTo(w * 0.18f, h * 0.34f, w * 0.28f, h * 0.18f, w * 0.5f, h * 0.10f)
                     close()
                 }
-                drawPath(arch, accent.copy(alpha = 0.72f))
+                drawPath(arch, Color(0xFF2A180B))
                 drawPath(arch, accentSoft.copy(alpha = 0.9f), style = Stroke(2.4f))
+                drawLine(accentSoft.copy(alpha = 0.8f), Offset(w * 0.5f, h * 0.22f), Offset(w * 0.5f, h * 0.50f), strokeWidth = 2.4f)
+                drawLine(accentSoft.copy(alpha = 0.7f), Offset(w * 0.5f, h * 0.32f), Offset(w * 0.34f, h * 0.26f), strokeWidth = 2f)
+                drawLine(accentSoft.copy(alpha = 0.7f), Offset(w * 0.5f, h * 0.32f), Offset(w * 0.66f, h * 0.26f), strokeWidth = 2f)
+                // Pendopo roof + artwork doorway
+                val roof = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.36f, h * 0.60f); lineTo(w * 0.64f, h * 0.60f)
+                    lineTo(w * 0.57f, h * 0.50f); lineTo(w * 0.43f, h * 0.50f); close()
+                }
+                drawPath(roof, accent.copy(alpha = 0.85f))
+                drawRect(accentSoft, topLeft = Offset(w * 0.44f, h * 0.60f), size = androidx.compose.ui.geometry.Size(w * 0.12f, h * 0.13f))
                 drawCircle(accentSoft, radius = 4f, center = Offset(w * 0.5f, h * 0.10f))
                 drawLine(accentSoft, Offset(w * 0.28f, h * 0.86f), Offset(w * 0.72f, h * 0.86f), strokeWidth = 5f, cap = StrokeCap.Round)
             }
