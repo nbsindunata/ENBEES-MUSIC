@@ -624,7 +624,7 @@ object AlbumArtResolver {
     private fun catalogMissFile(context: Context, track: TrackEntity): File {
         val dir = File(context.applicationContext.filesDir, "downloaded_art")
         val metaKey = "${normalizeArtKeyPart(track.artist)}|${normalizeArtKeyPart(track.title)}"
-        return File(dir, "miss_${metaKey.hashCode().toUInt().toString(16)}.txt")
+        return File(dir, "miss2_${metaKey.hashCode().toUInt().toString(16)}.txt")
     }
 
     private fun catalogMissIsFresh(context: Context, track: TrackEntity): Boolean {
@@ -643,19 +643,155 @@ object AlbumArtResolver {
     }
 
     /**
-     * Official-catalog artwork for a local track. Strict on purpose:
-     * normalized title must match exactly and the artist must overlap,
-     * so a cover version never gets dressed as the original. Obscure
-     * tracks simply keep the Enbees placeholder.
+     * Official-catalog artwork for a local track, from iTunes and Deezer.
+     * First pass is strict (exact normalized title + artist overlap) so a
+     * cover version never gets dressed as the original; second pass allows
+     * title containment for newer/local releases whose catalog naming
+     * differs slightly (e.g. extra suffixes). Obscure tracks with no
+     * confident match keep the Enbees placeholder.
      */
     private fun fetchCatalogArtwork(track: TrackEntity): ByteArray? {
         val title = normalizeArtKeyPart(track.title)
         val artist = normalizeArtKeyPart(track.artist)
         if (title.isBlank() || artist.isBlank()) return null
+        return fetchItunesArtwork(track, title, artist, strict = true)
+            ?: fetchDeezerArtwork(track, title, artist, strict = true)
+            ?: fetchItunesArtwork(track, title, artist, strict = false)
+            ?: fetchDeezerArtwork(track, title, artist, strict = false)
+            ?: fetchYouTubeThumbnailArtwork(track, title, artist)
+    }
+
+    /**
+     * Last resort for newer/local releases absent from iTunes/Deezer
+     * (e.g. Javanese pop): the official video thumbnail from YouTube
+     * search. Title must contain the track title and the artist must
+     * appear in the video title or channel name.
+     */
+    private fun fetchYouTubeThumbnailArtwork(
+        track: TrackEntity,
+        title: String,
+        artist: String
+    ): ByteArray? {
+        val payload = JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20241201.00.00")
+                    put("hl", "id")
+                    put("gl", "ID")
+                })
+            })
+            put("query", "${track.artist} ${track.title} official")
+        }
+        val body = httpPostJson(
+            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+            payload.toString()
+        ) ?: return null
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val videos = mutableListOf<JSONObject>()
+        collectVideoRenderers(root, videos)
+        for (video in videos.take(12)) {
+            val videoId = video.optString("videoId").trim()
+            if (videoId.length != 11) continue
+            val videoTitle = normalizeArtKeyPart(runsText(video.optJSONObject("title")))
+            if (!videoTitle.contains(title)) continue
+            val owner = normalizeArtKeyPart(
+                runsText(video.optJSONObject("ownerText")) + " " +
+                    runsText(video.optJSONObject("longBylineText"))
+            )
+            if (!artistOverlaps(artist, "$owner $videoTitle", strict = false)) continue
+            val lengthMs = parseLengthTextMs(
+                video.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+            )
+            if (track.durationMs > 0L && lengthMs > 0L &&
+                kotlin.math.abs(track.durationMs - lengthMs) > 35_000L
+            ) continue
+            for (quality in listOf("maxresdefault", "sddefault", "hqdefault")) {
+                val bytes = httpGetBytes("https://i.ytimg.com/vi/$videoId/$quality.jpg")
+                if (bytes != null && bytes.size > 10_000) return bytes
+            }
+        }
+        return null
+    }
+
+    private fun collectVideoRenderers(node: Any?, out: MutableList<JSONObject>) {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("videoRenderer")?.let { out.add(it) }
+                val keys = node.keys()
+                while (keys.hasNext()) collectVideoRenderers(node.opt(keys.next()), out)
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) collectVideoRenderers(node.opt(i), out)
+            }
+        }
+    }
+
+    private fun runsText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        obj.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
+        val runs = obj.optJSONArray("runs") ?: return ""
+        return buildString {
+            for (i in 0 until runs.length()) {
+                append(runs.optJSONObject(i)?.optString("text").orEmpty())
+                append(' ')
+            }
+        }
+    }
+
+    private fun parseLengthTextMs(text: String): Long {
+        val parts = text.trim().split(':').mapNotNull { it.toLongOrNull() }
+        if (parts.isEmpty()) return 0L
+        var seconds = 0L
+        for (part in parts) seconds = seconds * 60 + part
+        return seconds * 1000L
+    }
+
+    private fun httpPostJson(url: String, json: String): String? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 4_000
+        conn.readTimeout = 6_000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+        try {
+            conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun artistOverlaps(artist: String, catalogArtist: String, strict: Boolean): Boolean {
+        val artistTokens = artist.split(' ').filter { it.length > 2 }.toSet()
+        val catalogTokens = catalogArtist.split(' ').filter { it.length > 2 }.toSet()
+        if (artistTokens.isEmpty() || catalogTokens.isEmpty()) return false
+        val overlap = artistTokens.intersect(catalogTokens).size
+        return if (strict) overlap > 0 && overlap * 2 >= artistTokens.size
+        else overlap > 0
+    }
+
+    private fun titleMatches(title: String, catalogTitle: String, strict: Boolean): Boolean {
+        if (catalogTitle.isBlank()) return false
+        if (strict) return catalogTitle == title
+        return catalogTitle == title ||
+            catalogTitle.startsWith(title) ||
+            title.startsWith(catalogTitle) ||
+            (title.length >= 8 && catalogTitle.contains(title))
+    }
+
+    private fun fetchItunesArtwork(
+        track: TrackEntity,
+        title: String,
+        artist: String,
+        strict: Boolean
+    ): ByteArray? {
         val term = URLEncoder.encode("${track.artist} ${track.title}", "UTF-8")
         for (country in listOf("&country=ID", "")) {
             val body = httpGetText(
-                "https://itunes.apple.com/search?term=$term&media=music&entity=song&limit=10$country"
+                "https://itunes.apple.com/search?term=$term&media=music&entity=song&limit=15$country"
             ) ?: continue
             val results = runCatching { JSONObject(body).optJSONArray("results") }
                 .getOrNull() ?: continue
@@ -663,11 +799,8 @@ object AlbumArtResolver {
                 val obj = results.optJSONObject(i) ?: continue
                 val catalogTitle = normalizeArtKeyPart(obj.optString("trackName"))
                 val catalogArtist = normalizeArtKeyPart(obj.optString("artistName"))
-                if (catalogTitle != title) continue
-                val artistTokens = artist.split(' ').filter { it.length > 2 }.toSet()
-                val catalogTokens = catalogArtist.split(' ').filter { it.length > 2 }.toSet()
-                val overlap = artistTokens.intersect(catalogTokens).size
-                if (overlap == 0 || overlap * 2 < artistTokens.size) continue
+                if (!titleMatches(title, catalogTitle, strict)) continue
+                if (!artistOverlaps(artist, catalogArtist, strict)) continue
                 val catalogDuration = obj.optLong("trackTimeMillis", 0L)
                 if (track.durationMs > 0L && catalogDuration > 0L &&
                     kotlin.math.abs(track.durationMs - catalogDuration) > 25_000L
@@ -679,6 +812,39 @@ object AlbumArtResolver {
                 val bytes = httpGetBytes(artworkUrl)
                 if (bytes != null && bytes.size > 2_000) return bytes
             }
+        }
+        return null
+    }
+
+    private fun fetchDeezerArtwork(
+        track: TrackEntity,
+        title: String,
+        artist: String,
+        strict: Boolean
+    ): ByteArray? {
+        val query = URLEncoder.encode("${track.artist} ${track.title}", "UTF-8")
+        val body = httpGetText("https://api.deezer.com/search?q=$query&limit=15") ?: return null
+        val results = runCatching { JSONObject(body).optJSONArray("data") }
+            .getOrNull() ?: return null
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val catalogTitle = normalizeArtKeyPart(obj.optString("title"))
+            val catalogArtist = normalizeArtKeyPart(
+                obj.optJSONObject("artist")?.optString("name").orEmpty()
+            )
+            if (!titleMatches(title, catalogTitle, strict)) continue
+            if (!artistOverlaps(artist, catalogArtist, strict)) continue
+            val catalogDurationMs = obj.optLong("duration", 0L) * 1000L
+            if (track.durationMs > 0L && catalogDurationMs > 0L &&
+                kotlin.math.abs(track.durationMs - catalogDurationMs) > 25_000L
+            ) continue
+            val album = obj.optJSONObject("album") ?: continue
+            val artworkUrl = listOf("cover_xl", "cover_big", "cover_medium")
+                .firstNotNullOfOrNull { key ->
+                    album.optString(key).trim().takeIf { it.startsWith("https://") }
+                } ?: continue
+            val bytes = httpGetBytes(artworkUrl)
+            if (bytes != null && bytes.size > 2_000) return bytes
         }
         return null
     }

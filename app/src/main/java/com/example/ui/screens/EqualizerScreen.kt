@@ -9,6 +9,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -94,6 +96,7 @@ fun EqualizerScreen(
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
+    var presetsExpanded by remember { mutableStateOf(true) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -240,11 +243,13 @@ fun EqualizerScreen(
             }
         }
 
-        // Presets: one simple chip row (custom first, then built-in)
+        // Presets: wrapping chips, all visible at once; the whole section
+        // can be folded away to keep the page simple while scrolling.
         item {
             val customSlots = presets.filter { it.name == "Custom 1" || it.name == "Custom 2" || !it.isBuiltIn }
             val generalPresets = presets.filter { it.isBuiltIn && it.name != "Custom 1" && it.name != "Custom 2" }
             val allPresets = customSlots + generalPresets
+            val visiblePresets = if (presetsExpanded) allPresets else allPresets.take(4)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -259,27 +264,41 @@ fun EqualizerScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = accents.goldSoft
                     )
-                    TextButton(onClick = { showSavePresetDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.eqAddPreset)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { showSavePresetDialog = true }) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.eqAddPreset)
+                        }
+                        TextButton(onClick = { presetsExpanded = !presetsExpanded }) {
+                            Text(if (presetsExpanded) "Sembunyikan" else "Lihat Semua")
+                        }
                     }
                 }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(allPresets, key = { it.id }) { preset ->
+                    visiblePresets.forEach { preset ->
                         val isSelected = eqState.activePresetName == preset.name && !eqState.bitPerfectMode
                         FilterChip(
                             selected = isSelected,
                             onClick = { onApplyPreset(preset) },
-                            label = { Text(preset.name) },
+                            label = {
+                                Text(
+                                    text = preset.name,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
                             trailingIcon = if (!preset.isBuiltIn) {
                                 {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Hapus preset",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
                                             .size(16.dp)
                                             .clickable { onDeleteCustomPreset(preset.id) }
@@ -288,11 +307,21 @@ fun EqualizerScreen(
                             } else null,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = accents.goldAccent,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                labelColor = MaterialTheme.colorScheme.onSurface
                             ),
                             modifier = Modifier.testTag("eq_preset_${preset.name}")
                         )
                     }
+                }
+                if (!presetsExpanded && allPresets.size > visiblePresets.size) {
+                    Text(
+                        text = "+${allPresets.size - visiblePresets.size} preset lainnya",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
             }
         }
@@ -359,10 +388,20 @@ fun EqualizerScreen(
                                     selected = selected,
                                     enabled = spatialEnabled,
                                     onClick = { onSelectSurroundMode(mode) },
-                                    label = { Text(mode.label) },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = accents.goldAccent,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        labelColor = MaterialTheme.colorScheme.onSurface,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                                     modifier = Modifier.testTag("eq_surround_${mode.key}")
                                 )
@@ -383,10 +422,20 @@ fun EqualizerScreen(
                                     selected = selected,
                                     enabled = spatialEnabled,
                                     onClick = { onSelectSpatialAudioMode(mode) },
-                                    label = { Text(mode.label) },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = accents.goldAccent,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        labelColor = MaterialTheme.colorScheme.onSurface,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                                     modifier = Modifier.testTag("eq_spatial_${mode.key}")
                                 )
@@ -643,7 +692,12 @@ private fun DspEffectSlider(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = valueLabel,
                 style = MaterialTheme.typography.labelMedium,
@@ -658,7 +712,10 @@ private fun DspEffectSlider(
             colors = SliderDefaults.colors(
                 thumbColor = accents.goldAccent,
                 activeTrackColor = accents.goldAccent,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                disabledThumbColor = accents.goldSoft.copy(alpha = 0.65f),
+                disabledActiveTrackColor = accents.goldAccent.copy(alpha = 0.45f),
+                disabledInactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
         )
     }
