@@ -238,6 +238,17 @@ class OnlineStreamRepository(
     // reused for hours instead of re-querying on every home load.
     private val officialArtworkCache = ConcurrentHashMap<String, Pair<Long, String>>()
 
+    private data class CatalogIdentity(
+        val title: String,
+        val artist: String,
+        val album: String,
+        val artworkUrl: String?,
+        val durationMs: Long
+    )
+
+    private val catalogIdentityCache =
+        ConcurrentHashMap<String, Pair<Long, List<CatalogIdentity>>>()
+
     private val pipedInstances = listOf(
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.adminforge.de",
@@ -747,6 +758,160 @@ class OnlineStreamRepository(
         return tracks.filter { it.uriString in keptIds }
     }
 
+    private suspend fun fetchCatalogIdentities(query: String): List<CatalogIdentity> {
+        val key = query.lowercase().trim()
+        val now = System.currentTimeMillis()
+        catalogIdentityCache[key]?.let { (at, list) ->
+            if (now - at < 30 * 60_000L) return list
+        }
+        var identities = emptyList<CatalogIdentity>()
+        for (country in listOf("&country=ID", "")) {
+            val url = "https://itunes.apple.com/search?term=${encode(query)}" +
+                "&media=music&entity=song&limit=25$country"
+            val body = httpGet(url, fast = true) ?: continue
+            val results = runCatching { JSONObject(body).optJSONArray("results") }
+                .getOrNull() ?: continue
+            identities = buildList {
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val title = obj.optString("trackName").trim()
+                    val artist = obj.optString("artistName").trim()
+                    if (title.isBlank() || artist.isBlank()) continue
+                    add(
+                        CatalogIdentity(
+                            title = title,
+                            artist = artist,
+                            album = obj.optString("collectionName").trim(),
+                            artworkUrl = obj.optString("artworkUrl100").trim()
+                                .replace("100x100bb", "1200x1200bb")
+                                .replace("http://", "https://")
+                                .takeIf { it.startsWith("https://") },
+                            durationMs = obj.optLong("trackTimeMillis", 0L)
+                        )
+                    )
+                }
+            }
+            if (identities.isNotEmpty()) break
+        }
+        catalogIdentityCache[key] = now to identities
+        return identities
+    }
+
+    private val versionMarkers = listOf(
+        "cover", "acoustic", "akustik", "live", "remix", "karaoke",
+        "slowed", "nightcore", "sped up", "instrumental", "piano version",
+        "8d", "reverb", "tribute", "in the style of"
+    )
+
+    private fun hasVersionMarker(text: String): Boolean {
+        val lower = text.lowercase()
+        return versionMarkers.any { lower.contains(it) }
+    }
+
+    /**
+     * Search results as the original song: when the query identifies a
+     * specific song (title + artist in the query), only the original
+     * recording remains — one best-quality copy per platform (dedupe
+     * already ran) with official title/artist/album/artwork attached,
+     * so the user simply picks a platform. A cover by a named performer
+     * is a different recording: it is excluded here, never relabelled
+     * as the original. Generic searches keep every result; tracks that
+     * confidently match a catalog identity still get original metadata.
+     */
+    private suspend fun originalizeSearchResults(
+        bundle: OnlineSearchResultBundle,
+        cleanQuery: String
+    ): OnlineSearchResultBundle {
+        if (cleanQuery.isBlank() || bundle.tracks.isEmpty()) return bundle
+        if (hasVersionMarker(cleanQuery)) return bundle
+        val identities = runCatching { fetchCatalogIdentities(cleanQuery) }
+            .getOrDefault(emptyList())
+        if (identities.isEmpty()) return bundle
+
+        val stopwords = setOf(
+            "official", "audio", "video", "lyrics", "lirik", "mp3",
+            "full", "album", "music", "musik", "lagu", "song"
+        )
+        val queryTokens = tokenizeForMatch(cleanQuery).filter { it !in stopwords }.toSet()
+        fun coreTitleOf(title: String): String =
+            normalizeTitleForDuplicate(cleanRawTrackTitle(title))
+
+        val primary = identities
+            .filterNot { hasVersionMarker(it.title) }
+            .maxByOrNull { id ->
+                val titleTokens = tokenizeForMatch(id.title).toSet()
+                val artistTokens = tokenizeForMatch(id.artist).toSet()
+                val titleInQuery = if (titleTokens.isNotEmpty() &&
+                    queryTokens.containsAll(titleTokens)
+                ) 100.0 else tokenOverlapScore(titleTokens, queryTokens) * 60.0
+                val artistInQuery = if (artistTokens.any { it in queryTokens }) 40.0 else 0.0
+                titleInQuery + artistInQuery
+            }
+        val primaryTitleTokens = primary?.let { tokenizeForMatch(it.title).toSet() }.orEmpty()
+        val primaryArtistTokens = primary?.let { tokenizeForMatch(it.artist).toSet() }.orEmpty()
+        val specificSongQuery = primary != null &&
+            primaryTitleTokens.isNotEmpty() &&
+            queryTokens.containsAll(primaryTitleTokens) &&
+            (primaryArtistTokens.any { it in queryTokens } ||
+                queryTokens.size <= primaryTitleTokens.size + 1)
+
+        fun isOriginalMatch(track: TrackEntity, id: CatalogIdentity): Boolean {
+            if (coreTitleOf(track.title) != coreTitleOf(id.title)) return false
+            if (hasVersionMarker(track.title) || hasVersionMarker(track.album)) return false
+            val durationOk = track.durationMs == 0L || id.durationMs == 0L ||
+                kotlin.math.abs(track.durationMs - id.durationMs) <= 15_000L
+            if (!durationOk) return false
+            val artistOverlap = tokenOverlapScore(
+                tokenizeForMatch(cleanRawArtist(track.artist)),
+                tokenizeForMatch(id.artist)
+            )
+            if (artistOverlap >= 0.34) return true
+            if (hasBrokenOnlineArtist(track)) return true
+            val artistNorm = MetadataParser.normalize(cleanRawArtist(track.artist))
+            val genericUploader = listOf(
+                "music", "musik", "official", "records", "channel",
+                "topic", "audio", "entertainment", "media", "yt", "youtube"
+            ).any { artistNorm.contains(it) } ||
+                artistNorm.any { it.isDigit() } ||
+                artistNorm.contains('_')
+            if (genericUploader) return true
+            // A plausible named performer who is not the original artist
+            // (a cover singer) only counts with artwork identity proof.
+            val artPathKey = track.filePath.substringAfter("mzstatic.com", "")
+                .substringBeforeLast("/").takeIf { it.length > 12 }
+            return artPathKey != null && id.artworkUrl?.contains(artPathKey) == true
+        }
+
+        fun originalized(track: TrackEntity, id: CatalogIdentity): TrackEntity =
+            track.copy(
+                title = id.title.substringBefore(" (").substringBefore(" [").trim()
+                    .ifBlank { track.title },
+                artist = id.artist,
+                album = id.album.ifBlank { track.album },
+                filePath = id.artworkUrl ?: track.filePath
+            )
+
+        if (specificSongQuery && primary != null) {
+            val matched = bundle.tracks
+                .filter { isOriginalMatch(it, primary) }
+                .map { originalized(it, primary) }
+            if (matched.isNotEmpty()) {
+                return bundle.copy(tracks = matched)
+            }
+            return bundle
+        }
+
+        // Generic search: keep everything, attach original metadata only
+        // where the match is confident.
+        val updated = bundle.tracks.map { track ->
+            val match = identities.firstOrNull { id ->
+                !hasVersionMarker(id.title) && isOriginalMatch(track, id)
+            }
+            if (match != null) originalized(track, match) else track
+        }
+        return bundle.copy(tracks = updated)
+    }
+
     fun searchUnifiedStreaming(query: String): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
         val cleanQuery = query.trim()
         val cacheKey = cleanQuery.lowercase()
@@ -757,6 +922,13 @@ class OnlineStreamRepository(
             return@channelFlow
         }
 
+        // Prewarm the catalog identity lookup in parallel with platform
+        // searches so originalizing the first merged emission is free.
+        if (cleanQuery.isNotBlank()) {
+            launch(Dispatchers.IO) {
+                runCatching { fetchCatalogIdentities(cleanQuery) }
+            }
+        }
         val mutex = Mutex()
         val collectedBundles = mutableListOf<OnlineSearchResultBundle>()
         var lastEmittedBundle: OnlineSearchResultBundle? = null
@@ -767,7 +939,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(7500L) { runCatching { fetchYouTube(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -776,7 +948,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3600L) { runCatching { fetchAudius(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -785,7 +957,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3800L) { runCatching { fetchSoundCloud(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -794,7 +966,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3500L) { runCatching { fetchJioSaavn(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -803,7 +975,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3600L) { runCatching { fetchArchive(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -812,7 +984,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -821,7 +993,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3200L) { runCatching { fetchHearthis(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -830,7 +1002,7 @@ class OnlineStreamRepository(
                 withTimeoutOrNull(3500L) { runCatching { fetchBandcamp(cleanQuery) }.getOrNull() }?.let { b ->
                     val merged = mutex.withLock {
                         collectedBundles.add(b)
-                        buildMergedSearchBundle(collectedBundles, cleanQuery).also { lastEmittedBundle = it }
+                        originalizeSearchResults(buildMergedSearchBundle(collectedBundles, cleanQuery), cleanQuery).also { lastEmittedBundle = it }
                     }
                     if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) send(Result.success(merged))
                 }
@@ -898,7 +1070,7 @@ class OnlineStreamRepository(
             val resultBundle = if (cleanQuery.isBlank()) {
                 enrichDiscoveryArtwork(mergedBundle, resortTrending = true)
             } else {
-                mergedBundle
+                originalizeSearchResults(mergedBundle, cleanQuery)
             }
             if (resultBundle.tracks.isNotEmpty()) {
                 val hasYouTube = resultBundle.tracks.any { OnlinePlatform.fromTrack(it) == OnlinePlatform.YOUTUBE }
