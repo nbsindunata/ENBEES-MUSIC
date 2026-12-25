@@ -1258,10 +1258,14 @@ class AudioPlayerManager(
         const val STREAM_MIN_BUFFER_LOW_RAM_MS = 15_000
         const val STREAM_MAX_BUFFER_MS = 50_000
         const val STREAM_MAX_BUFFER_LOW_RAM_MS = 35_000
-        const val STREAM_PLAYBACK_BUFFER_MS = 1_500
-        const val STREAM_PLAYBACK_BUFFER_LOW_RAM_MS = 1_800
-        const val STREAM_REBUFFER_MS = 3_000
-        const val STREAM_REBUFFER_MS_LOW_RAM = 3_500
+        // Start fast: ~0.45s of media is enough to begin on a healthy
+        // connection while the 20s minimum buffer keeps filling behind
+        // playback. The old 1.5s/3s values added a full second of
+        // silence to every cold click and every Next.
+        const val STREAM_PLAYBACK_BUFFER_MS = 450
+        const val STREAM_PLAYBACK_BUFFER_LOW_RAM_MS = 700
+        const val STREAM_REBUFFER_MS = 1_200
+        const val STREAM_REBUFFER_MS_LOW_RAM = 1_800
         private const val EXTRA_URI_STRING = "enbees_uri"
         private const val EXTRA_CANONICAL_URI = "enbees_canonical_uri"
         private const val EXTRA_MEDIA_STORE_ID = "enbees_ms_id"

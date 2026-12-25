@@ -102,9 +102,11 @@ class InnerTubeXResolver(
             )
         }
         install(HttpTimeout) {
-            requestTimeoutMillis = 30_000L
-            connectTimeoutMillis = 15_000L
-            socketTimeoutMillis = 20_000L
+            // Click-path budget: a hung profile must fail in seconds so
+            // the next profile/fallback can play, not after 30s.
+            requestTimeoutMillis = 12_000L
+            connectTimeoutMillis = 6_000L
+            socketTimeoutMillis = 8_000L
         }
         expectSuccess = false
     }
@@ -208,6 +210,14 @@ class InnerTubeXResolver(
 
     private val excludedByVideo = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
 
+    // Global circuit breaker: a profile refused on two different videos
+    // within the window is systematically refused for this device/IP, so
+    // every later song would repeat the same failed extract+probe.
+    // Exclude it for all videos for a while; one refusal alone may be
+    // video-specific (age/region) and only excludes that video.
+    private val refusedVideosByProfile = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
+    private val globallyExcludedUntil = ConcurrentHashMap<String, Long>()
+
     init {
         val hasCachedBeforeWarm = repository.cachedJson.isNotBlank()
         Log.i(
@@ -256,9 +266,14 @@ class InnerTubeXResolver(
     }
 
     fun excludedFor(videoId: String): Set<String> {
-        val map = excludedByVideo[videoId] ?: return emptySet()
         val now = clockMs()
         val out = mutableSetOf<String>()
+        val globalIter = globallyExcludedUntil.entries.iterator()
+        while (globalIter.hasNext()) {
+            val entry = globalIter.next()
+            if (now >= entry.value) globalIter.remove() else out.add(entry.key)
+        }
+        val map = excludedByVideo[videoId] ?: return out
         val iter = map.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()
@@ -285,6 +300,18 @@ class InnerTubeXResolver(
         val entry = synchronized(mintedLock) { minted.remove(url) }
         if (entry != null) {
             excludeProfile(entry.videoId, entry.profileId)
+            val now = clockMs()
+            val refused = refusedVideosByProfile.getOrPut(entry.profileId) { ConcurrentHashMap() }
+            refused[entry.videoId] = now
+            val recentDistinct = refused.entries.count { now - it.value < REFUSAL_WINDOW_MS }
+            if (recentDistinct >= 2) {
+                globallyExcludedUntil[entry.profileId] = now + GLOBAL_EXCLUDE_TTL_MS
+                Log.w(
+                    SPEED_TAG,
+                    "[CIRCUIT] profile=${entry.profileId} refused on $recentDistinct videos; " +
+                        "excluded globally for ${GLOBAL_EXCLUDE_TTL_MS / 60_000L}min"
+                )
+            }
         }
         scope.launch {
             runCatching { cipherService.refreshAfterStreamRejection() }
@@ -380,6 +407,8 @@ class InnerTubeXResolver(
         private const val WARM_DELAY_MS = 0L
         private const val MAX_MINTED_ENTRIES = 64
         const val EXCLUDE_TTL_MS = 10L * 60_000L
+        private const val REFUSAL_WINDOW_MS = 10L * 60_000L
+        private const val GLOBAL_EXCLUDE_TTL_MS = 15L * 60_000L
 
         @Volatile
         private var instance: InnerTubeXResolver? = null

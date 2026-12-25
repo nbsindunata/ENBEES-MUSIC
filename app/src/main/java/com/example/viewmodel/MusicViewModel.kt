@@ -2199,6 +2199,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _isSearchingOnline.value = false
         }
         resolveOnlineTrackJob?.cancel()
+        // The clicked song wins the network: background pre-resolve and
+        // radio fill from the previous song stop immediately instead of
+        // competing with this click's resolve.
+        preResolveQueueJob?.cancel()
+        sameGenreQueueFillJob?.cancel()
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null
         resetSmartShuffleSession()
         if (track.isOnlineStream) {

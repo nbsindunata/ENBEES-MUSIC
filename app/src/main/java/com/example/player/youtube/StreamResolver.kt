@@ -117,9 +117,16 @@ class StreamResolver(
     private val extractionGate = Mutex()
     private val jsPlayerMutex = Mutex()
 
+    // Last profile whose CDN probe passed, and when. When the same
+    // profile extracts again soon after, probing again is a redundant
+    // round-trip before ExoPlayer opens the same host; playback refusal
+    // handling still self-heals if the URL is rejected anyway.
+    @Volatile private var lastProbeOkProfileId: String? = null
+    @Volatile private var lastProbeOkAtMs: Long = 0L
+
     private val probeClient: OkHttpClient by lazy {
         sharedOkHttpClient.newBuilder()
-            .callTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(3, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -151,6 +158,8 @@ class StreamResolver(
     fun onPlaybackRefused(url: String, responseCode: Int) {
         if (responseCode !in REFUSED_HTTP_CODES) return
         if (!PlayerClient.isGoogleVideoUrl(url)) return
+        lastProbeOkProfileId = null
+        lastProbeOkAtMs = 0L
 
         innerTubeXResolver?.onRefused(url)
         synchronized(cacheLock) {
@@ -328,9 +337,23 @@ class StreamResolver(
                         continue
                     }
 
-                    val probeResult = withContext(Dispatchers.IO) { probe(url) }
+                    val skipProbe = extracted.profileId == lastProbeOkProfileId &&
+                        SystemClock.elapsedRealtime() - lastProbeOkAtMs < PROBE_SKIP_WINDOW_MS
+                    if (skipProbe) {
+                        Log.i(
+                            SPEED_TAG,
+                            "[PROBE] result=SKIPPED profile=${extracted.profileId} reason=recent_ok"
+                        )
+                    }
+                    val probeResult = if (skipProbe) {
+                        ProbeResult.OK
+                    } else {
+                        withContext(Dispatchers.IO) { probe(url) }
+                    }
                     when (probeResult) {
                         ProbeResult.OK -> {
+                            lastProbeOkProfileId = extracted.profileId
+                            lastProbeOkAtMs = SystemClock.elapsedRealtime()
                             val mime = extracted.mimeType?.ifBlank { "audio/mp4" } ?: "audio/mp4"
                             val isOpus = mime.contains("webm", true) || mime.contains("opus", true)
                             val kbps = (extracted.bitrate ?: 128_000).let { if (it > 1_000) it / 1_000 else it }.coerceIn(48, 512)
@@ -427,7 +450,7 @@ class StreamResolver(
                 Log.w(TAG, "NewPipe attempt $attempt failed for $videoId: ${t.message}")
             }
             if (attempt < MAX_RESOLVE_ATTEMPTS) {
-                delay(1_000L * attempt)
+                delay(350L * attempt)
             }
         }
 
@@ -527,10 +550,8 @@ class StreamResolver(
             }
 
             val ordered = selectNewPipeAudioStreams(progressiveStreams, maxKbps, requireM4a)
-            var chosen: ResolvedYouTubeStream? = null
-            val verifiedBackups = mutableListOf<String>()
 
-            for (candidate in ordered) {
+            for ((candidateIndex, candidate) in ordered.withIndex()) {
                 val url = candidate.content.trim()
                 if (isLiveStreamUrl(url) && hlsUrl.startsWith("http", ignoreCase = true)) {
                     return@withContext ResolvedYouTubeStream(
@@ -549,32 +570,29 @@ class StreamResolver(
                 val probeStatus = probe(url)
                 if (probeStatus != ProbeResult.OK) continue
 
-                val isM4a = candidate.format == MediaFormat.M4A
                 val isOpusWebm = candidate.format == MediaFormat.WEBMA_OPUS
-                val mimeType = when {
-                    isOpusWebm -> "audio/webm"
-                    isM4a -> "audio/mp4"
-                    else -> "audio/mp4"
-                }
-                val formatLabel = if (isOpusWebm) "OPUS" else "AAC"
                 val kbps = streamBitrateKbps(candidate).coerceIn(48, 512)
-                if (chosen == null) {
-                    chosen = ResolvedYouTubeStream(
-                        videoId = videoId,
-                        url = url,
-                        mimeType = mimeType,
-                        formatLabel = formatLabel,
-                        bitrateKbps = kbps,
-                        sampleRateHz = if (isOpusWebm) 48_000 else 44_100,
-                        headers = PlayerClient.forStreamUrl(url).mediaHeaders(),
-                        source = ResolvedYouTubeStream.Source.NEWPIPE
-                    )
-                } else if (url != chosen.url) {
-                    verifiedBackups.add(url)
-                }
+                // First playable candidate wins immediately. Probing the
+                // rest only delayed playback; they ride along as unprobed
+                // backups for the self-healing path.
+                val backups = ordered.drop(candidateIndex + 1)
+                    .map { it.content.trim() }
+                    .filter { it.startsWith("http", ignoreCase = true) && it != url }
+                    .distinct()
+                return@withContext ResolvedYouTubeStream(
+                    videoId = videoId,
+                    url = url,
+                    mimeType = if (isOpusWebm) "audio/webm" else "audio/mp4",
+                    formatLabel = if (isOpusWebm) "OPUS" else "AAC",
+                    bitrateKbps = kbps,
+                    sampleRateHz = if (isOpusWebm) 48_000 else 44_100,
+                    headers = PlayerClient.forStreamUrl(url).mediaHeaders(),
+                    source = ResolvedYouTubeStream.Source.NEWPIPE,
+                    backupUrls = backups
+                )
             }
 
-            chosen?.copy(backupUrls = verifiedBackups.distinct())
+            null
         }
     }
 
@@ -688,6 +706,7 @@ class StreamResolver(
         private const val MAX_RESOLVE_ATTEMPTS = 3
         private const val ONE_MB = 1024L * 1024L
         private const val PROBE_BYTES = 16L * 1024L
+        private const val PROBE_SKIP_WINDOW_MS = 10L * 60_000L
         private val REFUSED_HTTP_CODES = setOf(403, 404, 410)
 
         const val EMPTY_NEXT_RESPONSE_JSON =
