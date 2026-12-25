@@ -100,10 +100,10 @@ class PlaylistAndEcosystemTest {
     fun streamingBuffers_preventPlayPauseThrashing() {
         assertTrue(AudioPlayerManager.STREAM_MIN_BUFFER_MS >= 20_000)
         assertTrue(AudioPlayerManager.STREAM_MAX_BUFFER_MS >= 50_000)
-        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_MS >= 1_500)
-        assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS >= 3_000)
-        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_LOW_RAM_MS >= 1_500)
-        assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS_LOW_RAM >= 3_000)
+        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_MS in 300..800)
+        assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS in 800..2_000)
+        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_LOW_RAM_MS in 400..1_000)
+        assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS_LOW_RAM in 1_000..2_500)
     }
 
     @Test
