@@ -1159,6 +1159,14 @@ fun SettingsScreen(
                         textAlign = TextAlign.Center,
                         color = accents.goldSoft
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = strings.supportTrakteerDesc,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(
                         onClick = { uriHandler.openUri("https://teer.id/enbees_music") },

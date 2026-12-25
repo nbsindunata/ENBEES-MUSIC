@@ -15,8 +15,8 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import com.example.data.online.OnlineTrackDownloader
 import com.example.repository.OnlineStreamRepository
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -303,6 +303,9 @@ class PublicBackupManager(private val context: Context) {
     }
 
     suspend fun exportCurrentDatabaseToPublicBackup(db: EnbeesDatabase): Boolean = withContext(Dispatchers.IO) {
+        // Backup export is best-effort bookkeeping after deletes/playlist
+        // edits; it must never take the app down with it.
+        runCatching {
         ioMutex.withLock {
             val playlists = db.playlistDao().getAllPlaylistsSnapshot()
             val crossRefs = db.playlistDao().getAllPlaylistCrossRefsSnapshot()
@@ -368,6 +371,9 @@ class PublicBackupManager(private val context: Context) {
             )
             writeBackupDocumentInternal(doc)
         }
+        }.onFailure { err ->
+            Log.w(TAG, "Public backup export failed: ${err.message}", err)
+        }.getOrDefault(false)
     }
 
     private fun readBackupDocumentInternal(): EnbeesBackupDocument? {
@@ -519,22 +525,124 @@ class PublicBackupManager(private val context: Context) {
         const val BACKUP_FOLDER_NAME = "EnbeesMusic"
         const val BACKUP_FILE_NAME = "enbees_backup.json"
 
-        private val moshi by lazy {
-            Moshi.Builder()
-                .addLast(KotlinJsonAdapterFactory())
-                .build()
+        /**
+         * Hand-written JSON for the backup document. Moshi's reflective
+         * Kotlin adapter crashed the R8-minified build on delete
+         * ("No JsonAdapter for class java.util.ArrayList" — obfuscation
+         * strips the generic signatures reflection needs), so this file
+         * format is written/read explicitly. Field names are unchanged,
+         * existing enbees_backup.json files stay readable.
+         */
+        fun serializeBackupDocument(doc: EnbeesBackupDocument): String {
+            val playlists = JSONArray()
+            for (pl in doc.playlists) {
+                val tracks = JSONArray()
+                for (t in pl.tracks) {
+                    tracks.put(
+                        JSONObject()
+                            .put("title", t.title)
+                            .put("artist", t.artist)
+                            .put("album", t.album)
+                            .put("uriString", t.uriString)
+                            .put("canonicalUri", t.canonicalUri)
+                            .put("filePath", t.filePath)
+                            .put("durationMs", t.durationMs)
+                            .put("folderName", t.folderName)
+                            .put("mimeType", t.mimeType)
+                            .put("formatLabel", t.formatLabel)
+                            .put("sampleRateHz", t.sampleRateHz)
+                            .put("bitDepth", t.bitDepth)
+                            .put("bitrateKbps", t.bitrateKbps)
+                            .put("channels", t.channels)
+                            .put("isLossless", t.isLossless)
+                            .put("isHiRes", t.isHiRes)
+                            .put("sortOrder", t.sortOrder)
+                    )
+                }
+                playlists.put(
+                    JSONObject()
+                        .put("name", pl.name)
+                        .put("description", pl.description)
+                        .put("createdAtMs", pl.createdAtMs)
+                        .put("tracks", tracks)
+                )
+            }
+            val deleted = JSONArray()
+            for (d in doc.deleted_songs) {
+                deleted.put(
+                    JSONObject()
+                        .put("trackId", d.trackId)
+                        .put("filePath", d.filePath)
+                        .put("normalizedTitleArtist", d.normalizedTitleArtist)
+                        .put("deletedAtMs", d.deletedAtMs)
+                )
+            }
+            return JSONObject()
+                .put("version", doc.version)
+                .put("updatedAtMs", doc.updatedAtMs)
+                .put("playlists", playlists)
+                .put("deleted_songs", deleted)
+                .toString()
         }
-        private val backupAdapter by lazy {
-            moshi.adapter(EnbeesBackupDocument::class.java)
-        }
-
-        fun serializeBackupDocument(doc: EnbeesBackupDocument): String =
-            backupAdapter.toJson(doc)
 
         fun parseBackupDocument(rawJson: String): EnbeesBackupDocument? {
             val clean = rawJson.trim()
             if (clean.isBlank()) return null
-            return runCatching { backupAdapter.fromJson(clean) }.getOrNull()
+            return runCatching {
+                val root = JSONObject(clean)
+                val playlists = mutableListOf<BackupPlaylist>()
+                val plArray = root.optJSONArray("playlists") ?: JSONArray()
+                for (i in 0 until plArray.length()) {
+                    val pl = plArray.optJSONObject(i) ?: continue
+                    val tracks = mutableListOf<BackupPlaylistTrack>()
+                    val trArray = pl.optJSONArray("tracks") ?: JSONArray()
+                    for (j in 0 until trArray.length()) {
+                        val t = trArray.optJSONObject(j) ?: continue
+                        tracks += BackupPlaylistTrack(
+                            title = t.optString("title"),
+                            artist = t.optString("artist"),
+                            album = t.optString("album"),
+                            uriString = t.optString("uriString"),
+                            canonicalUri = t.optString("canonicalUri"),
+                            filePath = t.optString("filePath"),
+                            durationMs = t.optLong("durationMs", 0L),
+                            folderName = t.optString("folderName"),
+                            mimeType = t.optString("mimeType"),
+                            formatLabel = t.optString("formatLabel", "AUDIO"),
+                            sampleRateHz = t.optInt("sampleRateHz", 44100),
+                            bitDepth = t.optInt("bitDepth", 16),
+                            bitrateKbps = t.optInt("bitrateKbps", 0),
+                            channels = t.optInt("channels", 2),
+                            isLossless = t.optBoolean("isLossless", false),
+                            isHiRes = t.optBoolean("isHiRes", false),
+                            sortOrder = t.optInt("sortOrder", 0)
+                        )
+                    }
+                    playlists += BackupPlaylist(
+                        name = pl.optString("name"),
+                        description = pl.optString("description"),
+                        createdAtMs = pl.optLong("createdAtMs", 0L),
+                        tracks = tracks
+                    )
+                }
+                val deleted = mutableListOf<BackupDeletedSong>()
+                val delArray = root.optJSONArray("deleted_songs") ?: JSONArray()
+                for (i in 0 until delArray.length()) {
+                    val d = delArray.optJSONObject(i) ?: continue
+                    deleted += BackupDeletedSong(
+                        trackId = d.optString("trackId"),
+                        filePath = d.optString("filePath"),
+                        normalizedTitleArtist = d.optString("normalizedTitleArtist"),
+                        deletedAtMs = d.optLong("deletedAtMs", 0L)
+                    )
+                }
+                EnbeesBackupDocument(
+                    version = root.optInt("version", 1),
+                    updatedAtMs = root.optLong("updatedAtMs", 0L),
+                    playlists = playlists,
+                    deleted_songs = deleted
+                )
+            }.getOrNull()
         }
 
         fun normalizeTitleArtistForBlacklist(title: String, artist: String): String {

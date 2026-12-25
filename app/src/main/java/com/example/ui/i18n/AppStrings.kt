@@ -212,7 +212,7 @@ class AppStrings {
     var upToDateDesc: String = "Hi-Res Audio engine, FLAC/WAV decoders, and lyric sync are running the latest stable build."
     var changelogButton: String = "Key Features"
     var supportTrakteerTitle: String = "Support Enbees Music"
-    var supportTrakteerDesc: String = "Enbees Music is free and developed independently. If it accompanies your listening sessions, a small coffee via Trakteer helps development, fixes, and new features keep going. Never required — using and sharing the app already means a lot."
+    var supportTrakteerDesc: String = "Enbees Music is free and built independently — a small coffee helps it keep growing, never an obligation."
     var supportTrakteerButton: String = "☕ Buy a Coffee on Trakteer"
     var changelogTitle: String = "Enbees Music Key Features"
     var changelogBody: String = """## Play From Anywhere

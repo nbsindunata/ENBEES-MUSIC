@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TrackEntity
+import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.OnlineSourceBrand
@@ -1009,34 +1010,78 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .enbeesCardTexture(material, accents.goldAccent)
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(material.artworkRadius))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center
+                            if (selectedTab == LibraryFilterTab.ALBUMS ||
+                                selectedTab == LibraryFilterTab.ARTISTS
                             ) {
-                                Icon(
-                                    imageVector = groupIcon,
-                                    contentDescription = null,
-                                    tint = accents.goldAccent
+                                // Real cover art: the group's most-played
+                                // track represents the album/artist, with
+                                // the usual embedded -> catalog fallback.
+                                val representative = remember(entry.key, selectedTab) {
+                                    entry.value.maxWithOrNull(
+                                        compareBy<TrackEntity> { it.playCount }
+                                            .thenBy { it.isHiRes }
+                                    ) ?: entry.value.firstOrNull()
+                                }
+                                AlbumArtImage(
+                                    track = representative,
+                                    modifier = Modifier.size(54.dp),
+                                    cornerRadius = material.artworkRadius,
+                                    artSizePx = 216
                                 )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(RoundedCornerShape(material.artworkRadius))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = groupIcon,
+                                        contentDescription = null,
+                                        tint = accents.goldAccent
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = entry.key,
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val groupSubtitle = when (selectedTab) {
+                                    LibraryFilterTab.ALBUMS -> {
+                                        val artists = entry.value.map { it.artist }
+                                            .filter { it.isNotBlank() }.distinct()
+                                        val who = when {
+                                            artists.size == 1 -> artists.first()
+                                            artists.size > 1 -> "Berbagai artis"
+                                            else -> ""
+                                        }
+                                        listOf(who, "${entry.value.size} lagu")
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" • ")
+                                    }
+                                    LibraryFilterTab.ARTISTS -> {
+                                        val albumCount = entry.value.map { it.album }
+                                            .filter { it.isNotBlank() }.distinct().size
+                                        "$albumCount album • ${entry.value.size} lagu"
+                                    }
+                                    else -> "${entry.value.size} lagu"
+                                }
                                 Text(
-                                    text = "${entry.value.size} lagu" + if (hiResInside > 0) " • $hiResInside Hi-Res" else "",
+                                    text = groupSubtitle +
+                                        if (hiResInside > 0) " • $hiResInside Hi-Res" else "",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1371,6 +1416,53 @@ private fun DrawScope.drawCategoryMotif(kind: String, accent: Color, soft: Color
     }
 }
 
+
+private fun DrawScope.silhouetteLightning(cx: Float, cy: Float, u: Float, color: Color) {
+    val bolt = Path().apply {
+        moveTo(cx + 14f * u, cy - 66f * u)
+        lineTo(cx - 26f * u, cy + 8f * u)
+        lineTo(cx - 2f * u, cy + 8f * u)
+        lineTo(cx - 16f * u, cy + 66f * u)
+        lineTo(cx + 30f * u, cy - 14f * u)
+        lineTo(cx + 4f * u, cy - 14f * u)
+        close()
+    }
+    drawPath(bolt, color)
+}
+
+private fun DrawScope.silhouetteCap(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    // Snapback: dome + flat brim, hip-hop/rap marker.
+    drawArc(
+        color = ink,
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = true,
+        topLeft = Offset(cx - 52f * u, cy - 46f * u),
+        size = Size(104f * u, 92f * u)
+    )
+    drawRoundRect(
+        color = ink,
+        topLeft = Offset(cx - 52f * u, cy - 4f * u),
+        size = Size(128f * u, 13f * u),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f * u, 6f * u)
+    )
+    drawCircle(neg, 7f * u, Offset(cx, cy - 48f * u))
+    drawLine(neg, Offset(cx, cy - 44f * u), Offset(cx, cy - 6f * u), 4f * u, StrokeCap.Round)
+}
+
+private fun DrawScope.silhouetteStar(cx: Float, cy: Float, u: Float, color: Color) {
+    val star = Path()
+    for (i in 0 until 10) {
+        val angle = -Math.PI / 2 + i * Math.PI / 5
+        val radius = if (i % 2 == 0) 30f * u else 13f * u
+        val x = cx + (radius * kotlin.math.cos(angle)).toFloat()
+        val y = cy + (radius * kotlin.math.sin(angle)).toFloat()
+        if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+    }
+    star.close()
+    drawPath(star, color)
+}
+
 /** Silhouette motif per genre family on the same spotlight stage. */
 private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) {
     drawSpotlightStage(soft)
@@ -1380,15 +1472,10 @@ private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) 
     val u = size.height / 150f
     val ink = SilhouetteInk
     when {
-        "rock" in g || "metal" in g || "punk" in g ->
-            silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
-        "jazz" in g || "blues" in g || "soul" in g ->
-            silhouetteSax(cx, cy, u, ink, soft)
-        "dangdut" in g || "koplo" in g ->
-            silhouetteDrum(cx, cy, u, ink, soft)
-        "electronic" in g || "edm" in g || "dance" in g || "house" in g || "techno" in g ->
-            silhouetteBars(cx, cy, u, ink)
-        "classical" in g || "klasik" in g || "orchestra" in g -> {
+        // Classical first: tags like "Pop~clasiccal" are classical, and
+        // the common "clasic" typo must not fall through to pop.
+        "classic" in g || "clasic" in g || "klasik" in g || "orchestra" in g ||
+            "orkestra" in g || "symphony" in g || "piano" in g || "violin" in g -> {
             silhouetteGuitar(cx - 8f * u, cy + 8f * u, u * 0.72f, ink, soft)
             drawLine(
                 ink,
@@ -1398,7 +1485,48 @@ private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) 
                 StrokeCap.Round
             )
         }
-        "pop" in g || "r&b" in g -> silhouetteMic(cx, cy, u, ink, soft)
+        "metal" in g -> {
+            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
+                silhouetteGuitar(cx - 16f * u, cy + 8f * u, u * 0.8f, ink, soft)
+            }
+            silhouetteLightning(cx + 52f * u, cy - 6f * u, u * 0.92f, soft)
+        }
+        "hard rock" in g || "hardrock" in g -> {
+            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
+                silhouetteGuitar(cx, cy + 6f * u, u * 0.9f, ink, soft)
+            }
+            silhouetteStar(cx - 56f * u, cy - 44f * u, u * 0.8f, soft)
+        }
+        "punk" in g -> {
+            silhouetteGuitar(cx - 14f * u, cy + 8f * u, u * 0.8f, ink, soft)
+            silhouetteLightning(cx + 54f * u, cy - 34f * u, u * 0.62f, soft)
+        }
+        "rock" in g || "alternative" in g || "indie" in g || "grunge" in g ->
+            silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
+        "jazz" in g || "soul" in g || "funk" in g ->
+            silhouetteSax(cx, cy, u, ink, soft)
+        "blues" in g -> {
+            silhouetteGuitar(cx - 10f * u, cy + 10f * u, u * 0.78f, ink, soft)
+            silhouetteCap(cx + 34f * u, cy - 40f * u, u * 0.62f, ink, soft)
+        }
+        "hip" in g || "rap" in g || "trap" in g ->
+            silhouetteCap(cx - 6f * u, cy - 6f * u, u * 1.05f, ink, soft)
+        "dangdut" in g || "koplo" in g || "campursari" in g ->
+            silhouetteDrum(cx, cy, u, ink, soft)
+        "electronic" in g || "edm" in g || "dance" in g || "house" in g ||
+            "techno" in g || "drum" in g || "bass" in g || "dubstep" in g ||
+            "trance" in g || "ambient" in g || "synth" in g || "electro" in g ||
+            "dj" in g ->
+            silhouetteBars(cx, cy, u, ink)
+        "country" in g || "folk" in g || "acoustic" in g || "akustik" in g -> {
+            silhouetteGuitar(cx, cy + 12f * u, u * 0.74f, ink, soft)
+            silhouetteStar(cx + 54f * u, cy - 42f * u, u * 0.66f, soft)
+        }
+        "reggae" in g || "ska" in g -> {
+            silhouetteDrum(cx - 12f * u, cy + 6f * u, u * 0.9f, ink, soft)
+            silhouetteStar(cx + 52f * u, cy - 40f * u, u * 0.7f, soft)
+        }
+        "pop" in g || "r&b" in g || "rnb" in g -> silhouetteMic(cx, cy, u, ink, soft)
         else -> silhouetteVinyl(cx, cy, u, ink, soft)
     }
 }
