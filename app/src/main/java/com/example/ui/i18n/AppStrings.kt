@@ -215,12 +215,26 @@ class AppStrings {
     var supportTrakteerDesc: String = "Enbees Music is free and developed independently. If it accompanies your listening sessions, a small coffee via Trakteer helps development, fixes, and new features keep going. Never required — using and sharing the app already means a lot."
     var supportTrakteerButton: String = "☕ Buy a Coffee on Trakteer"
     var changelogTitle: String = "Enbees Music Key Features"
-    var changelogBody: String = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
-        "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +
-        "• 1-Tap Spotify & Discord Sync: Import Spotify favorites into discovery and auto-post live Now Playing updates to Discord.\n" +
-        "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
-        "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation."
-    // Dramatic Tribute from Enbees
+    var changelogBody: String = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()// Dramatic Tribute from Enbees
     var enbeesTributeEyebrow: String = "FROM ENBEES, TO THE TRUE LISTENER"
     var enbeesTributeHeadline: String = "Every Bit Is a Promise."
     var enbeesTributeParagraph1: String = "Music is born of breath, vibrating strings, and the room that held them. Our task is simple, yet sacred: to carry it to your ears without surrendering a shred of its honesty — no hidden resampling, no compromise, no lies."

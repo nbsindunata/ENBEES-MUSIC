@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,6 +151,18 @@ fun HomeScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     var activeGroupFilter by remember { mutableStateOf<Pair<LibraryFilterTab, String>?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    // Scrolling the song list folds the search field + category grid away
+    // so rows get the full height; search returns as a button beside
+    // Putar Semua. Scrolling back to the top unfolds everything.
+    val trackListState = rememberLazyListState()
+    var searchForcedOpen by remember { mutableStateOf(false) }
+    val headerCollapsed by remember {
+        derivedStateOf {
+            trackListState.firstVisibleItemIndex >= 2 ||
+                (trackListState.firstVisibleItemIndex == 1 &&
+                    trackListState.firstVisibleItemScrollOffset > 60)
+        }
+    }
 
     if (activeGroupFilter != null) {
         BackHandler { activeGroupFilter = null }
@@ -377,6 +396,11 @@ fun HomeScreen(
             return@Column
         }
 
+        AnimatedVisibility(
+            visible = !headerCollapsed || searchForcedOpen || searchQuery.isNotBlank(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -456,9 +480,16 @@ fun HomeScreen(
                 }
             }
         }
+        }
 
         if (tracks.isNotEmpty() && activeGroupFilter == null && searchQuery.isBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
+            AnimatedVisibility(
+                visible = !headerCollapsed,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+            Column {
             if (selectedTab == LibraryFilterTab.ALL) {
                 // Category grid (ReChord-inspired grouping, Enbees styling):
                 // the library opens on Lagu/Hi-Res/Album/Artis/Genre/Folder
@@ -547,6 +578,8 @@ fun HomeScreen(
                     )
                 }
             }
+            }
+            }
 
             if (displayedTracks.isNotEmpty() &&
                 selectedTab != LibraryFilterTab.ALBUMS &&
@@ -616,6 +649,33 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = accents.goldSoft
+                            )
+                        }
+                    }
+                    if (headerCollapsed) {
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(material.cardRadius))
+                                .clickable {
+                                    searchForcedOpen = !searchForcedOpen
+                                    if (!searchForcedOpen) {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                    }
+                                }
+                                .testTag("library_search_toggle_button"),
+                            shape = RoundedCornerShape(material.cardRadius),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Icon(
+                                imageVector = if (searchForcedOpen) EnbeesIcons.CloseX else EnbeesIcons.SearchLens,
+                                contentDescription = strings.searchPlaceholder,
+                                tint = accents.goldAccent,
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(18.dp)
                             )
                         }
                     }
@@ -970,6 +1030,7 @@ fun HomeScreen(
             }
         } else {
             LazyColumn(
+                state = trackListState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

@@ -838,36 +838,6 @@ fun SettingsScreen(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = strings.updateChannelLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = preferences.updateChannel == "stable",
-                            onClick = { onSelectUpdateChannel("stable") },
-                            label = { Text(strings.channelStable) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accents.goldAccent,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("update_channel_stable")
-                        )
-                        FilterChip(
-                            selected = preferences.updateChannel == "beta",
-                            onClick = { onSelectUpdateChannel("beta") },
-                            label = { Text(strings.channelBeta) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accents.goldAccent,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("update_channel_beta")
-                        )
-                    }
-                }
-
                 SettingsToggleRow(
                     title = strings.autoCheckUpdatesTitle,
                     subtitle = strings.autoCheckUpdatesDesc,

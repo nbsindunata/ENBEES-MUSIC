@@ -175,12 +175,26 @@ fun indonesianStrings(): AppStrings = AppStrings().apply {
     supportTrakteerDesc = "Enbees Music gratis dan dikembangkan secara mandiri. Kalau aplikasi ini menemani sesi dengarmu, traktir kopi kecil lewat Trakteer membantu pengembangan, perbaikan, dan fitur baru tetap berjalan. Tidak wajib sama sekali — memakai dan membagikannya pun sudah sangat berarti."
     supportTrakteerButton = "☕ Traktir Kopi di Trakteer"
     changelogTitle = "Fitur Unggulan Enbees Music"
-    changelogBody = "• Mesin Audiophile Dual-Path: Media3 ExoPlayer dengan Bit-Perfect Bypass, USB DAC Eksklusif, Surround & Spatial Audio.\n" +
-        "• Streaming Kilat Multi-Platform: Pencarian serentak super cepat bebas iklan dengan Smart Shuffle & Radio Genre Serupa.\n" +
-        "• Terhubung ke Spotify & Discord (1-Ketuk): Sinkronkan riwayat lagu Spotify ke beranda serta tampilkan status putar Discord otomatis.\n" +
-        "• 16 Tema Kaca & Tipografi Unik: Tampilan frosted-glass modern ala iOS dengan pasangan font berbeda di tiap tema.\n" +
-        "• Lirik Real-Time, Kaset 2000an, Poster Lengkung & AOD Vinyl: Desain pemutar variatif dengan lirik sinkron & terjemahan."
-    updateAvailableTitle = "Pembaruan tersedia"
+    changelogBody = """## Putar dari Mana Saja
+Lokal: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. Pustaka dikelompokkan per Lagu, Hi-Res, Album, Artis, Genre, dan Folder.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Kualitas mengikuti sumbernya masing-masing.
+Pencarian lagu menampilkan satu salinan terbaik per platform, dengan metadata dan artwork resmi bila ditemukan.
+Smart Shuffle menyusun antrean lagu segenre dari sumber online dan mengisi ulang otomatis saat antrean menipis.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, dan sample rate dibaca dari file aslinya. Label Hi-Res/Lossless hanya tampil bila file memang begitu.
+Pemrosesan internal Float32 PCM.
+Mode Bit-Perfect mematikan DSP dan mengunci gain di unity. Dengan USB DAC eksklusif, jalur audio diarahkan langsung ke DAC dan sample rate mengikuti trek.
+
+## DSP & Equalizer
+EQ 5-band ±15 dB dengan preset bawaan dan preset buatan sendiri.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, dan Car Audio Boost.
+Surround 5.1/7.1 serta mode Spatial Binaural, Dolby Atmos, dan Sony 360 RA adalah racikan kurva EQ + virtualizer untuk menyerupai karakter ruangnya. Bukan dekoder Dolby/Sony berlisensi, dan tidak mengklaim sertifikasi apa pun.
+
+## Tampilan & Lirik
+18 tema dan 8 layout pemutar: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Lirik sinkron dengan mode karaoke dan penyesuaian otomatis mengikuti durasi versi lagu yang diputar.
+AOD vinyl untuk layar OLED. Antarmuka 6 bahasa.""".trimIndent()updateAvailableTitle = "Pembaruan tersedia"
     updateDownloadInstallButton = "Unduh & Pasang"
     updateDownloadingLabel = "Mengunduh pembaruan"
     updateReadyTitle = "Pembaruan siap dipasang"
@@ -435,12 +449,26 @@ fun englishStrings(): AppStrings = AppStrings().apply {
     supportTrakteerDesc = "Enbees Music is free and developed independently. If it accompanies your listening sessions, a small coffee via Trakteer helps development, fixes, and new features keep going. Never required — using and sharing the app already means a lot."
     supportTrakteerButton = "☕ Buy a Coffee on Trakteer"
     changelogTitle = "Enbees Music Key Features"
-    changelogBody = "• Dual-Path Audiophile Engine: Media3 ExoPlayer with Bit-Perfect Bypass, USB Exclusive DAC, Surround & Spatial Audio.\n" +
-        "• Fast Multi-Platform Streaming: Parallel low-latency ad-free playback with Smart Shuffle & Same-Genre Hype Radio.\n" +
-        "• 1-Tap Spotify & Discord Sync: Import Spotify favorites into discovery and auto-post live Now Playing updates to Discord.\n" +
-        "• 16 Frosted-Glass Themes & Custom Typography: iOS-inspired translucent UI with unique font pairings per theme.\n" +
-        "• Synced Lyrics, Vintage Cassette, Curved Poster & AOD Vinyl: Expressive player layouts with live lyrics & translation."
-    updateAvailableTitle = "Update available"
+    changelogBody = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()updateAvailableTitle = "Update available"
     updateDownloadInstallButton = "Download & Install"
     updateDownloadingLabel = "Downloading update"
     updateReadyTitle = "Update ready to install"

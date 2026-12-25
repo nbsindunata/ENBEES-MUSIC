@@ -163,8 +163,26 @@ fun japaneseStrings(): AppStrings = AppStrings().apply {
     upToDateDesc = "Hi-Resオーディオエンジン、FLAC/WAVデコーダー、歌詞同期は最新の安定版で稼働中です。"
     changelogButton = "更新履歴"
     changelogTitle = "Enbees Music 更新履歴"
-    changelogBody = "• アプリ名を Enbees Music へ正式刷新\n• 6言語対応の即時マルチ言語システム\n• ジャンル別EQプリセット + 自動保存Custom 1/2スロット\n• 曲タップでフルスクリーンプレイヤーを即起動\n• 高精度FLAC/WAVメタデータ＆カバーアート抽出"
-    enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
+    changelogBody = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
     enbeesTributeHeadline = "すべてのビットは約束です。"
     enbeesTributeParagraph1 = "音楽は息づかい、弦の震え、そしてそれを包んだ部屋から生まれます。私たちの務めはシンプルでありながら神聖です。その誠実さを一欠片も損なわずに、あなたの耳へ届けること。隠れたリサンプルも、妥協も、嘘もありません。"
     enbeesTributeParagraph2 = "ライブラリのHi-Resファイルから、ビットパーフェクトに脈打つUSB DACまで、Enbeesはその道を純粋に保ちます。さらに深く潜りたいときは、すべてのニュアンスをあなたの手に。最後のマエストロは、あなたの耳なのです。"
@@ -336,8 +354,26 @@ fun koreanStrings(): AppStrings = AppStrings().apply {
     upToDateDesc = "Hi-Res 오디오 엔진, FLAC/WAV 디코더 및 가사 동기화가 최신 상태로 작동 중입니다."
     changelogButton = "릴리스 노트"
     changelogTitle = "Enbees Music 업데이트 내역"
-    changelogBody = "• 공식 앱 명칭을 Enbees Music으로 변경\n• 설정 내 6개 국어 즉시 전환 시스템\n• 일반 EQ 프리셋 및 자동 저장 Custom 1/2 슬롯\n• 곡 선택 시 전체 화면 플레이어 즉시 팝업\n• 정밀 Vorbis/WAV 태그 및 앨범 아트 추출 엔진"
-    enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
+    changelogBody = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
     enbeesTributeHeadline = "모든 비트는 약속입니다."
     enbeesTributeParagraph1 = "음악은 숨결과 현의 떨림, 그리고 그것을 품었던 공간에서 태어납니다. 우리의 임무는 단순하면서도 신성합니다. 그 정직함을 한 조각도 잃지 않고 당신의 귀에 전하는 것. 숨은 리샘플링도, 타협도, 거짓도 없습니다."
     enbeesTributeParagraph2 = "라이브러리의 Hi-Res 파일부터 비트 퍼펙트로 맥동하는 USB DAC까지, Enbees는 그 길을 순수하게 지킵니다. 더 깊이 잠기고 싶을 때는 모든 뉘앙스를 당신의 손에 맡깁니다. 마지막 마에스트로는 당신의 귀입니다."
@@ -509,8 +545,26 @@ fun spanishStrings(): AppStrings = AppStrings().apply {
     upToDateDesc = "El motor Hi-Res, los decodificadores FLAC/WAV y letras funcionan en la última compilación estable."
     changelogButton = "Notas de Versión"
     changelogTitle = "Novedades de Enbees Music"
-    changelogBody = "• Nueva identidad oficial: Enbees Music\n• Sistema multilingüe instantáneo (6 idiomas)\n• Preajustes EQ generales + 2 ranuras Custom con autoguardado\n• Reproductor completo instantáneo al tocar una canción\n• Extracción de portadas y etiquetas Vorbis/WAV de alta precisión"
-    enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
+    changelogBody = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
     enbeesTributeHeadline = "Cada bit es una promesa."
     enbeesTributeParagraph1 = "La música nace del aliento, de las cuerdas que vibran y de la sala que las guardó. Nuestra tarea es simple y sagrada: llevarla a tus oídos sin entregar ni una hebra de su honestidad, sin remuestreos ocultos, sin compromisos, sin mentiras."
     enbeesTributeParagraph2 = "Desde los archivos Hi-Res de tu biblioteca hasta un DAC USB que late bit-perfect, Enbees mantiene puro el camino. Y cuando quieras sumergirte más, cada matiz queda en tus manos, porque tus oídos son el maestro final."
@@ -682,8 +736,26 @@ fun germanStrings(): AppStrings = AppStrings().apply {
     upToDateDesc = "Hi-Res Audio-Engine, FLAC/WAV-Decoder und Lyrics-Sync laufen auf dem aktuellsten Stand."
     changelogButton = "Versionshinweise"
     changelogTitle = "Enbees Music Versionshinweise"
-    changelogBody = "• Offizielle Umbenennung zu Enbees Music\n• Sofortiges Mehrsprach-System (6 Sprachen)\n• Allgemeine EQ-Presets + 2 automatisch speichernde Custom-Slots\n• Direkter Vollbild-Player beim Antippen eines Titels\n• Hochpräzise Vorbis/WAV-Metadaten & Cover-Extraktion"
-    enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"
+    changelogBody = """## Play From Anywhere
+Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
+Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Song search shows one best copy per platform, with official metadata and artwork when found.
+Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
+
+## Hi-Res & Bit-Perfect
+Format, bit depth, and sample rate are read from the actual file. Hi-Res/Lossless labels only appear when the file really is.
+Float32 PCM internal processing.
+Bit-Perfect mode disables DSP and locks gain at unity. With an exclusive USB DAC, audio goes straight to the DAC and the sample rate follows the track.
+
+## DSP & Equalizer
+5-band EQ, ±15 dB, with built-in and custom presets.
+Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
+Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
+
+## Look & Lyrics
+18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
+Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"
     enbeesTributeHeadline = "Jedes Bit ist ein Versprechen."
     enbeesTributeParagraph1 = "Musik entsteht aus Atem, schwingenden Saiten und dem Raum, der sie hielt. Unsere Aufgabe ist einfach und doch heilig: sie an Ihre Ohren zu tragen, ohne einen Faden ihrer Ehrlichkeit preiszugeben — kein verstecktes Resampling, kein Kompromiss, keine Lüge."
     enbeesTributeParagraph2 = "Von den Hi-Res-Dateien in Ihrer Bibliothek bis zum bit-perfekt pulsierenden USB-DAC hält Enbees den Weg rein. Und wenn Sie tiefer eintauchen möchten, liegt jede Nuance in Ihren Händen — denn Ihre Ohren sind der letzte Maestro."
