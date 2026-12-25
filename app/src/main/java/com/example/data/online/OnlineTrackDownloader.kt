@@ -80,7 +80,7 @@ class OnlineTrackDownloader(
         // junk it arrived with: swapped title/artist is corrected against
         // the catalog first, and even a normal track gets its official
         // album/genre/year filled for the embedded tags.
-        val revision = withTimeoutOrNull(4000L) {
+        val revision = withTimeoutOrNull(7000L) {
             onlineStreamRepository.reviseOnlineTrackIdentity(track)
         }
         val enrichment = if (revision == null && track.isOnlineStream) {

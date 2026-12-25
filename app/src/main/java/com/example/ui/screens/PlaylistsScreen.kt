@@ -277,7 +277,7 @@ fun PlaylistsScreen(
         if (playlistFilter != 1) {
             item {
                 Text(
-                    text = "Dibuat untukmu",
+                    text = if (strings.close == "Tutup") "Playlist Cerdas" else "Smart Playlists",
                     style = MaterialTheme.typography.titleMedium,
                     color = accents.goldSoft,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -420,7 +420,7 @@ fun PlaylistsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Playlist • " + String.format(strings.songsCountFormat, count),
+                                    text = String.format(strings.songsCountFormat, count),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
@@ -552,7 +552,7 @@ private fun SmartPlaylistCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Playlist cerdas • ${String.format(strings.songsCountFormat, coverTracks.size)}",
+                text = String.format(strings.songsCountFormat, coverTracks.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1

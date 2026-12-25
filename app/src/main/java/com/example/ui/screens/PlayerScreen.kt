@@ -557,6 +557,7 @@ fun PlayerScreen(
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true },
                         onOpenLayoutPicker = { showLayoutPickerSheet = true },
+                        onCycleRepeat = onCycleRepeat,
                         onSwapLyrics = { onToggleLyricsTranslation(track, parsedSynced.map { it.text }) }
                     )
                 }
@@ -1321,14 +1322,14 @@ internal fun PlayerBottomDeck(
             }
 
             IconButton(
-                onClick = onOpenOutputOptions,
+                onClick = onOpenPipeline,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("now_playing_output_button")
             ) {
                 Icon(
                     imageVector = routeIcon,
-                    contentDescription = "Audio output and options",
+                    contentDescription = "Audio pipeline",
                     tint = if (audioOutputState.category == com.example.player.AudioOutputCategory.PHONE) {
                         palette.onSurfaceMuted
                     } else {

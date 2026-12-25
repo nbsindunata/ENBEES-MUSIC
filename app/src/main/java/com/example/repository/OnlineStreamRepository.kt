@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.data.local.TrackEntity
 import com.example.data.online.FailureDiagnosis
+import com.example.data.online.IdentityAiJudge
+import com.example.data.online.IdentityCandidate
 import com.example.data.online.SmartShuffleAiService
 import com.example.data.online.YouTubeAuthHelper
 import com.example.data.online.YouTubeResolutionStrategy
@@ -187,6 +189,7 @@ class OnlineStreamRepository(
     private val youTubeWebViewExtractor: YouTubeWebViewExtractor? = context?.let { YouTubeWebViewExtractor(it) },
     val selfHealingEngine: YouTubeSelfHealingEngine = YouTubeSelfHealingEngine(),
     val smartShuffleAiService: SmartShuffleAiService = SmartShuffleAiService(),
+    private val identityAiJudge: IdentityAiJudge = IdentityAiJudge(),
     newPipeHttpClient: OkHttpClient = SharedYouTubeHttpClient.instance,
     private val cookieProvider: ((String) -> String?)? = null,
     private val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
@@ -1235,7 +1238,7 @@ class OnlineStreamRepository(
                             // tap opens with official title/artwork, not
                             // a thumbnail that swaps mid-player.
                             val reviseJob = async {
-                                withTimeoutOrNull(4_000L) { reviseOnlineTrackIdentity(track) }
+                                withTimeoutOrNull(7_000L) { reviseOnlineTrackIdentity(track) }
                             }
                             if (getValidCachedStreamUrl(track.stableId) == null) {
                                 withTimeoutOrNull(6_000L) { resolveSingleTrack(track) }
@@ -2514,14 +2517,33 @@ class OnlineStreamRepository(
             val junkMarkers = listOf(
                 "viral", "tiktok", "tik tok", "fyp", "terjemahan", "lirik",
                 "lyrics", "official audio", "official video", "official music",
-                "full song", "sped up", "spedup", "slowed", "nightcore"
+                "full song", "sped up", "spedup", "slowed", "nightcore",
+                // Descriptor junk fan uploads hide behind, e.g.
+                // title "Libianca | late night vibes", artist "People".
+                "late night", "vibes", "chill", "aesthetic", "playlist",
+                "nonstop", "best song", "sad song", "top hits",
+                "status wa", "story wa", "1 hour", "hour loop"
             )
             val hasJunk = junkMarkers.any { it in lowerTitle }
+            // Structural suspicion: "Some Name | descriptor" while the
+            // artist field holds a short phrase that is not that name —
+            // classic swapped identity even without junk words. This
+            // only opens the catalog check; revision still needs the
+            // catalog evidence below.
+            val artistFieldTokens = tokenizeForMatch(rawArtist)
+            val titleSegments = rawTitle.split('|', '~', '•')
+                .map { it.trim() }.filter { it.isNotBlank() }
+            val firstSegmentTokens = titleSegments.firstOrNull()
+                ?.let { tokenizeForMatch(it) }.orEmpty()
+            val structuralSuspicion = titleSegments.size > 1 &&
+                firstSegmentTokens.isNotEmpty() &&
+                !artistFieldTokens.containsAll(firstSegmentTokens) &&
+                artistFieldTokens.size <= 3
             val versionClaim = listOf(
                 "cover", "akustik", "acoustic", "live", "remix", "karaoke", "instrumental"
             ).any { it in lowerTitle }
             if (versionClaim && versionSuffix.isBlank()) return@withContext null
-            if (!hasJunk && !hasBrokenOnlineArtist(track)) return@withContext null
+            if (!hasJunk && !structuralSuspicion && !hasBrokenOnlineArtist(track)) return@withContext null
 
             val cacheKey = track.stableId
             synchronized(revisedIdentityCache) { loadDiskRevisionCacheLocked() }
@@ -2554,7 +2576,7 @@ class OnlineStreamRepository(
             val cleanedTitleNames = rawTitle
                 .replace(
                     Regex(
-                        "(?i)\\b(viral|tiktok|tik tok|fyp|terjemahan|lirik|lyrics|official|audio|video|music|full song|sped up|spedup|slowed|nightcore)\\b"
+                        "(?i)\\b(viral|tiktok|tik tok|fyp|terjemahan|lirik|lyrics|official|audio|video|music|full song|sped up|spedup|slowed|nightcore|late night|vibes|chill|aesthetic|playlist|nonstop|best song|sad song|top hits|status wa|story wa|1 hour|hour loop|mix)\\b"
                     ),
                     " "
                 )
@@ -2567,8 +2589,12 @@ class OnlineStreamRepository(
                 "$cleanedTitleNames $rawArtist"
             ).map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
 
-            var best: RevisedTrackIdentity? = null
-            var bestDiffSec = Double.MAX_VALUE
+            // Layer 2: every catalog candidate that passes the evidence
+            // gates is scored (duration distance + version-marker
+            // penalties). A clear winner is accepted deterministically;
+            // a close or distant pool goes to the AI judge (layer 3).
+            val scoredCandidates =
+                linkedMapOf<String, Triple<Double, RevisedTrackIdentity, IdentityCandidate>>()
             for (query in queries) {
                 currentCoroutineContext().ensureActive()
                 val url = "https://itunes.apple.com/search?term=${encode(query)}" +
@@ -2587,7 +2613,7 @@ class OnlineStreamRepository(
                     if (catTitleTokens.isEmpty() || catArtistTokens.isEmpty()) continue
 
                     val swapped = catTitleTokens == artistTokens
-                    val contained = hasJunk &&
+                    val contained = (hasJunk || structuralSuspicion) &&
                         titleTokens.containsAll(catTitleTokens) &&
                         titleTokens.containsAll(catArtistTokens)
                     if (!swapped && !contained) continue
@@ -2602,7 +2628,10 @@ class OnlineStreamRepository(
                     } else {
                         999.0
                     }
-                    val allowanceSec = if (versionSuffix.isBlank()) 15.0 else 60.0
+                    // Pool allowance is wider than the deterministic
+                    // acceptance bar (15s): distant candidates may still
+                    // be judged by AI, never auto-accepted.
+                    val allowanceSec = if (versionSuffix.isBlank()) 45.0 else 75.0
                     if (diffSec > allowanceSec &&
                         !(track.durationMs <= 0L && artistInTitle >= 0.99)
                     ) continue
@@ -2613,28 +2642,104 @@ class OnlineStreamRepository(
                         MetadataParser.normalize(aName) == MetadataParser.normalize(rawArtist)
                     ) continue
 
-                    if (diffSec < bestDiffSec) {
-                        val artwork = obj.optString("artworkUrl100").trim()
-                            .replace("100x100bb", "1200x1200bb")
-                            .replace("http://", "https://")
-                            .takeIf { it.startsWith("https://") }
-                        val collection = obj.optString("collectionName").trim()
-                        bestDiffSec = diffSec
-                        best = RevisedTrackIdentity(
-                            track = track.copy(
-                                title = bareTitle + versionSuffix,
-                                artist = aName,
-                                album = collection.ifBlank { track.album },
-                                genre = obj.optString("primaryGenreName").trim()
-                                    .ifBlank { track.genre },
-                                filePath = artwork ?: track.filePath
+                    // Version-marker consistency: a feat./remix/live
+                    // catalog version must not beat the plain original
+                    // on duration alone when the upload never mentions
+                    // that version (Libianca "People" 3:05 vs the
+                    // Becky G version 3:23 for a 3:17 upload).
+                    val lowerCatTitle = tName.lowercase()
+                    val lowerCatArtist = aName.lowercase()
+                    val featMarkers = listOf("feat.", "feat ", "ft.", "featuring")
+                    val featInCatalog = featMarkers.any {
+                        it in lowerCatTitle || it in lowerCatArtist
+                    }
+                    val featInUpload = featMarkers.any {
+                        it in lowerTitle || it in rawArtist.lowercase()
+                    }
+                    var penalty = 0.0
+                    if (featInCatalog && !featInUpload) penalty += 25.0
+                    for (marker in listOf(
+                        "remix", "live", "acoustic", "akustik", "cover",
+                        "karaoke", "instrumental", "piano version"
+                    )) {
+                        if (marker in lowerCatTitle && marker !in lowerTitle) {
+                            penalty += 25.0
+                        }
+                    }
+                    if (!swapped) penalty += 2.0
+                    if (artistInTitle < 0.99) penalty += (1.0 - artistInTitle) * 6.0
+                    val score = diffSec + penalty
+
+                    val artwork = obj.optString("artworkUrl100").trim()
+                        .replace("100x100bb", "1200x1200bb")
+                        .replace("http://", "https://")
+                        .takeIf { it.startsWith("https://") }
+                    val collection = obj.optString("collectionName").trim()
+                    val revisionTitle = if (featInCatalog && featInUpload) {
+                        tName
+                    } else {
+                        bareTitle + versionSuffix
+                    }
+                    val candidateKey = listOf(
+                        revisionTitle.lowercase(), aName.lowercase(),
+                        collection.lowercase()
+                    ).joinToString("|")
+                    val existing = scoredCandidates[candidateKey]
+                    if (existing == null || score < existing.first) {
+                        scoredCandidates[candidateKey] = Triple(
+                            score,
+                            RevisedTrackIdentity(
+                                track = track.copy(
+                                    title = revisionTitle,
+                                    artist = aName,
+                                    album = collection.ifBlank { track.album },
+                                    genre = obj.optString("primaryGenreName").trim()
+                                        .ifBlank { track.genre },
+                                    filePath = artwork ?: track.filePath
+                                ),
+                                year = obj.optString("releaseDate").take(4)
+                                    .toIntOrNull() ?: 0,
+                                trackNumber = obj.optInt("trackNumber", 0)
                             ),
-                            year = obj.optString("releaseDate").take(4).toIntOrNull() ?: 0,
-                            trackNumber = obj.optInt("trackNumber", 0)
+                            IdentityCandidate(
+                                title = tName,
+                                artist = aName,
+                                album = collection,
+                                durationSec = durMs / 1000L,
+                                genre = obj.optString("primaryGenreName").trim(),
+                                year = obj.optString("releaseDate").take(4)
+                                    .toIntOrNull() ?: 0
+                            )
                         )
                     }
                 }
-                if (best != null && bestDiffSec <= 3.0) break
+                if (scoredCandidates.values.any { it.first <= 3.0 }) break
+            }
+            val ranked = scoredCandidates.values.sortedBy { it.first }
+            var best: RevisedTrackIdentity? = null
+            if (ranked.isNotEmpty()) {
+                val top = ranked.first()
+                val second = ranked.getOrNull(1)
+                val deterministicWin = top.first <= 15.0 &&
+                    (second == null || second.first - top.first >= 8.0)
+                best = when {
+                    deterministicWin -> top.second
+                    ranked.size >= 2 -> {
+                        // Layer 3: AI judge picks among catalog
+                        // candidates only; on failure/unsure, a strong
+                        // top candidate still wins, a distant one does not.
+                        val pool = ranked.take(5)
+                        identityAiJudge.chooseCandidate(
+                            rawTitle = rawTitle,
+                            rawArtist = rawArtist,
+                            durationSec = track.durationMs / 1000L,
+                            candidates = pool.map { it.third }
+                        )?.let { pool[it].second }
+                            ?: top.second.takeIf { top.first <= 15.0 }
+                    }
+                    top.first <= 15.0 -> top.second
+                    else -> null
+                }
             }
             revisedIdentityCache[cacheKey] =
                 CachedRevision(System.currentTimeMillis(), best)

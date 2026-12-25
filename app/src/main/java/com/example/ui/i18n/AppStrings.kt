@@ -114,9 +114,9 @@ class AppStrings {
     var downloadCompleteFormat: String = "Saved to Music/Enbees Music: %s"
     var downloadFailedFormat: String = "Download failed: %s"
     // Playlists
-    var playlistsTitle: String = "Smart Playlists"
-    var playlistsSubtitle: String = "Automatically curated by Hi-Res format & listening time"
-    var customPlaylistsHeading: String = "Your Playlist Collection"
+    var playlistsTitle: String = "Playlists"
+    var playlistsSubtitle: String = "Smart and your own playlists, one place"
+    var customPlaylistsHeading: String = "My Playlists"
     var createAction: String = "Create"
     var noCustomPlaylistTitle: String = "No Custom Playlists Yet"
     var noCustomPlaylistDesc: String = "Tap Create to build your own mood playlist, or add any track via the three-dot menu."

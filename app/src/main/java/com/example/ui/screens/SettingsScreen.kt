@@ -1133,9 +1133,7 @@ fun SettingsScreen(
             val supportMaterial = materialForTheme(LocalAppThemeOption.current)
             Spacer(modifier = Modifier.height(6.dp))
             EnbeesSurfaceCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 cornerRadius = supportMaterial.cardRadius,
                 borderColor = accents.goldAccent.copy(alpha = 0.55f),
                 borderWidth = supportMaterial.borderWidth,

@@ -2,59 +2,104 @@
   "updatedAt": "2026-12-25",
   "note": "Sumber tunggal daftar fitur Enbees Music. Site mengambil file ini langsung dari repo aplikasi, jadi setiap upgrade fitur yang dicatat di sini otomatis tampil di site. Perbarui file ini dalam commit yang sama dengan fitur barunya.",
   "stats": [
-    { "value": "18", "label": "Tema" },
-    { "value": "8", "label": "Layout player" },
-    { "value": "8", "label": "Platform online" },
-    { "value": "6", "label": "Bahasa" }
+    {
+      "value": "18",
+      "label": "Tema"
+    },
+    {
+      "value": "8",
+      "label": "Layout player"
+    },
+    {
+      "value": "8",
+      "label": "Platform online"
+    },
+    {
+      "value": "6",
+      "label": "Bahasa"
+    }
   ],
   "features": [
     {
       "icon": "🎧",
       "title": "Audio Hi-Res & Koleksi Offline",
       "desc": "Putar koleksi lokalmu termasuk format lossless, dengan badge kualitas di setiap lagu.",
-      "points": ["FLAC, WAV, dan format Hi-Res lain", "Pustaka terkelompok per Lagu, Hi-Res, Album, Artis, Genre, dan Folder — lengkap dengan artwork asli", "Artwork yang hilang dicarikan otomatis dari katalog resmi"]
+      "points": [
+        "FLAC, WAV, dan format Hi-Res lain",
+        "Pustaka terkelompok per Lagu, Hi-Res, Album, Artis, Genre, dan Folder — lengkap dengan artwork asli",
+        "Artwork yang hilang dicarikan otomatis dari katalog resmi"
+      ]
     },
     {
       "icon": "🔌",
       "title": "Jalur Audio Serius",
       "desc": "Untuk yang ingin sinyal sebersih mungkin sampai ke telinga.",
-      "points": ["Dukungan USB DAC dengan jalur bit-perfect", "Info pipeline audio yang sedang aktif", "Equalizer lengkap, preset yang bisa dibuat sendiri, surround & spatial tuning"]
+      "points": [
+        "Dukungan USB DAC dengan jalur bit-perfect",
+        "Info pipeline audio yang sedang aktif",
+        "Equalizer lengkap, preset yang bisa dibuat sendiri, surround & spatial tuning"
+      ]
     },
     {
       "icon": "🌐",
       "title": "Streaming & Pencarian Lagu Ori",
       "desc": "Cari lagu spesifik dan yang tampil hanya versi originalnya — satu salinan kualitas terbaik per platform, tinggal pilih mau putar dari mana.",
-      "points": ["Judul, artis, album, dan artwork resmi ditempel otomatis, termasuk upload dengan metadata tertukar", "Lagu Unggulan disiapkan di latar, sekali klik langsung bunyi", "Cover dari penyanyi lain tidak pernah disamarkan jadi versi asli"]
+      "points": [
+        "Judul, artis, album, dan artwork resmi ditempel otomatis, termasuk upload dengan metadata tertukar",
+        "Lagu Unggulan disiapkan di latar, sekali klik langsung bunyi",
+        "Cover dari penyanyi lain tidak pernah disamarkan jadi versi asli",
+        "Pengenalan lagu tiga lapis: pola metadata mencurigakan memicu cek katalog resmi, dan AI hanya memilih kandidat katalog saat hasilnya ambigu"
+      ]
     },
     {
       "icon": "✨",
       "title": "Antrean Cerdas Seggenre",
       "desc": "Satu lagu diputar, antrean panjang lagu-lagu segenre dari artis seangkatan langsung terisi di belakangnya.",
-      "points": ["Rekomendasi online murni, tidak dicampur koleksi lokalmu", "Genre, bahasa, dan era dijaga tetap sejalur", "Tombol Next selalu punya lagu berikutnya, tanpa menunggu"]
+      "points": [
+        "Rekomendasi online murni, tidak dicampur koleksi lokalmu",
+        "Genre, bahasa, dan era dijaga tetap sejalur",
+        "Tombol Next selalu punya lagu berikutnya, tanpa menunggu"
+      ]
     },
     {
       "icon": "🎤",
       "title": "Lirik Tersinkronisasi",
       "desc": "Lirik mengikuti jalannya lagu baris demi baris, dengan tampilan karaoke dan poster.",
-      "points": ["Pencocokan ketat judul/artis/durasi — lebih baik menunggu daripada menampilkan lirik lagu lain", "Durasi versi lagu berbeda? Timing lirik diskalakan otomatis agar tetap sinkron", "Jeda vokal menampilkan baris berikutnya dengan redup, tanpa titik-titik mengganggu"]
+      "points": [
+        "Pencocokan ketat judul/artis/durasi — lebih baik menunggu daripada menampilkan lirik lagu lain",
+        "Durasi versi lagu berbeda? Timing lirik diskalakan otomatis agar tetap sinkron",
+        "Jeda vokal menampilkan baris berikutnya dengan redup, tanpa titik-titik mengganggu"
+      ]
     },
     {
       "icon": "⬇️",
       "title": "Download dengan Metadata Rapi",
       "desc": "Lagu online yang diunduh sudah dibenahi identitasnya sebelum masuk koleksimu.",
-      "points": ["Nama file memakai judul dan artis yang benar", "Judul, artis, album, genre, tahun, dan cover tertanam langsung di file MP3/M4A/FLAC/OGG", "File tetap rapi walau dipindah ke pemutar lain"]
+      "points": [
+        "Nama file memakai judul dan artis yang benar",
+        "Judul, artis, album, genre, tahun, dan cover tertanam langsung di file MP3/M4A/FLAC/OGG",
+        "File tetap rapi walau dipindah ke pemutar lain"
+      ]
     },
     {
       "icon": "📀",
       "title": "Tampilan yang Hidup",
       "desc": "Identitas coklat-emas Enbees dengan motto Setiap Bit Adalah Janji.",
-      "points": ["18 tema, dari Enbees Signature sampai Naskah Kerajaan", "8 layout player: Signature, Turntable Vinyl, Poster, Retro Cassette, dan lainnya", "Kartu kategori dan genre bergaya siluet spotlight mengikuti warna tema"]
+      "points": [
+        "18 tema, dari Enbees Signature sampai Naskah Kerajaan",
+        "8 layout player: Signature, Turntable Vinyl, Poster, Retro Cassette, dan lainnya",
+        "Kartu kategori dan genre bergaya siluet spotlight mengikuti warna tema"
+      ]
     },
     {
       "icon": "🗂️",
       "title": "Playlist & Kebiasaan Dengar",
       "desc": "Daftar putar dengan sampul mosaik artwork, statistik Insights, sleep timer, dan kontrol lengkap dari notifikasi serta layar kunci.",
-      "points": ["Playlist cerdas dan buatan sendiri", "Update aplikasi langsung dari dalam Pengaturan", "Antarmuka 6 bahasa"]
+      "points": [
+        "Playlist cerdas dan buatan sendiri",
+        "Update aplikasi langsung dari dalam Pengaturan",
+        "Antarmuka 6 bahasa"
+      ]
     }
   ]
 }

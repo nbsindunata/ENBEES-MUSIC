@@ -1249,6 +1249,7 @@ fun FullPosterPlayerLayout(
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLayoutPicker: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
     onSwapLyrics: (() -> Unit)? = null,
     lyricsStyle: LyricsStyle = LyricsStyle.MOTION
 ) {
@@ -1819,21 +1820,23 @@ fun FullPosterPlayerLayout(
                     verticalArrangement = Arrangement.SpaceEvenly,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // 1. Swap primary–secondary lyrics / lyrics mode
+                    // 1. Loop / repeat mode. Lyrics already has its own
+                    // button in the bottom deck, so the rail top is the
+                    // repeat toggle instead of a second lyrics button.
                     PosterRailGlassButton(
-                        icon = if (hasSecondaryLyrics) Icons.Outlined.SwapVert else EnbeesIcons.Lyrics,
-                        contentDescription = if (hasSecondaryLyrics) "Swap primary and secondary lyrics" else "Open lyrics",
-                        tint = if (effectiveSwap && hasSecondaryLyrics) Color.White else Color.White.copy(alpha = 0.90f),
-                        onClick = {
-                            if (onSwapLyrics != null && hasSecondaryLyrics) {
-                                onSwapLyrics()
-                            } else if (hasSecondaryLyrics) {
-                                localSwapSecondary = !localSwapSecondary
-                            } else {
-                                onOpenLyrics()
-                            }
+                        icon = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                            EnbeesIcons.RepeatOne
+                        } else {
+                            EnbeesIcons.Repeat
                         },
-                        modifier = Modifier.testTag("poster_swap_lyrics_button")
+                        contentDescription = "Repeat mode",
+                        tint = if (playbackState.repeatMode != PlaybackRepeatMode.OFF) {
+                            Color(0xFFFFD54F)
+                        } else {
+                            Color.White.copy(alpha = 0.90f)
+                        },
+                        onClick = onCycleRepeat,
+                        modifier = Modifier.testTag("poster_repeat_button")
                     )
                     // 2. Overflow menu (...)
                     PosterRailGlassButton(
@@ -2012,14 +2015,14 @@ fun FullPosterPlayerLayout(
                     }
 
                     IconButton(
-                        onClick = onOpenOutputOptions,
+                        onClick = onOpenPipeline,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("now_playing_output_button")
                     ) {
                         Icon(
                             imageVector = routeIcon,
-                            contentDescription = "Audio output and options",
+                            contentDescription = "Audio pipeline",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )

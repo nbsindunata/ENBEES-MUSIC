@@ -1752,7 +1752,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             // to Say Goodbye") is revised against the
                             // catalog first, so the player, queue and
                             // lyrics all work on the real song identity.
-                            val revision = withTimeoutOrNull(3500L) {
+                            val revision = withTimeoutOrNull(6500L) {
                                 onlineStreamRepository.reviseOnlineTrackIdentity(track)
                             }
                             val enrichment = if (revision == null) {

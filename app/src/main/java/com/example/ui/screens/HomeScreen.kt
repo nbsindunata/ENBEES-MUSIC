@@ -1485,17 +1485,19 @@ private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) 
                 StrokeCap.Round
             )
         }
-        "metal" in g -> {
-            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
-                silhouetteGuitar(cx - 16f * u, cy + 8f * u, u * 0.8f, ink, soft)
-            }
-            silhouetteLightning(cx + 52f * u, cy - 6f * u, u * 0.92f, soft)
-        }
+        // Hard rock first: "Hard Rock Heavy Metal" must not collapse
+        // into the plain Heavy Metal motif.
         "hard rock" in g || "hardrock" in g -> {
             withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
                 silhouetteGuitar(cx, cy + 6f * u, u * 0.9f, ink, soft)
             }
             silhouetteStar(cx - 56f * u, cy - 44f * u, u * 0.8f, soft)
+        }
+        "metal" in g -> {
+            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
+                silhouetteGuitar(cx - 16f * u, cy + 8f * u, u * 0.8f, ink, soft)
+            }
+            silhouetteLightning(cx + 52f * u, cy - 6f * u, u * 0.92f, soft)
         }
         "punk" in g -> {
             silhouetteGuitar(cx - 14f * u, cy + 8f * u, u * 0.8f, ink, soft)
