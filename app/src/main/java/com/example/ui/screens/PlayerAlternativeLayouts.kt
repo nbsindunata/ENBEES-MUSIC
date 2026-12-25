@@ -2469,6 +2469,20 @@ fun SpeakerConePlayerLayout(
         onDispose { spectrumTap.release() }
     }
     val pulse = 1f + 0.032f * excursion
+    val speakerContext = LocalContext.current
+    var subwooferBitmap by remember {
+        mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    }
+    LaunchedEffect(Unit) {
+        subwooferBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val b64 = speakerContext.assets.open("subwoofer.b64")
+                    .bufferedReader().use { it.readText() }
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -2488,159 +2502,38 @@ fun SpeakerConePlayerLayout(
                         .clickable(onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val c = center
-                        val r = size.minDimension / 2f
-                        // Outer mounting rim: charcoal metal with bevel rings
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.82f to Color(0xFF22252B),
-                                    0.93f to Color(0xFF33373F),
-                                    0.985f to Color(0xFF4A505B),
-                                    1f to Color(0xFF14161A)
-                                ),
-                                center = c, radius = r
-                            ),
-                            radius = r, center = c
+                    val subwoofer = subwooferBitmap
+                    if (subwoofer != null) {
+                        Image(
+                            bitmap = subwoofer,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize()
                         )
-                        drawCircle(
-                            Color.White.copy(alpha = 0.16f), radius = r * 0.985f,
-                            center = c, style = Stroke(2f)
-                        )
-                        drawCircle(
-                            Color.Black.copy(alpha = 0.55f), radius = r * 0.952f,
-                            center = c, style = Stroke(3f)
-                        )
-                        drawCircle(
-                            Color.White.copy(alpha = 0.07f), radius = r * 0.918f,
-                            center = c, style = Stroke(2f)
-                        )
-                        // Rubber surround: deep torus, lit from upper-left
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.74f to Color(0xFF26292F),
-                                    0.84f to Color(0xFF101216),
-                                    0.905f to Color(0xFF040506),
-                                    0.955f to Color(0xFF3D434D),
-                                    1f to Color(0xFF0A0B0D)
-                                ),
-                                center = Offset(c.x - r * 0.05f, c.y - r * 0.05f),
-                                radius = r * 0.915f
-                            ),
-                            radius = r * 0.915f, center = c
-                        )
-                        // Cone: fine concentric grooves over a shaded slope,
-                        // light pooling toward the lower-right like pressed paper
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0f to Color(0xFF3B3F47),
-                                    0.45f to Color(0xFF2B2E35),
-                                    0.78f to Color(0xFF1D2026),
-                                    1f to Color(0xFF101216)
-                                ),
-                                center = Offset(c.x + r * 0.10f, c.y + r * 0.13f),
-                                radius = r * 0.82f
-                            ),
-                            radius = r * 0.82f, center = c
-                        )
-                        var groove = 0
-                        while (groove < 46) {
-                            val gr = r * (0.325f + groove * 0.0108f)
-                            drawCircle(
-                                color = if (groove % 2 == 0)
-                                    Color.White.copy(alpha = 0.045f)
-                                else Color.Black.copy(alpha = 0.30f),
-                                radius = gr, center = c, style = Stroke(1.3f)
-                            )
-                            groove++
-                        }
-                        // Directional sheen sweeping the cone
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                0f to Color.Transparent,
-                                0.10f to Color.White.copy(alpha = 0.13f),
-                                0.24f to Color.Transparent,
-                                0.55f to Color.Transparent,
-                                0.68f to Color.White.copy(alpha = 0.07f),
-                                0.84f to Color.Transparent,
-                                1f to Color.Transparent,
-                                center = c
-                            ),
-                            startAngle = 0f, sweepAngle = 360f, useCenter = true
-                        )
-                        // Bass pressure ring breathing out of the dust cap
-                        if (excursion > 0.03f) {
+                    }
+                    // Bass pressure sheen over the surround, no shadow
+                    if (excursion > 0.03f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val c = center
+                            val r = size.minDimension / 2f
                             drawCircle(
                                 color = Color.White.copy(alpha = 0.10f * excursion),
-                                radius = r * (0.34f + 0.30f * excursion),
+                                radius = r * 0.86f, center = c,
+                                style = Stroke(width = 3f + 8f * excursion)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.07f * excursion),
+                                radius = r * (0.36f + 0.26f * excursion),
                                 center = c,
                                 style = Stroke(width = 2f + 5f * excursion)
                             )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.16f * excursion),
-                                radius = r * 0.885f, center = c,
-                                style = Stroke(width = 3f + 7f * excursion)
-                            )
                         }
-                        // Dust-cap seat: recessed ring the artwork sits in
-                        drawCircle(Color(0xFF0A0B0D), radius = r * 0.322f, center = c)
-                        drawCircle(
-                            Color.Black.copy(alpha = 0.8f), radius = r * 0.322f,
-                            center = c, style = Stroke(5f)
-                        )
-                        drawCircle(
-                            Color.White.copy(alpha = 0.14f), radius = r * 0.312f,
-                            center = c, style = Stroke(2f)
-                        )
-                        // Phillips rim screws + white index dot
-                        for (i in 0 until 6) {
-                            val a = Math.toRadians(-58.0 + i * 60.0)
-                            val pt = Offset(
-                                c.x + kotlin.math.cos(a).toFloat() * r * 0.938f,
-                                c.y + kotlin.math.sin(a).toFloat() * r * 0.938f
-                            )
-                            val sr = r * 0.021f
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    listOf(
-                                        Color(0xFFD7DBE2), Color(0xFF7C828D),
-                                        Color(0xFF2E3239)
-                                    ),
-                                    center = Offset(pt.x - sr * 0.35f, pt.y - sr * 0.35f),
-                                    radius = sr * 1.15f
-                                ),
-                                radius = sr, center = pt
-                            )
-                            drawLine(
-                                Color(0xFF17191D),
-                                Offset(pt.x - sr * 0.62f, pt.y),
-                                Offset(pt.x + sr * 0.62f, pt.y),
-                                strokeWidth = sr * 0.34f, cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                Color(0xFF17191D),
-                                Offset(pt.x, pt.y - sr * 0.62f),
-                                Offset(pt.x, pt.y + sr * 0.62f),
-                                strokeWidth = sr * 0.34f, cap = StrokeCap.Round
-                            )
-                        }
-                        val dotA = Math.toRadians(-84.0)
-                        drawCircle(
-                            Color(0xFFE8E4DA), radius = r * 0.016f,
-                            center = Offset(
-                                c.x + kotlin.math.cos(dotA).toFloat() * r * 0.938f,
-                                c.y + kotlin.math.sin(dotA).toFloat() * r * 0.938f
-                            )
-                        )
                     }
                     HighResTrackArtwork(
                         track = track,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .fillMaxSize(0.302f)
+                            .fillMaxSize(0.328f)
                             .graphicsLayer {
                                 val capScale = 1f + 0.045f * excursion
                                 scaleX = capScale
@@ -3227,18 +3120,18 @@ fun GununganPlayerLayout(
                 BoxWithConstraints(contentAlignment = Alignment.Center) {
                     val gunW = minOf(maxWidth * 0.72f, 272.dp)
                     val gunH = gunW * 1.526f
-                    // Backlight: blurred artwork colour spilling from
-                    // behind the kayon, breathing with the sway. This is
-                    // the lamp behind the leather screen.
+                    // Backlight like a kelir screen: warm lamp glow
+                    // feathering out behind the kayon, tinted by the
+                    // blurred artwork colour — no hard oval edge.
                     Box(
                         modifier = Modifier
-                            .size(gunW * 1.55f, gunH * 1.12f)
+                            .size(gunW * 1.85f, gunH * 1.18f)
                             .graphicsLayer {
-                                alpha = 0.55f + 0.30f * glowPulse
-                                translationX = -swayDeg * 2.2f
+                                alpha = 0.34f + 0.20f * glowPulse
+                                translationX = -swayDeg * 2.4f
                             }
                             .clip(CircleShape)
-                            .blur(64.dp)
+                            .blur(92.dp)
                     ) {
                         HighResTrackArtwork(
                             track = track,
@@ -3246,21 +3139,39 @@ fun GununganPlayerLayout(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(gunW * 1.30f, gunH * 1.04f)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        palette.accentGlow.copy(
-                                            alpha = 0.30f + 0.18f * glowPulse
-                                        ),
-                                        Color.Transparent
-                                    )
+                    Canvas(
+                        modifier = Modifier.size(gunW * 1.95f, gunH * 1.22f)
+                    ) {
+                        val c = Offset(size.width / 2f, size.height * 0.46f)
+                        val glowR = size.width * 0.52f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0f to Color(0xFFFFE9C4).copy(
+                                        alpha = 0.50f + 0.22f * glowPulse
+                                    ),
+                                    0.38f to palette.accentGlow.copy(
+                                        alpha = 0.34f + 0.16f * glowPulse
+                                    ),
+                                    0.68f to palette.accentGlow.copy(alpha = 0.13f),
+                                    1f to Color.Transparent
                                 ),
-                                CircleShape
+                                center = c, radius = glowR
+                            ),
+                            radius = glowR, center = c
+                        )
+                        // Dark kelir valance scallops along the top edge
+                        val scallopR = size.width * 0.055f
+                        var sx = scallopR * 0.4f
+                        while (sx < size.width) {
+                            drawCircle(
+                                Color.Black.copy(alpha = 0.38f),
+                                radius = scallopR,
+                                center = Offset(sx, -scallopR * 0.55f)
                             )
-                    )
+                            sx += scallopR * 1.55f
+                        }
+                    }
                     // Ground shadow stays planted while the kayon waves
                     Box(
                         modifier = Modifier
@@ -3331,7 +3242,7 @@ fun GununganPlayerLayout(
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
-                                            palette.accentGlow.copy(alpha = 0.20f),
+                                            Color(0xFFFFB45C).copy(alpha = 0.34f),
                                             Color.Transparent
                                         )
                                     )
@@ -3346,10 +3257,7 @@ fun GununganPlayerLayout(
                                 .offset(x = gunW * 0.3285f, y = gunH * 0.4325f)
                                 .size(gunW * 0.343f, gunH * 0.225f)
                                 .clip(CircleShape)
-                                .border(
-                                    2.dp, palette.accentGlow.copy(alpha = 0.95f),
-                                    CircleShape
-                                )
+                                .border(3.dp, Color(0xFFE3B45C), CircleShape)
                         )
                     }
                 }

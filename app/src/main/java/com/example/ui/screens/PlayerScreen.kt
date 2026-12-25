@@ -279,7 +279,9 @@ fun PlayerScreen(
         // Blurred artwork colour spreading to the edges, in every theme
         // and layout (Poster already is the artwork full-bleed). The
         // palette gradient stays underneath; a scrim keeps text readable.
-        if (selectedLayout != PlayerLayoutStyle.FULL_POSTER || showLyricsMode) {
+        if ((selectedLayout != PlayerLayoutStyle.FULL_POSTER &&
+                selectedLayout != PlayerLayoutStyle.SPEAKER_CONE) || showLyricsMode
+        ) {
             val darkAtmosphere = palette.bottomBg.luminance() < 0.45f
             AlbumArtImage(
                 track = track,
