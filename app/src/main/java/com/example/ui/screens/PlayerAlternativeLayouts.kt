@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -801,6 +802,7 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
 
     private val lock = Any()
     private var spectrum = FloatArray(binCount)
+    private var waveformData = FloatArray(0)
     private var visualizer: Visualizer? = null
     private var attachedSessionId: Int = -1
 
@@ -817,10 +819,22 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
             releaseLocked()
             runCatching {
                 val viz = Visualizer(audioSessionId).apply {
-                    captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(128)
+                    captureSize = Visualizer.getCaptureSizeRange()[1].coerceIn(256, 1024)
                     setDataCaptureListener(
                         object : Visualizer.OnDataCaptureListener {
-                            override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
+                            override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+                                if (!observing || waveform == null || waveform.isEmpty()) return
+                                val out = FloatArray(waveform.size)
+                                var peak = 0f
+                                for (i in waveform.indices) {
+                                    val vNorm = ((waveform[i].toInt() and 0xFF) - 128) / 128f
+                                    out[i] = vNorm
+                                    val a = kotlin.math.abs(vNorm)
+                                    if (a > peak) peak = a
+                                }
+                                waveformData = out
+                                if (peak > 0.03f) audible = true
+                            }
                             override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
                                 if (!observing || fft == null || fft.size < 4) return
                                 val out = FloatArray(binCount)
@@ -837,7 +851,7 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
                             }
                         },
                         (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000),
-                        false,
+                        true,
                         true
                     )
                     enabled = true
@@ -851,6 +865,14 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
     fun read(): FloatArray {
         if (!observing) return FloatArray(binCount)
         return spectrum.copyOf()
+    }
+
+    /** Real PCM waveform of the mono mix (L+R summed by Android's
+     *  Visualizer; it cannot separate stereo channels). Empty when the
+     *  tap cannot hear (e.g. USB bit-perfect bypass). */
+    fun readWaveform(): FloatArray {
+        if (!observing) return FloatArray(0)
+        return waveformData.copyOf()
     }
 
     fun readBass(): Float {
@@ -892,6 +914,7 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
         attachedSessionId = -1
         audible = false
         spectrum = FloatArray(binCount)
+        waveformData = FloatArray(0)
     }
 }
 
@@ -2485,6 +2508,8 @@ fun SpeakerConePlayerLayout(
         }
     }
 
+    var rimSeeking by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2500,7 +2525,68 @@ fun SpeakerConePlayerLayout(
                         .requiredSize(diameter)
                         .offset(x = centerX - diameter / 2, y = centerY - diameter / 2)
                         .graphicsLayer { scaleX = pulse; scaleY = pulse }
-                        .clickable(onClick = onTogglePlayPause),
+                        .pointerInput(durationMs) {
+                            // Rim seek system (from the reference video):
+                            // the progress arc runs along the right rim
+                            // semicircle, top = start, bottom = end, and
+                            // the dot can be dragged around the rim to
+                            // scrub. Tapping the cone/artwork still
+                            // toggles play/pause.
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val c = Offset(size.width / 2f, size.height / 2f)
+                                fun fractionAt(pos: Offset): Float {
+                                    val ang = Math.toDegrees(
+                                        atan2(
+                                            (pos.y - c.y).toDouble(),
+                                            (pos.x - c.x).toDouble()
+                                        )
+                                    ).toFloat()
+                                    return ((ang + 90f) / 180f).coerceIn(0f, 1f)
+                                }
+                                val radial = hypot(
+                                    down.position.x - c.x, down.position.y - c.y
+                                ) / (size.width / 2f)
+                                if (radial > 0.76f) {
+                                    rimSeeking = true
+                                    down.consume()
+                                    onSeekDrag(fractionAt(down.position))
+                                    var up = false
+                                    while (!up) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes
+                                            .firstOrNull { it.id == down.id } ?: break
+                                        if (change.pressed) {
+                                            onSeekDrag(fractionAt(change.position))
+                                            change.consume()
+                                        } else {
+                                            up = true
+                                            change.consume()
+                                        }
+                                    }
+                                    rimSeeking = false
+                                    onSeekFinish()
+                                } else {
+                                    var moved = false
+                                    var up = false
+                                    while (!up) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes
+                                            .firstOrNull { it.id == down.id } ?: break
+                                        if (change.pressed) {
+                                            if (hypot(
+                                                    change.position.x - down.position.x,
+                                                    change.position.y - down.position.y
+                                                ) > 28f
+                                            ) moved = true
+                                        } else {
+                                            up = true
+                                        }
+                                    }
+                                    if (!moved) onTogglePlayPause()
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     val subwoofer = subwooferBitmap
@@ -2542,6 +2628,70 @@ fun SpeakerConePlayerLayout(
                             }
                             .clip(CircleShape)
                     )
+                    // Progress arc along the right rim semicircle with
+                    // a draggable dot (seek), like the reference.
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = center
+                        val arcR = size.minDimension / 2f * 0.935f
+                        val arcTopLeft = Offset(c.x - arcR, c.y - arcR)
+                        val arcSize = Size(arcR * 2f, arcR * 2f)
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.16f),
+                            startAngle = -90f, sweepAngle = 180f,
+                            useCenter = false, topLeft = arcTopLeft, size = arcSize,
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.95f),
+                            startAngle = -90f,
+                            sweepAngle = 180f * seekSliderValue.coerceIn(0f, 1f),
+                            useCenter = false, topLeft = arcTopLeft, size = arcSize,
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        val dotAng = (-90f + 180f *
+                            seekSliderValue.coerceIn(0f, 1f)) * (PI / 180.0)
+                        val dotCenter = Offset(
+                            c.x + (kotlin.math.cos(dotAng) * arcR).toFloat(),
+                            c.y + (kotlin.math.sin(dotAng) * arcR).toFloat()
+                        )
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            radius = if (rimSeeking) 10.dp.toPx() else 7.5.dp.toPx(),
+                            center = dotCenter
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = if (rimSeeking) 8.5.dp.toPx() else 6.dp.toPx(),
+                            center = dotCenter
+                        )
+                    }
+                    if (rimSeeking) {
+                        val dotAng = (-90f + 180f *
+                            seekSliderValue.coerceIn(0f, 1f)) * (PI / 180.0)
+                        val arcRDp = diameter / 2f * 0.935f
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset(
+                                    x = diameter / 2f +
+                                        (kotlin.math.cos(dotAng) *
+                                            arcRDp.value).toFloat().dp - 40.dp,
+                                    y = diameter / 2f +
+                                        (kotlin.math.sin(dotAng) *
+                                            arcRDp.value).toFloat().dp + 16.dp
+                                )
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.78f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${formatDurationClock(positionMs)} / " +
+                                    formatDurationClock(durationMs),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
             }
 
@@ -3077,14 +3227,17 @@ fun GununganPlayerLayout(
     val glowPulse = swayAmplitude * (0.5f + 0.5f * sin(swayClock * 3.491f))
     val gununganContext = LocalContext.current
     var kayonBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var kelirBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(Unit) {
-        kayonBitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val b64 = gununganContext.assets.open("gunungan_kayon.b64")
+        withContext(Dispatchers.IO) {
+            fun loadAsset(name: String) = runCatching {
+                val b64 = gununganContext.assets.open(name)
                     .bufferedReader().use { it.readText() }
                 val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }.getOrNull()
+            kayonBitmap = loadAsset("gunungan_kayon.b64")
+            kelirBitmap = loadAsset("kelir_circle.b64")
         }
     }
     Column(
@@ -3121,18 +3274,20 @@ fun GununganPlayerLayout(
                 BoxWithConstraints(contentAlignment = Alignment.Center) {
                     val gunW = minOf(maxWidth * 0.72f, 272.dp)
                     val gunH = gunW * 1.526f
-                    // Backlight like a kelir screen: warm lamp glow
-                    // feathering out behind the kayon, tinted by the
-                    // blurred artwork colour — no hard oval edge.
+                    // Background frame: the kelir screen photo made
+                    // circular (scalloped valance, lamp glow, earth
+                    // floor, wayang silhouettes at the sides), with a
+                    // faint blurred-artwork halo spilling past its edge.
+                    val kelirD = minOf(gunH * 0.98f, maxWidth * 1.16f)
                     Box(
                         modifier = Modifier
-                            .requiredSize(gunW * 1.85f, gunH * 1.18f)
+                            .requiredSize(kelirD * 1.14f)
                             .graphicsLayer {
-                                alpha = 0.34f + 0.20f * glowPulse
+                                alpha = 0.30f + 0.18f * glowPulse
                                 translationX = -swayDeg * 2.4f
                             }
                             .clip(CircleShape)
-                            .blur(92.dp)
+                            .blur(72.dp)
                     ) {
                         HighResTrackArtwork(
                             track = track,
@@ -3140,38 +3295,21 @@ fun GununganPlayerLayout(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Canvas(
-                        modifier = Modifier.requiredSize(gunW * 1.95f, gunH * 1.22f)
-                    ) {
-                        val c = Offset(size.width / 2f, size.height * 0.46f)
-                        val glowR = size.width * 0.52f
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0f to Color(0xFFFFE9C4).copy(
-                                        alpha = 0.50f + 0.22f * glowPulse
-                                    ),
-                                    0.38f to palette.accentGlow.copy(
-                                        alpha = 0.34f + 0.16f * glowPulse
-                                    ),
-                                    0.68f to palette.accentGlow.copy(alpha = 0.13f),
-                                    1f to Color.Transparent
-                                ),
-                                center = c, radius = glowR
-                            ),
-                            radius = glowR, center = c
+                    val kelir = kelirBitmap
+                    if (kelir != null) {
+                        Image(
+                            bitmap = kelir,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .requiredSize(kelirD)
+                                .graphicsLayer {
+                                    translationX = -swayDeg * 1.6f
+                                    val breathe = 1f + 0.008f * glowPulse
+                                    scaleX = breathe
+                                    scaleY = breathe
+                                }
                         )
-                        // Dark kelir valance scallops along the top edge
-                        val scallopR = size.width * 0.055f
-                        var sx = scallopR * 0.4f
-                        while (sx < size.width) {
-                            drawCircle(
-                                Color.Black.copy(alpha = 0.38f),
-                                radius = scallopR,
-                                center = Offset(sx, -scallopR * 0.55f)
-                            )
-                            sx += scallopR * 1.55f
-                        }
                     }
                     // Ground shadow stays planted while the kayon waves
                     Box(
@@ -3207,58 +3345,51 @@ fun GununganPlayerLayout(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        // Warm blurred artwork glowing inside the pendopo
-                        // doorway, like a lamp lit within the house.
-                        Box(
+                        // Track artwork set into the pendopo doorway of
+                        // the kayon (measured opening x .357-.621,
+                        // y .747-.910 of the asset), following the sway.
+                        HighResTrackArtwork(
+                            track = track,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset(x = gunW * 0.401f, y = gunH * 0.775f)
-                                .size(gunW * 0.199f, gunH * 0.114f)
+                                .offset(x = gunW * 0.354f, y = gunH * 0.744f)
+                                .size(gunW * 0.270f, gunH * 0.169f)
                                 .clip(
                                     RoundedCornerShape(
-                                        topStart = 13.dp, topEnd = 13.dp,
+                                        topStart = 18.dp, topEnd = 18.dp,
                                         bottomStart = 3.dp, bottomEnd = 3.dp
                                     )
                                 )
-                                .blur(14.dp)
-                                .graphicsLayer { alpha = 0.92f }
-                        ) {
-                            HighResTrackArtwork(
-                                track = track,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                                .border(
+                                    1.5.dp,
+                                    Color(0xFFE3B45C).copy(alpha = 0.85f),
+                                    RoundedCornerShape(
+                                        topStart = 18.dp, topEnd = 18.dp,
+                                        bottomStart = 3.dp, bottomEnd = 3.dp
+                                    )
+                                )
+                        )
+                        // Faint warm lamp wash over the doorway artwork
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset(x = gunW * 0.401f, y = gunH * 0.775f)
-                                .size(gunW * 0.199f, gunH * 0.114f)
+                                .offset(x = gunW * 0.354f, y = gunH * 0.744f)
+                                .size(gunW * 0.270f, gunH * 0.169f)
                                 .clip(
                                     RoundedCornerShape(
-                                        topStart = 13.dp, topEnd = 13.dp,
+                                        topStart = 18.dp, topEnd = 18.dp,
                                         bottomStart = 3.dp, bottomEnd = 3.dp
                                     )
                                 )
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
-                                            Color(0xFFFFB45C).copy(alpha = 0.34f),
+                                            Color(0xFFFFB45C).copy(alpha = 0.14f),
                                             Color.Transparent
                                         )
                                     )
                                 )
-                        )
-                        // Track artwork set into the circular medallion
-                        HighResTrackArtwork(
-                            track = track,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .offset(x = gunW * 0.3285f, y = gunH * 0.4325f)
-                                .size(gunW * 0.343f, gunH * 0.225f)
-                                .clip(CircleShape)
-                                .border(3.dp, Color(0xFFE3B45C), CircleShape)
                         )
                     }
                 }
@@ -3368,6 +3499,37 @@ fun OscilloscopePlayerLayout(
 ) {
     val beatTime = rememberBeatTime(playbackState.isPlaying, playbackState.isBuffering)
     val amplitude = if (playbackState.isPlaying && !playbackState.isBuffering) 1f else 0.14f
+    // Real waveform from the same read-only tap as Poster/Woofer.
+    // Android's Visualizer delivers the mono mix (L+R summed), so the
+    // trace is the true combined waveform — a stereo track's channels
+    // cannot be separated here. When the tap hears nothing (USB
+    // bit-perfect), a simulated trace keeps the lab alive, labelled SIM.
+    val scopeSessionId by AudioEngineBridge.audioSessionId.collectAsState()
+    val scopeTap = remember { PosterSpectrumTap(binCount = 24) }
+    val scopeBitPerfect = LocalPlayerBitPerfectActive.current
+    var liveWave by remember { mutableStateOf(FloatArray(0)) }
+    LaunchedEffect(
+        playbackState.isPlaying, playbackState.isBuffering,
+        scopeSessionId, scopeBitPerfect
+    ) {
+        scopeTap.active = playbackState.isPlaying &&
+            !playbackState.isBuffering && !scopeBitPerfect
+        scopeTap.uiForeground = true
+        if (scopeTap.observing) scopeTap.attachIfObserving(scopeSessionId)
+        else scopeTap.release()
+        while (true) {
+            androidx.compose.runtime.withFrameNanos {
+                liveWave = scopeTap.readWaveform()
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { scopeTap.release() } }
+    val livePeak = remember(liveWave) {
+        var pk = 0f
+        for (v in liveWave) { val a = kotlin.math.abs(v); if (a > pk) pk = a }
+        pk
+    }
+    val traceIsLive = liveWave.size > 16 && livePeak > 0.02f
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3417,7 +3579,11 @@ fun OscilloscopePlayerLayout(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (playbackState.isPlaying) "LIVE" else "HOLD",
+                                when {
+                                    !playbackState.isPlaying -> "HOLD"
+                                    traceIsLive -> "LIVE • MONO MIX"
+                                    else -> "SIM"
+                                },
                                 fontSize = 9.sp, fontFamily = FontFamily.Monospace,
                                 color = Color(0xFF9FD8AE).copy(alpha = 0.85f)
                             )
@@ -3466,21 +3632,56 @@ fun OscilloscopePlayerLayout(
                             }
                             return path
                         }
-                        drawPath(
-                            trace(1.9f, 0.55f),
-                            Color(0xFF4ADE80).copy(alpha = 0.28f),
-                            style = Stroke(2f, cap = StrokeCap.Round)
-                        )
-                        drawPath(
-                            trace(0f, 1f),
-                            palette.accentGlow.copy(alpha = 0.30f),
-                            style = Stroke(9f, cap = StrokeCap.Round)
-                        )
-                        drawPath(
-                            trace(0f, 1f),
-                            Color(0xFFFFD98A),
-                            style = Stroke(3f, cap = StrokeCap.Round)
-                        )
+                        if (traceIsLive) {
+                            // True waveform, peak-normalised with a floor
+                            // so quiet passages stay honest, not inflated.
+                            val gain = (0.92f / livePeak.coerceAtLeast(0.35f))
+                                .coerceAtMost(2.6f)
+                            fun wavePath(yOffset: Float): Path {
+                                val path = Path()
+                                val n = liveWave.size
+                                val steps = 220
+                                var smooth = 0f
+                                for (i in 0..steps) {
+                                    val fx = i / steps.toFloat()
+                                    val idx = (fx * (n - 1)).toInt()
+                                        .coerceIn(0, n - 1)
+                                    smooth += (liveWave[idx] - smooth) * 0.55f
+                                    val x = fx * size.width
+                                    val y = size.height / 2f + yOffset -
+                                        smooth * gain * size.height * 0.42f
+                                    if (i == 0) path.moveTo(x, y)
+                                    else path.lineTo(x, y)
+                                }
+                                return path
+                            }
+                            drawPath(
+                                wavePath(0f),
+                                palette.accentGlow.copy(alpha = 0.30f),
+                                style = Stroke(9f, cap = StrokeCap.Round)
+                            )
+                            drawPath(
+                                wavePath(0f),
+                                Color(0xFFFFD98A),
+                                style = Stroke(3f, cap = StrokeCap.Round)
+                            )
+                        } else {
+                            drawPath(
+                                trace(1.9f, 0.55f),
+                                Color(0xFF4ADE80).copy(alpha = 0.28f),
+                                style = Stroke(2f, cap = StrokeCap.Round)
+                            )
+                            drawPath(
+                                trace(0f, 1f),
+                                palette.accentGlow.copy(alpha = 0.30f),
+                                style = Stroke(9f, cap = StrokeCap.Round)
+                            )
+                            drawPath(
+                                trace(0f, 1f),
+                                Color(0xFFFFD98A),
+                                style = Stroke(3f, cap = StrokeCap.Round)
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
