@@ -14,6 +14,7 @@ data class AudioTechnicalSpecs(
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,
+    val genre: String? = null,
     val durationMs: Long = 0L,
     val formatLabel: String = "AUDIO",
     val sampleRateHz: Int = 44100,
@@ -43,6 +44,7 @@ object AudioInspector {
         var title: String? = null
         var artist: String? = null
         var album: String? = null
+        var genre: String? = null
         var durationMs = knownDurationMs
 
         // 1. Parse raw container header & embedded Vorbis/RIFF tags (FLAC / WAV)
@@ -56,6 +58,7 @@ object AudioInspector {
                         if (!parsed.title.isNullOrBlank()) title = parsed.title
                         if (!parsed.artist.isNullOrBlank()) artist = parsed.artist
                         if (!parsed.album.isNullOrBlank()) album = parsed.album
+                        if (!parsed.genre.isNullOrBlank()) genre = parsed.genre
                     }
                     "WAV" -> parseWavHeaderAndInfo(stream)?.let { parsed ->
                         if (parsed.sampleRateHz > 0) sampleRate = parsed.sampleRateHz
@@ -64,6 +67,7 @@ object AudioInspector {
                         if (!parsed.title.isNullOrBlank()) title = parsed.title
                         if (!parsed.artist.isNullOrBlank()) artist = parsed.artist
                         if (!parsed.album.isNullOrBlank()) album = parsed.album
+                        if (!parsed.genre.isNullOrBlank()) genre = parsed.genre
                     }
                 }
             }
@@ -124,7 +128,7 @@ object AudioInspector {
 
         // 3. MediaMetadataRetriever for ID3/MP4/Vorbis tags if still missing
         val needsRetriever = title.isNullOrBlank() || artist.isNullOrBlank() ||
-            album.isNullOrBlank() || durationMs <= 0L
+            album.isNullOrBlank() || genre.isNullOrBlank() || durationMs <= 0L
         if (needsRetriever) {
             val retriever = MediaMetadataRetriever()
             try {
@@ -142,6 +146,10 @@ object AudioInspector {
                     }
                     if (album.isNullOrBlank()) {
                         album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                            ?.cleanTag()
+                    }
+                    if (genre.isNullOrBlank()) {
+                        genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
                             ?.cleanTag()
                     }
                     if (durationMs <= 0L) {
@@ -185,6 +193,7 @@ object AudioInspector {
             title = title,
             artist = artist,
             album = album,
+            genre = genre,
             durationMs = durationMs,
             formatLabel = formatLabel,
             sampleRateHz = sampleRate,
@@ -243,7 +252,8 @@ object AudioInspector {
         val bitDepth: Int = 0,
         val title: String? = null,
         val artist: String? = null,
-        val album: String? = null
+        val album: String? = null,
+        val genre: String? = null
     )
 
     private fun readExact(stream: InputStream, size: Int): ByteArray? {
@@ -283,6 +293,7 @@ object AudioInspector {
         var title: String? = null
         var artist: String? = null
         var album: String? = null
+        var genre: String? = null
 
         var isLast = false
         var blocksVisited = 0
@@ -320,7 +331,8 @@ object AudioInspector {
                     title = tags["TITLE"] ?: title
                     artist = tags["ARTIST"] ?: tags["ALBUMARTIST"] ?: tags["PERFORMER"] ?: artist
                     album = tags["ALBUM"] ?: album
-                    if (artist != null && title != null && album != null) break
+                    genre = tags["GENRE"] ?: genre
+                    if (artist != null && title != null && album != null && genre != null) break
                 }
                 else -> {
                     skipExact(stream, length.toLong())
@@ -328,7 +340,7 @@ object AudioInspector {
             }
         }
 
-        return ContainerParsedInfo(sampleRate, channels, bitDepth, title, artist, album)
+        return ContainerParsedInfo(sampleRate, channels, bitDepth, title, artist, album, genre)
     }
 
     private fun parseVorbisCommentBlock(data: ByteArray): Map<String, String> {
@@ -373,6 +385,7 @@ object AudioInspector {
         var title: String? = null
         var artist: String? = null
         var album: String? = null
+        var genre: String? = null
 
         var offset = 12
         while (offset + 8 <= read) {
@@ -403,6 +416,7 @@ object AudioInspector {
                                 "INAM" -> title = text ?: title
                                 "IART" -> artist = text ?: artist
                                 "IPRD" -> album = text ?: album
+                                "IGNR" -> genre = text ?: genre
                             }
                         }
                         if (subSize <= 0) break
@@ -414,7 +428,7 @@ object AudioInspector {
             offset += 8 + chunkSize + (chunkSize and 1)
         }
         return if (sampleRate > 0 || artist != null || title != null) {
-            ContainerParsedInfo(sampleRate, channels.coerceAtLeast(1), bitDepth, title, artist, album)
+            ContainerParsedInfo(sampleRate, channels.coerceAtLeast(1), bitDepth, title, artist, album, genre)
         } else null
     }
 }

@@ -33,7 +33,8 @@ data class TrackEntity(
     val isImportedSaf: Boolean = false,
     val hasCustomTags: Boolean = false,
     val isRemovedByUser: Boolean = false,
-    val canonicalUri: String = ""
+    val canonicalUri: String = "",
+    val genre: String = ""
 ) {
     val stableId: String
         get() = canonicalUri.ifBlank { uriString }

@@ -55,9 +55,9 @@ enum class AppThemeOption(
 ) {
     ENBEES_SIGNATURE(
         isDark = true,
-        previewBg = Color(0xFF0B0908),
-        previewPrimary = Color(0xFFD4AF37),
-        previewSecondary = Color(0xFFF0D98C)
+        previewBg = Color(0xFF171210),
+        previewPrimary = Color(0xFFC08A52),
+        previewSecondary = Color(0xFF9A683C)
     ),
     ROYAL_MANUSCRIPT(
         isDark = false,
@@ -926,47 +926,50 @@ private val HoneyAmberSpec = ThemeSpec(
 
 
 private val EnbeesSignatureSpec = ThemeSpec(
+    // Burnt-wood palette chosen by the owner: tan / caramel / walnut /
+    // charcoal-brown / near-black. Deliberately less yellow than the
+    // old champagne gold.
     colorScheme = darkColorScheme(
-        primary = Color(0xFFD4AF37),
-        onPrimary = Color(0xFF201503),
-        primaryContainer = Color(0xFF3A2C10),
-        onPrimaryContainer = Color(0xFFF0D98C),
-        secondary = Color(0xFFB98A4A),
-        onSecondary = Color(0xFF241503),
-        secondaryContainer = Color(0xFF2E2114),
-        onSecondaryContainer = Color(0xFFE8D3A8),
-        tertiary = Color(0xFFE0A83C),
-        onTertiary = Color(0xFF2A1A02),
-        tertiaryContainer = Color(0xFF40300F),
-        onTertiaryContainer = Color(0xFFF5DE9E),
-        background = Color(0xFF0B0908),
-        onBackground = Color(0xFFF5EBDD),
-        surface = Color(0xFF171210),
-        onSurface = Color(0xFFF5EBDD),
-        surfaceVariant = Color(0xFF2A201A),
-        onSurfaceVariant = Color(0xFFC9B49A),
-        surfaceContainerLowest = Color(0xFF070505),
-        surfaceContainerLow = Color(0xFF120D0A),
-        surfaceContainer = Color(0xFF1D1611),
-        surfaceContainerHigh = Color(0xFF261C15),
-        surfaceContainerHighest = Color(0xFF31241A),
-        outline = Color(0xFF5A4630),
-        outlineVariant = Color(0xFF3A2C20),
+        primary = Color(0xFFC08A52),
+        onPrimary = Color(0xFF1D120A),
+        primaryContainer = Color(0xFF4B2D18),
+        onPrimaryContainer = Color(0xFFEBD3B3),
+        secondary = Color(0xFF9A683C),
+        onSecondary = Color(0xFF1D120A),
+        secondaryContainer = Color(0xFF33241A),
+        onSecondaryContainer = Color(0xFFDEC39E),
+        tertiary = Color(0xFFB57A45),
+        onTertiary = Color(0xFF1D120A),
+        tertiaryContainer = Color(0xFF3B2A1C),
+        onTertiaryContainer = Color(0xFFE8CFA8),
+        background = Color(0xFF171210),
+        onBackground = Color(0xFFF1E4D3),
+        surface = Color(0xFF1E1713),
+        onSurface = Color(0xFFF1E4D3),
+        surfaceVariant = Color(0xFF33261D),
+        onSurfaceVariant = Color(0xFFC4A98C),
+        surfaceContainerLowest = Color(0xFF100C0A),
+        surfaceContainerLow = Color(0xFF1B1411),
+        surfaceContainer = Color(0xFF241B16),
+        surfaceContainerHigh = Color(0xFF2E2119),
+        surfaceContainerHighest = Color(0xFF3B2A20),
+        outline = Color(0xFF6B4A33),
+        outlineVariant = Color(0xFF453122),
         error = Color(0xFFE5736B),
         errorContainer = Color(0xFF4A1E1A)
     ),
     accents = EnbeesAccents(
-        goldAccent = Color(0xFFD4AF37),
-        goldSoft = Color(0xFFF0D98C),
-        hiResGoldBg = Color(0xFF3A2C10),
-        hiResGoldText = Color(0xFFF0D98C),
-        cardBorder = Color(0xFF453322),
-        espressoDepth = Color(0xFF0B0908),
-        tributeBody = Color(0xFFEDE0CC),
-        bgGradientTop = Color(0xFF211710),
-        bgGradientMid = Color(0xFF120D0A),
-        bgGradientBottom = Color(0xFF070505),
-        bgAmbientGlow = Color(0xFFD4AF37)
+        goldAccent = Color(0xFFC08A52),
+        goldSoft = Color(0xFFD9B98C),
+        hiResGoldBg = Color(0xFF3A281A),
+        hiResGoldText = Color(0xFFEBD3B3),
+        cardBorder = Color(0xFF4E3826),
+        espressoDepth = Color(0xFF171210),
+        tributeBody = Color(0xFFE9DCC8),
+        bgGradientTop = Color(0xFF2A1B12),
+        bgGradientMid = Color(0xFF171210),
+        bgGradientBottom = Color(0xFF0E0B09),
+        bgAmbientGlow = Color(0xFF9A683C)
     )
 )
 

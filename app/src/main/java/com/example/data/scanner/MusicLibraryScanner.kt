@@ -57,6 +57,9 @@ class MusicLibraryScanner(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Audio.Media.RELATIVE_PATH)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.Audio.Media.GENRE)
+            }
         }.toTypedArray()
 
         val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
@@ -83,6 +86,9 @@ class MusicLibraryScanner(
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
+                val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
                 } else -1
 
                 while (cursor.moveToNext()) {
@@ -172,7 +178,11 @@ class MusicLibraryScanner(
                         lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
                         isImportedSaf = false,
                         hasCustomTags = existing?.hasCustomTags ?: false,
-                        isRemovedByUser = false
+                        isRemovedByUser = false,
+                        genre = (if (genreCol >= 0) cursor.getString(genreCol) else null)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: specs.genre?.takeIf { it.isNotBlank() }
+                            ?: existing?.genre.orEmpty()
                     )
                     val isBlacklisted = PublicBackupManager.isTrackBlacklisted(candidateTrack, deletedSongs)
                     discovered += candidateTrack.copy(

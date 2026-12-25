@@ -109,6 +109,7 @@ enum class LibraryFilterTab(val label: String) {
     HIRES("Hi-Res"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
+    GENRES("Genres"),
     FOLDERS("Folders")
 }
 
@@ -679,6 +680,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 it.artist.lowercase().contains(q) ||
                 it.album.lowercase().contains(q) ||
                 it.formatLabel.lowercase().contains(q) ||
+                it.genre.lowercase().contains(q) ||
                 it.folderName.lowercase().contains(q)
         }
     }.flowOn(Dispatchers.Default)

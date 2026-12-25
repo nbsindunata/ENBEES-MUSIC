@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -158,6 +159,7 @@ fun HomeScreen(
             when (group.first) {
                 LibraryFilterTab.ALBUMS -> tracks.filter { it.album == group.second }
                 LibraryFilterTab.ARTISTS -> tracks.filter { it.artist == group.second }
+                LibraryFilterTab.GENRES -> tracks.filter { normalizedGenreName(it.genre) == group.second }
                 LibraryFilterTab.FOLDERS -> tracks.filter { it.folderName == group.second }
                 else -> tracks
             }
@@ -170,7 +172,7 @@ fun HomeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -180,13 +182,13 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 EnbeesBrandLogo(
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(38.dp),
                     cornerRadius = 12.dp
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.appName,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = accents.goldSoft,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -256,7 +258,7 @@ fun HomeScreen(
             }
         }
 
-        EnbeesThemeOrnamentDivider(modifier = Modifier.padding(bottom = 8.dp))
+        EnbeesThemeOrnamentDivider(modifier = Modifier.padding(bottom = 6.dp))
 
         Row(
             modifier = Modifier
@@ -279,7 +281,7 @@ fun HomeScreen(
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 12.dp),
+                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
@@ -313,7 +315,7 @@ fun HomeScreen(
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 12.dp),
+                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
@@ -378,9 +380,9 @@ fun HomeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedTextField(
                 value = searchQuery,
@@ -427,7 +429,7 @@ fun HomeScreen(
 
             Surface(
                 modifier = Modifier
-                    .height(52.dp)
+                    .height(48.dp)
                     .clip(RoundedCornerShape(material.cardRadius))
                     .clickable(onClick = onImportAudioFiles)
                     .testTag("import_audio_button"),
@@ -455,193 +457,110 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(LibraryFilterTab.entries) { tab ->
-                    val selected = selectedTab == tab && activeGroupFilter == null
-                    val tabLabel = when (tab) {
-                        LibraryFilterTab.ALL -> strings.tabAll
-                        LibraryFilterTab.HIRES -> strings.tabHiRes
-                        LibraryFilterTab.ALBUMS -> strings.tabAlbums
-                        LibraryFilterTab.ARTISTS -> strings.tabArtists
-                        LibraryFilterTab.FOLDERS -> strings.tabFolders
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            activeGroupFilter = null
-                            onSelectTab(tab)
-                        },
-                        label = { Text(tabLabel) },
-                        shape = RoundedCornerShape(material.badgeRadius),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accents.goldAccent,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
-                    )
-                }
-
-                item {
-                    FilterChip(
-                        selected = prioritizeHiResSort,
-                        onClick = { onTogglePrioritizeHiRes(!prioritizeHiResSort) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = EnbeesIcons.HiRes,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text(strings.prioritizeHiRes) },
-                        shape = RoundedCornerShape(material.badgeRadius),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accents.hiResGoldBg,
-                            selectedLabelColor = accents.goldSoft,
-                            selectedLeadingIconColor = accents.goldAccent
-                        ),
-                        modifier = Modifier.testTag("prioritize_hires_chip")
-                    )
-                }
-            }
-
-            Box(modifier = Modifier.padding(end = 20.dp, start = 4.dp)) {
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(material.cardRadius))
-                        .clickable { sortMenuExpanded = true }
-                        .testTag("library_sort_button"),
-                    shape = RoundedCornerShape(material.cardRadius),
-                    color = accents.hiResGoldBg,
-                    border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = EnbeesIcons.SortLines,
-                            contentDescription = strings.sortLabel,
-                            tint = accents.goldAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.sortLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accents.goldSoft
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = sortMenuExpanded,
-                    onDismissRequest = { sortMenuExpanded = false }
-                ) {
-                    LibrarySortOption.entries.forEach { option ->
-                        val isSelected = option == sortOption
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = sortOptionLabel(option, strings),
-                                    color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            trailingIcon = {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = EnbeesIcons.CheckMark,
-                                        contentDescription = null,
-                                        tint = accents.goldAccent
-                                    )
-                                }
-                            },
-                            onClick = {
-                                sortMenuExpanded = false
-                                onSelectSortOption(option)
-                            },
-                            modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
-                        )
-                    }
-                }
-            }
-        }
-
-        if (tracks.isNotEmpty() && activeGroupFilter == null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            // Library stats strip: clean floating card, numbers carry the design.
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .testTag("library_stats_strip"),
-                shape = RoundedCornerShape(material.cardRadius),
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
-                border = BorderStroke(
-                    material.borderWidth,
-                    if (material.doubleBorder) accents.goldAccent.copy(alpha = 0.65f)
-                    else accents.cardBorder.copy(alpha = 0.7f)
+        if (tracks.isNotEmpty() && activeGroupFilter == null && searchQuery.isBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            if (selectedTab == LibraryFilterTab.ALL) {
+                // Category grid (ReChord-inspired grouping, Enbees styling):
+                // the library opens on Lagu/Hi-Res/Album/Artis/Genre/Folder
+                // cards instead of a tall stats strip + chip row, so the
+                // song list below starts higher and breathes.
+                val categories = listOf(
+                    Triple(EnbeesIcons.MusicNote, strings.libraryStatTracks, tracks.size) to LibraryFilterTab.ALL,
+                    Triple(EnbeesIcons.HiRes, strings.tabHiRes, hiResCount) to LibraryFilterTab.HIRES,
+                    Triple(EnbeesIcons.VinylDisc, strings.tabAlbums, tracks.map { it.album }.distinct().size) to LibraryFilterTab.ALBUMS,
+                    Triple(EnbeesIcons.Artist, strings.tabArtists, tracks.map { it.artist }.distinct().size) to LibraryFilterTab.ARTISTS,
+                    Triple(EnbeesIcons.Sparkles, "Genre", tracks.map { normalizedGenreName(it.genre) }.distinct().size) to LibraryFilterTab.GENRES,
+                    Triple(EnbeesIcons.Folder, strings.tabFolders, tracks.map { it.folderName }.distinct().size) to LibraryFilterTab.FOLDERS
                 )
-            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.chunked(3).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowItems.forEach { (info, tab) ->
+                                LibraryCategoryCard(
+                                    icon = info.first,
+                                    label = info.second,
+                                    count = info.third,
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "library_category_${tab.name.lowercase()}"
+                                ) {
+                                    activeGroupFilter = null
+                                    onSelectTab(tab)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        tracks.size.toString() to strings.libraryStatTracks,
-                        hiResCount.toString() to strings.libraryStatHiRes,
-                        tracks.count { it.isFavorite }.toString() to strings.libraryStatFavorites
-                    ).forEachIndexed { index, (value, label) ->
-                        if (index > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(36.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(pillRadius))
+                            .clickable {
+                                activeGroupFilter = null
+                                onSelectTab(LibraryFilterTab.ALL)
+                            }
+                            .testTag("library_back_to_categories"),
+                        shape = RoundedCornerShape(pillRadius),
+                        color = accents.hiResGoldBg,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Icon(
+                                imageVector = EnbeesIcons.ArrowBack,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = value,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                text = when (selectedTab) {
+                                    LibraryFilterTab.HIRES -> strings.tabHiRes
+                                    LibraryFilterTab.ALBUMS -> strings.tabAlbums
+                                    LibraryFilterTab.ARTISTS -> strings.tabArtists
+                                    LibraryFilterTab.GENRES -> "Genre"
+                                    LibraryFilterTab.FOLDERS -> strings.tabFolders
+                                    LibraryFilterTab.ALL -> strings.tabAll
+                                },
+                                style = MaterialTheme.typography.labelLarge,
                                 color = accents.goldSoft,
                                 maxLines = 1
                             )
-                            Text(
-                                text = label.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
                         }
                     }
+                    Text(
+                        text = "${tracks.size} ${strings.libraryStatTracks.lowercase()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
 
-            if (displayedTracks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+            if (displayedTracks.isNotEmpty() &&
+                selectedTab != LibraryFilterTab.ALBUMS &&
+                selectedTab != LibraryFilterTab.ARTISTS &&
+                selectedTab != LibraryFilterTab.GENRES &&
+                selectedTab != LibraryFilterTab.FOLDERS
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         modifier = Modifier
@@ -653,7 +572,7 @@ fun HomeScreen(
                         color = accents.goldAccent
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 11.dp),
+                            modifier = Modifier.padding(vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -661,7 +580,7 @@ fun HomeScreen(
                                 imageVector = EnbeesIcons.Play,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = strings.libraryPlayAll,
@@ -682,7 +601,7 @@ fun HomeScreen(
                         border = BorderStroke(0.9.dp, accents.goldAccent.copy(alpha = 0.65f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 11.dp),
+                            modifier = Modifier.padding(vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -690,7 +609,7 @@ fun HomeScreen(
                                 imageVector = EnbeesIcons.Shuffle,
                                 contentDescription = null,
                                 tint = accents.goldAccent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = strings.libraryShuffle,
@@ -698,6 +617,57 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = accents.goldSoft
                             )
+                        }
+                    }
+                    Box {
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(material.cardRadius))
+                                .clickable { sortMenuExpanded = true }
+                                .testTag("library_sort_button"),
+                            shape = RoundedCornerShape(material.cardRadius),
+                            color = accents.hiResGoldBg,
+                            border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.6f))
+                        ) {
+                            Icon(
+                                imageVector = EnbeesIcons.SortLines,
+                                contentDescription = strings.sortLabel,
+                                tint = accents.goldAccent,
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false }
+                        ) {
+                            LibrarySortOption.entries.forEach { option ->
+                                val isSelected = option == sortOption
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = sortOptionLabel(option, strings),
+                                            color = if (isSelected) accents.goldSoft else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = EnbeesIcons.CheckMark,
+                                                contentDescription = null,
+                                                tint = accents.goldAccent
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSelectSortOption(option)
+                                    },
+                                    modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
@@ -846,11 +816,12 @@ fun HomeScreen(
                     }
                 }
             }
-        } else if (activeGroupFilter == null && (selectedTab == LibraryFilterTab.ALBUMS || selectedTab == LibraryFilterTab.ARTISTS || selectedTab == LibraryFilterTab.FOLDERS)) {
+        } else if (activeGroupFilter == null && (selectedTab == LibraryFilterTab.ALBUMS || selectedTab == LibraryFilterTab.ARTISTS || selectedTab == LibraryFilterTab.GENRES || selectedTab == LibraryFilterTab.FOLDERS)) {
             val grouped = remember(tracks, selectedTab, sortOption) {
                 val rawMap = when (selectedTab) {
                     LibraryFilterTab.ALBUMS -> tracks.groupBy { it.album }
                     LibraryFilterTab.ARTISTS -> tracks.groupBy { it.artist }
+                    LibraryFilterTab.GENRES -> tracks.groupBy { normalizedGenreName(it.genre) }
                     LibraryFilterTab.FOLDERS -> tracks.groupBy { it.folderName }
                     else -> emptyMap()
                 }
@@ -877,14 +848,74 @@ fun HomeScreen(
             val groupIcon = when (selectedTab) {
                 LibraryFilterTab.ALBUMS -> EnbeesIcons.VinylDisc
                 LibraryFilterTab.ARTISTS -> EnbeesIcons.Artist
+                LibraryFilterTab.GENRES -> EnbeesIcons.Sparkles
                 else -> EnbeesIcons.Folder
             }
 
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(grouped, key = { it.key }) { entry ->
+                if (selectedTab == LibraryFilterTab.GENRES) {
+                    items(grouped.chunked(2), key = { row -> row.joinToString("|") { it.key } }) { rowEntries ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowEntries.forEach { entry ->
+                                val hiResInside = entry.value.count { it.isHiRes || it.isLossless }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(material.cardRadius))
+                                        .clickable { activeGroupFilter = selectedTab to entry.key }
+                                        .testTag("library_genre_${entry.key.lowercase().replace(' ', '_')}"),
+                                    shape = RoundedCornerShape(material.cardRadius),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(material.borderWidth, accents.cardBorder)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(material.artworkRadius))
+                                                .background(accents.hiResGoldBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = EnbeesIcons.Sparkles,
+                                                contentDescription = null,
+                                                tint = accents.goldAccent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = entry.key,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${entry.value.size} lagu" +
+                                                if (hiResInside > 0) " • $hiResInside Hi-Res" else "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            if (rowEntries.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                items(
+                    if (selectedTab == LibraryFilterTab.GENRES) emptyList() else grouped,
+                    key = { it.key }
+                ) { entry ->
                     val hiResInside = entry.value.count { it.isHiRes || it.isLossless }
                     Surface(
                         modifier = Modifier
@@ -939,8 +970,8 @@ fun HomeScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(displayedTracks, key = { it.stableId }) { track ->
                     TrackRowItem(
@@ -973,4 +1004,83 @@ private fun sortOptionLabel(option: LibrarySortOption, strings: AppStrings): Str
     LibrarySortOption.RECENTLY_ADDED -> strings.sortRecentDesc
     LibrarySortOption.DURATION_DESC -> strings.sortDurationDesc
     LibrarySortOption.MOST_PLAYED -> strings.sortMostPlayedDesc
+}
+
+@Composable
+private fun LibraryCategoryCard(
+    icon: ImageVector,
+    label: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(material.cardRadius))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = RoundedCornerShape(material.cardRadius),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.9f),
+        border = BorderStroke(material.borderWidth, accents.cardBorder.copy(alpha = 0.8f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(material.artworkRadius))
+                    .background(accents.hiResGoldBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accents.goldAccent,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = accents.goldSoft,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** First genre tag, title-cased; blank/unknown/numeric ID3 codes group as Lainnya. */
+internal fun normalizedGenreName(raw: String): String {
+    val first = raw.split(';', ',').firstOrNull()?.trim().orEmpty()
+    if (first.isBlank() ||
+        first.equals("unknown", ignoreCase = true) ||
+        first.equals("<unknown>", ignoreCase = true) ||
+        first.matches(Regex("""^\(?\d+\)?$"""))
+    ) {
+        return "Lainnya"
+    }
+    return first.lowercase().split(' ', '-', '/')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { word ->
+            when (word) {
+                "r&b" -> "R&B"
+                "edm" -> "EDM"
+                "dj" -> "DJ"
+                else -> word.replaceFirstChar { it.uppercase() }
+            }
+        }
+        .ifBlank { "Lainnya" }
 }
