@@ -1728,13 +1728,40 @@ class OnlineStreamRepository(
         // The queue reaches a long runway in seconds instead of waiting
         // on AI classification plus per-track stream resolution.
         if (genreEraProfile.searchKeywords.isNotEmpty() && resolvedTotal < goal) {
+            // Peer-artist queries first: generic genre searches mostly
+            // return long compilations/covers that the genre guard rightly
+            // rejects, leaving the queue at one track. Searching famous
+            // peer bands directly returns real official songs that pass.
+            val peerArtists = when {
+                genreEraProfile.genreLabel.contains("Alternative Slow Rock", ignoreCase = true) -> listOf(
+                    "Dewa 19", "Padi", "Ungu", "Sheila On 7", "Peterpan", "Kotak",
+                    "D'Masiv", "Nidji", "Letto", "Seventeen", "ST12", "Armada",
+                    "Gigi", "Drive", "J-Rocks", "Cokelat"
+                )
+                genreEraProfile.genreLabel.contains("Slow Rock", ignoreCase = true) -> listOf(
+                    "Slank", "Nike Ardilla", "God Bless", "Iwan Fals", "Chrisye",
+                    "Jamrud", "Boomerang", "Power Slaves", "Inka Christie", "Stinky"
+                )
+                genreEraProfile.genreLabel.contains("Hip-Hop", ignoreCase = true) -> listOf(
+                    "Kendrick Lamar", "SZA", "Drake", "The Weeknd", "Eminem",
+                    "J. Cole", "Frank Ocean", "Daniel Caesar", "Post Malone", "Usher"
+                )
+                else -> emptyList()
+            }.filter { MetadataParser.normalize(it) != anchorArtistNorm }
+            val peerQueries = peerArtists.take(8).map { "$it official audio" }
+            val quickQueries = (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct()
             val quickHits = coroutineScope {
-                genreEraProfile.searchKeywords.take(4).map { q ->
+                quickQueries.map { q ->
                     async {
-                        withTimeoutOrNull(4_200L) { fetchYouTube(q).tracks }.orEmpty()
+                        withTimeoutOrNull(5_000L) { fetchYouTube(q).tracks }.orEmpty()
                     }
                 }.awaitAll().flatten()
             }
+            Log.i(
+                TAG,
+                "[RADIO_FILL] quick online queries=${quickQueries.size} hits=${quickHits.size} " +
+                    "genre=${genreEraProfile.genreLabel}"
+            )
             val quickFiltered = filterSameGenreAndLanguageCandidates(
                 candidates = quickHits,
                 finishedTrack = anchorTrack,
