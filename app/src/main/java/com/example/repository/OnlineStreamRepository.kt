@@ -194,6 +194,13 @@ class OnlineStreamRepository(
             .build()
     }
 
+    // Last radio-fill stage summary, surfaced in the queue sheet so a
+    // screenshot shows where the fill died (radio hits / filtered /
+    // emitted / HTTP error) instead of guessing from a 2-track queue.
+    @Volatile var lastRadioFillDiagnostic: String = ""
+        private set
+    @Volatile private var lastHttpDiagnostic: String = ""
+
     private val fastClient: OkHttpClient by lazy {
         client.newBuilder()
             .connectTimeout(2800, TimeUnit.MILLISECONDS)
@@ -1807,6 +1814,10 @@ class OnlineStreamRepository(
                     "[RADIO_FILL] $sourceLabel hits=${hits.size} " +
                         "filtered=${filtered.size} emitted=$emittedHere total=$resolvedTotal"
                 )
+                lastRadioFillDiagnostic =
+                    "$sourceLabel: ${hits.size} hasil, ${filtered.size} lolos genre, " +
+                        "$emittedHere masuk antrean (total $resolvedTotal)" +
+                        if (lastHttpDiagnostic.isNotBlank()) " • $lastHttpDiagnostic" else ""
                 return emittedHere
             }
 
@@ -1831,9 +1842,14 @@ class OnlineStreamRepository(
                     coroutineScope {
                         chunk.map { q ->
                             launch {
-                                val hits = runCatching {
-                                    fetchYouTubeViaInnerTube(q, fast = false).tracks
-                                }.getOrDefault(emptyList())
+                                // Full race (InnerTube + NewPipe + Piped):
+                                // raw InnerTube alone can return empty on
+                                // device while NewPipe search works, which
+                                // left the queue at one lookahead pick.
+                                val hits = withTimeoutOrNull(12_000L) {
+                                    runCatching { fetchYouTube(q).tracks }
+                                        .getOrDefault(emptyList())
+                                } ?: emptyList()
                                 emitFiltered(hits, "quick q='$q'")
                             }
                         }.joinAll()
@@ -3281,10 +3297,18 @@ class OnlineStreamRepository(
 
     private suspend fun fetchYouTubeViaInnerTube(
         query: String,
-        fast: Boolean = true
+        fast: Boolean = true,
+        useVisitorData: Boolean = true
     ): OnlineSearchResultBundle {
         // Use cached visitorData immediately without stalling search on sw.js_data network call.
-        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        // A stale visitorData can make InnerTube answer empty/400 while
+        // the same request without it succeeds, so empty results retry
+        // once bare (see below).
+        val vData = if (useVisitorData) {
+            visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val payload = JSONObject().apply {
             put("query", query)
             put("context", JSONObject().apply {
@@ -3306,11 +3330,21 @@ class OnlineStreamRepository(
             jsonBody = payload.toString(),
             headers = headers,
             fast = fast
-        ) ?: return OnlineSearchResultBundle(emptyList(), emptyList())
+        )
+        if (body == null) {
+            return if (vData != null) {
+                fetchYouTubeViaInnerTube(query, fast = fast, useVisitorData = false)
+            } else {
+                OnlineSearchResultBundle(emptyList(), emptyList())
+            }
+        }
 
         val tracks = mutableListOf<TrackEntity>()
         val playlists = mutableListOf<OnlinePlaylistSuggestion>()
-        collectInnerTubeSearchItems(JSONObject(body), tracks, playlists)
+        runCatching { collectInnerTubeSearchItems(JSONObject(body), tracks, playlists) }
+        if (tracks.isEmpty() && vData != null) {
+            return fetchYouTubeViaInnerTube(query, fast = fast, useVisitorData = false)
+        }
         return OnlineSearchResultBundle(
             tracks = tracks.distinctBy { it.uriString }.take(10),
             playlists = playlists.distinctBy { it.id }.take(5)
@@ -3344,15 +3378,54 @@ class OnlineStreamRepository(
                 extractVideoIdFromUrl(it.stableId) ?: extractVideoIdFromUrl(it.uriString)
             }
         }
-        if (videoId.isNullOrBlank()) return emptyList()
-        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        if (videoId.isNullOrBlank()) {
+            lastRadioFillDiagnostic = "radio: seed tidak ketemu ($lastHttpDiagnostic)"
+            return emptyList()
+        }
+        // Try in order, each only if the previous came back empty:
+        // YouTube Music radio with visitorData, the same bare (a stale
+        // visitorData can poison InnerTube answers), then the plain
+        // YouTube RD mix. On a healthy link the first succeeds and the
+        // rest never run.
+        val attempts = listOf(
+            Triple("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", "WEB_REMIX", "RDAMVM$videoId") to true,
+            Triple("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", "WEB_REMIX", "RDAMVM$videoId") to false,
+            Triple("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", "WEB", "RD$videoId") to false
+        )
+        for ((attempt, withVisitorData) in attempts) {
+            val (url, clientName, playlistId) = attempt
+            val tracks = fetchRadioPanel(url, clientName, playlistId, videoId, withVisitorData)
+            if (tracks.isNotEmpty()) {
+                Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId client=$clientName vd=$withVisitorData tracks=${tracks.size}")
+                lastRadioFillDiagnostic = "radio $clientName: ${tracks.size} lagu"
+                return tracks
+            }
+        }
+        lastRadioFillDiagnostic = "radio kosong ($lastHttpDiagnostic)"
+        Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId tracks=0 http=$lastHttpDiagnostic")
+        return emptyList()
+    }
+
+    private fun fetchRadioPanel(
+        url: String,
+        clientName: String,
+        playlistId: String,
+        videoId: String,
+        withVisitorData: Boolean
+    ): List<TrackEntity> {
+        val vData = if (withVisitorData) {
+            visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val clientVersion = if (clientName == "WEB_REMIX") "1.20250101.01.00" else "2.20250101.00.00"
         val payload = JSONObject().apply {
             put("videoId", videoId)
-            put("playlistId", "RDAMVM$videoId")
+            put("playlistId", playlistId)
             put("context", JSONObject().apply {
                 put("client", JSONObject().apply {
-                    put("clientName", "WEB_REMIX")
-                    put("clientVersion", "1.20250101.01.00")
+                    put("clientName", clientName)
+                    put("clientVersion", clientVersion)
                     put("hl", "id")
                     put("gl", "ID")
                     if (!vData.isNullOrBlank()) put("visitorData", vData)
@@ -3360,25 +3433,25 @@ class OnlineStreamRepository(
             })
         }
         val headers = buildMap {
-            put("X-YouTube-Client-Name", "67")
-            put("X-YouTube-Client-Version", "1.20250101.01.00")
-            put("Origin", "https://music.youtube.com")
-            put("Referer", "https://music.youtube.com/")
+            put("X-YouTube-Client-Name", if (clientName == "WEB_REMIX") "67" else "1")
+            put("X-YouTube-Client-Version", clientVersion)
+            if (clientName == "WEB_REMIX") {
+                put("Origin", "https://music.youtube.com")
+                put("Referer", "https://music.youtube.com/")
+            }
             if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
         }
         val body = httpPostJson(
-            url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+            url = url,
             jsonBody = payload.toString(),
             headers = headers,
             fast = false
         ) ?: return emptyList()
         val tracks = mutableListOf<TrackEntity>()
         runCatching { collectRadioPanelItems(JSONObject(body), tracks) }
-        val radio = tracks
+        return tracks
             .distinctBy { it.uriString }
             .filter { extractVideoIdFromUrl(it.uriString) != videoId }
-        Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId tracks=${radio.size}")
-        return radio
     }
 
     private fun collectRadioPanelItems(node: Any?, tracks: MutableList<TrackEntity>) {
@@ -4957,12 +5030,14 @@ class OnlineStreamRepository(
                     if (resp.isSuccessful) {
                         resp.body?.string()
                     } else {
+                        lastHttpDiagnostic = "HTTP ${resp.code} ${url.substringAfter("://").substringBefore("/")}"
                         Log.w(TAG, "POST $url failed: HTTP ${resp.code}")
                         null
                     }
                 }
             }
         }.onFailure { t ->
+            lastHttpDiagnostic = "${t.javaClass.simpleName}: ${t.message?.take(60)}"
             Log.w(TAG, "POST $url exception: ${t.message}")
         }.getOrNull()
     }

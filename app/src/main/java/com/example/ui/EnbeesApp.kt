@@ -261,6 +261,7 @@ fun EnbeesApp(
             val googleAccountState by viewModel.googleAccountState.collectAsStateWithLifecycle()
             val pendingMediaDeletePermission by viewModel.pendingMediaDeletePermission.collectAsStateWithLifecycle()
             val activeRadioGenreLabel by viewModel.activeRadioGenreLabel.collectAsStateWithLifecycle()
+            val radioFillDiagnostic by viewModel.radioFillDiagnostic.collectAsStateWithLifecycle()
             val isLibraryLoaded by viewModel.isLibraryLoaded.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by AudioEngineBridge.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
@@ -801,6 +802,7 @@ fun EnbeesApp(
                         onSelectOutputSampleRateMode = viewModel::setOutputSampleRateMode,
                         onToggleFloat32Pcm = viewModel::setFloat32PcmEnabled,
                         activeRadioGenreLabel = activeRadioGenreLabel,
+                        radioFillDiagnostic = radioFillDiagnostic,
                         usbBitPerfectState = usbBitPerfectState,
                         activeTrackAudioFormat = activeTrackAudioFormat,
                         aodEnabled = preferences.aodEnabled,

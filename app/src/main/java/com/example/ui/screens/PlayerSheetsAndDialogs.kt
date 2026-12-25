@@ -517,6 +517,7 @@ fun ActiveQueueBottomSheet(
     onRejectRecommendation: (TrackEntity) -> Unit,
     onMarkNotInterested: (TrackEntity) -> Unit = {},
     activeRadioGenreLabel: String = "",
+    radioFillDiagnostic: String = "",
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
@@ -551,6 +552,17 @@ fun ActiveQueueBottomSheet(
                         PlaybackShuffleMode.NORMAL -> strings.shuffleModeNormal
                         PlaybackShuffleMode.REGULAR_SHUFFLE -> strings.shuffleModeRegular
                         PlaybackShuffleMode.SMART_SHUFFLE -> "${strings.shuffleModeSmart} ✨"
+                    }
+                    if (radioFillDiagnostic.isNotBlank() &&
+                        shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE
+                    ) {
+                        Text(
+                            text = radioFillDiagnostic,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Text(
                         text = "${queue.size} • $modeLabel",

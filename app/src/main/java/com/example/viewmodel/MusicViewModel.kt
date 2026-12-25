@@ -476,6 +476,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeRadioGenreLabel = MutableStateFlow("")
     val activeRadioGenreLabel: StateFlow<String> = _activeRadioGenreLabel.asStateFlow()
+    private val _radioFillDiagnostic = MutableStateFlow("")
+    val radioFillDiagnostic: StateFlow<String> = _radioFillDiagnostic.asStateFlow()
 
     val preferences: StateFlow<UserAudioPreferences> = preferencesRepository.preferencesFlow
         .stateIn(
@@ -1292,6 +1294,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         Log.i(TAG, "[RADIO_FILL] attempt=$attempt emitted=$fillResult")
                     }
+                    _radioFillDiagnostic.value =
+                        onlineStreamRepository.lastRadioFillDiagnostic
                     if (attempt < 3) delay(2_500L)
                 }
             } catch (ce: CancellationException) {

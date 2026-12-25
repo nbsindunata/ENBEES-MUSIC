@@ -139,6 +139,7 @@ fun PlayerScreen(
     onSelectOutputSampleRateMode: (String) -> Unit = {},
     onToggleFloat32Pcm: (Boolean) -> Unit = {},
     activeRadioGenreLabel: String = "",
+    radioFillDiagnostic: String = "",
     usbBitPerfectState: com.example.player.usb.UsbBitPerfectState = com.example.player.usb.UsbBitPerfectState(),
     activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat(),
     aodEnabled: Boolean = false,
@@ -646,6 +647,7 @@ fun PlayerScreen(
             onRejectRecommendation = onRejectSmartRecommendation,
             onMarkNotInterested = onMarkNotInterested,
             activeRadioGenreLabel = activeRadioGenreLabel,
+            radioFillDiagnostic = radioFillDiagnostic,
             onDismiss = { showQueueSheet = false }
         )
     }
