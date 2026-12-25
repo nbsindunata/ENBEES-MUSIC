@@ -348,13 +348,6 @@ fun KaraokeLyricsView(
     }
 
     val defaultHalfLinePx = remember(density) { with(density) { 26.dp.toPx() }.toInt() }
-    val centerPaddingDp = remember(viewportHeightPx, density) {
-        if (viewportHeightPx > 0) {
-            with(density) { (viewportHeightPx / 2f).toDp() }
-        } else {
-            180.dp
-        }
-    }
 
     // Always center the active (white/highlighted) lyric line vertically in the viewport
     LaunchedEffect(effectiveCenterIndex, parsedSynced.size, viewportHeightPx, userPausedAutoScroll) {
@@ -366,10 +359,10 @@ fun KaraokeLyricsView(
             ?.size
             ?.div(2)
             ?: defaultHalfLinePx
-        // Negative offset places the item below the viewport top. Aim a
-        // little above true center (42%) so the next line stays visible
-        // above the bottom panel instead of clipping behind it.
-        val centerOffset = -(((viewportHeightPx * 0.42f).toInt()) - measuredItemHalf)
+        // Negative offset places the item below the viewport top. Aim
+        // at 38% of the lyrics area: active line sits in the middle
+        // with the next two lines visible below it.
+        val centerOffset = -(((viewportHeightPx * 0.38f).toInt()) - measuredItemHalf)
         try {
             if (!hasInitialCentered) {
                 listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
@@ -472,11 +465,15 @@ fun KaraokeLyricsView(
                                     blendMode = BlendMode.DstIn
                                 )
                             },
+                        // Small padding only: half-viewport padding here
+                        // shifted scrollToItem's centering target by the
+                        // same half viewport, pinning the active line to
+                        // the bottom edge with next lines hidden.
                         contentPadding = PaddingValues(
                             start = 24.dp,
                             end = 24.dp,
-                            top = centerPaddingDp,
-                            bottom = centerPaddingDp
+                            top = 24.dp,
+                            bottom = 24.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
