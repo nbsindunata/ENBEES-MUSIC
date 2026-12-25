@@ -1279,7 +1279,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val anchorMismatchNow = smartShuffleAnchorTrack?.stableId
                         ?.let { it != anchor.stableId } == true
                     if (currentNow.repeatMode != PlaybackRepeatMode.OFF || anchorMismatchNow) {
-                        return@buildSameGenreRadioQueue
+                        return@buildSameGenreRadioQueue false
                     }
                     val readyTrack = sel.track.withSyncedFavorite(favoriteStableIds.value)
                     smartShuffleSessionExcludedIds.add(readyTrack.stableId)
@@ -1301,6 +1301,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 track = readyTrack,
                                 isSmartRecommendation = true
                             )
+                        } else {
+                            false
                         }
                     }
                     }

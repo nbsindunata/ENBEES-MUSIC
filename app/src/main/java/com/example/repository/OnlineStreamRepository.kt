@@ -1846,7 +1846,7 @@ class OnlineStreamRepository(
         targetCount: Int = 12,
         preferredUserGenres: List<String> = emptyList(),
         preferredUserArtists: List<String> = emptyList(),
-        onTrackReady: suspend (SmartShuffleSelectionResult) -> Unit
+        onTrackReady: suspend (SmartShuffleSelectionResult) -> Boolean
     ): Int = withContext(Dispatchers.IO) {
         val goal = targetCount.coerceIn(1, 24)
         val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack)
@@ -1855,7 +1855,7 @@ class OnlineStreamRepository(
         val expectedBaseLang = detectTrackLanguageHint(anchorTrack)
 
         val recentHistory = recentlyPlayedTracks.take(25)
-        val excludedTracks = (recentHistory + anchorTrack).distinctBy { it.stableId }
+        val excludedTracks = (recentHistory.take(6) + anchorTrack).distinctBy { it.stableId }
         val excludedStableIds = buildSet {
             addAll(extraExcludedStableIds)
             excludedTracks.forEach { add(it.stableId) }
@@ -1960,9 +1960,7 @@ class OnlineStreamRepository(
             } else {
                 thumbnailed
             }
-            emittedTracks.add(withArtwork)
-            resolvedTotal++
-            onTrackReady(
+            val accepted = onTrackReady(
                 SmartShuffleSelectionResult(
                     track = withArtwork,
                     detectedGenre = genreLabel,
@@ -1970,7 +1968,11 @@ class OnlineStreamRepository(
                     usedAi = usedAi
                 )
             )
-            return true
+            if (accepted) {
+                emittedTracks.add(withArtwork)
+                resolvedTotal++
+            }
+            return accepted
         }
 
 
@@ -2125,10 +2127,13 @@ class OnlineStreamRepository(
                     (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct().take(4)
                 for (q in fallbackQueries) {
                     if (resolvedTotal >= 8) break
-                    setRadioDiagnostic("radio tipis ($resolvedTotal), mencari '$q'…")
-                    val hits = withTimeoutOrNull(10_000L) {
-                        runCatching { fetchYouTube(q).tracks }
-                            .getOrDefault(emptyList())
+                    setRadioDiagnostic(
+                        "radio masuk $resolvedTotal, mencari '$q'…"
+                    )
+                    val hits = withTimeoutOrNull(15_000L) {
+                        runCatching {
+                            fetchYouTubeViaInnerTube(q, fast = false).tracks
+                        }.getOrDefault(emptyList())
                     } ?: emptyList()
                     runCatching { emitFiltered(hits, "quick q='$q'") }
                         .onFailure {

@@ -1079,14 +1079,14 @@ class AudioPlayerManager(
         appendSmartShuffleTrackIfMissing(resolved)
     }
 
-    fun appendSmartShuffleTrackIfMissing(track: TrackEntity, isSmartRecommendation: Boolean = false) {
+    fun appendSmartShuffleTrackIfMissing(track: TrackEntity, isSmartRecommendation: Boolean = false): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             Handler(Looper.getMainLooper()).post { appendSmartShuffleTrackIfMissing(track, isSmartRecommendation) }
-            return
+            return false
         }
-        if (track.uriString.isBlank()) return
-        if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return
-        if (queueTracks.size <= 30 && queueTracks.any { isSameCoreSong(it, track) }) return
+        if (track.uriString.isBlank()) return false
+        if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return false
+        if (queueTracks.size <= 30 && queueTracks.any { isSameCoreSong(it, track) }) return false
         val newSmartIds = if (isSmartRecommendation) {
             _state.value.smartRecommendedIds + track.stableId
         } else {
@@ -1095,6 +1095,7 @@ class AudioPlayerManager(
         queueTracks = queueTracks + track
         _state.value = _state.value.copy(queue = queueTracks, smartRecommendedIds = newSmartIds)
         controller?.addMediaItem(track.toMediaItem(isSmartRecommendation = isSmartRecommendation))
+        return true
     }
 
     fun replaceOrAppendNextPrebufferedTrack(
