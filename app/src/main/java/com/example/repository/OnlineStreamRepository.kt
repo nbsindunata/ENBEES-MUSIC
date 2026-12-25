@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.joinAll
@@ -1690,13 +1692,14 @@ class OnlineStreamRepository(
             } else {
                 ready
             }
-            // Broken artist ("Title - Single" as the artist) or a video
-            // thumbnail as cover: attach the official catalog artist,
-            // album and original artwork before it reaches the player.
-            val withArtwork = if (hasBrokenOnlineArtist(thumbnailed) ||
-                thumbnailed.filePath.contains("ytimg.com", ignoreCase = true) ||
-                !thumbnailed.filePath.startsWith("http", ignoreCase = true)
-            ) {
+            // Broken artist ("Title - Single" as the artist): attach the
+            // official catalog artist, album and original artwork before
+            // it reaches the player. Artwork-only repair is deliberately
+            // NOT done here: per-candidate catalog lookups on a slow link
+            // blocked the whole queue fill (blocking reads ignore
+            // coroutine timeouts), leaving a 1-track queue despite the
+            // radio returning 49 songs.
+            val withArtwork = if (hasBrokenOnlineArtist(thumbnailed)) {
                 withTimeoutOrNull(3_500L) { repairOnlineTrackMetadata(thumbnailed) }
                     ?: thumbnailed
             } else {
@@ -1800,6 +1803,8 @@ class OnlineStreamRepository(
                         (if (cand.filePath.startsWith("http", ignoreCase = true)) 8 else 0) +
                         (if (cand.durationMs in 120_000L..480_000L) 6 else 0)
                 }
+                lastRadioFillDiagnostic =
+                    "$sourceLabel: ${hits.size} hasil, ${filtered.size} lolos genre, memasukkan ke antrean…"
                 var emittedHere = 0
                 emitMutex.withLock {
                     for (cand in filtered) {
@@ -2110,6 +2115,7 @@ class OnlineStreamRepository(
             var best: TrackEntity? = null
             var bestScore = Double.NEGATIVE_INFINITY
             for (country in listOf("", "&country=ID")) {
+                currentCoroutineContext().ensureActive()
                 val url = "https://itunes.apple.com/search?term=${encode(cleanTitle)}" +
                     "&media=music&entity=song&limit=25$country"
                 val body = httpGet(url, fast = true) ?: continue
@@ -2164,6 +2170,7 @@ class OnlineStreamRepository(
 
     suspend fun enrichOnlineTrackMetadata(track: TrackEntity): OnlineTrackEnrichment? = withContext(Dispatchers.IO) {
         for ((candArtist, candTitle) in buildCleanSearchCandidates(track.title, track.artist)) {
+            currentCoroutineContext().ensureActive()
             val term = listOf(candArtist, candTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (term.isBlank()) continue
             val url = "https://itunes.apple.com/search?term=${encode(term)}&media=music&entity=song&limit=10"

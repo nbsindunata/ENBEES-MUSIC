@@ -1024,9 +1024,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         ) {
                             return@launch
                         }
-                        val repairedNext = withTimeoutOrNull(4_000L) {
-                            onlineStreamRepository.repairOnlineTrackMetadata(nextTrack)
-                        } ?: nextTrack
+                        val repairedNext = if (
+                            onlineStreamRepository.hasBrokenOnlineArtist(nextTrack)
+                        ) {
+                            withTimeoutOrNull(4_000L) {
+                                onlineStreamRepository.repairOnlineTrackMetadata(nextTrack)
+                            } ?: nextTrack
+                        } else {
+                            nextTrack
+                        }
                         smartShuffleSessionExcludedIds.add(repairedNext.stableId)
                         smartShuffleTrackLabels[repairedNext.stableId] = buildSmartShuffleDisplayLabel(
                             track = repairedNext,
@@ -1293,15 +1299,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     }
                     }
-                    val fillResult = withTimeoutOrNull(30_000L) { fillDeferred.await() }
+                    val fillResult = withTimeoutOrNull(45_000L) { fillDeferred.await() }
                     if (fillResult == null) {
                         fillDeferred.cancel()
-                        Log.w(TAG, "[RADIO_FILL] attempt=$attempt timed out after 30s; abandoning")
+                        Log.w(TAG, "[RADIO_FILL] attempt=$attempt timed out after 45s; abandoning")
                     } else {
                         Log.i(TAG, "[RADIO_FILL] attempt=$attempt emitted=$fillResult")
                     }
                     _radioFillDiagnostic.value =
-                        onlineStreamRepository.lastRadioFillDiagnostic
+                        onlineStreamRepository.lastRadioFillDiagnostic +
+                            if (fillResult == null) " • timeout, coba lagi lagu berikutnya" else ""
+                    // A timed-out attempt may still have blocking downloads
+                    // in flight; starting another attempt immediately only
+                    // splits a slow link further. The next track change /
+                    // lookahead retriggers the fill.
+                    if (fillResult == null) break
                     if (attempt < 3) delay(2_500L)
                 }
             } catch (ce: CancellationException) {
