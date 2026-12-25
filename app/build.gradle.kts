@@ -19,6 +19,12 @@ android {
     versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // GitHub edition ships one APK: keep the two ARM ABIs real phones use
+    // and drop x86/x86_64 emulator libraries nobody installs from Release.
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
   }
 
   // Signing configurations for release and debug builds.
@@ -40,13 +46,33 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // CI publishes this variant to GitHub Release, so it is optimized like
+      // a release build (R8 shrink/obfuscate + resource shrinking) while
+      // keeping the stable debug signing key in-app updates rely on.
+      // Unoptimized it was ~37 MB across 17 dex files and slow to install.
+      isMinifyEnabled = true
+      isShrinkResources = true
+      isDebuggable = false
+      isJniDebuggable = false
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  packaging {
+    resources {
+      excludes += setOf(
+        "META-INF/*.version",
+        "META-INF/*.kotlin_module",
+        "META-INF/DEPENDENCIES",
+        "META-INF/LICENSE*",
+        "META-INF/NOTICE*"
+      )
     }
   }
   compileOptions {

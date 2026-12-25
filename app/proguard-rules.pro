@@ -57,3 +57,32 @@
     <fields>;
 }
 -dontwarn com.google.protobuf.**
+
+
+## Enbees Music R8 safety rules (CI publishes the optimized debug variant)
+# Keep crash stack traces readable in crash_last.txt
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+# JNI entry points for the USB DAC driver are looked up by name
+-keep class com.example.player.usb.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+# Moshi reflective adapters (converter-moshi / moshi-kotlin)
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
+-keep @com.squareup.moshi.JsonClass class *
+-dontwarn com.squareup.moshi.**
+# Room generated implementations
+-keep class * extends androidx.room.RoomDatabase { *; }
+-dontwarn androidx.room.**
+# Enums and Parcelables are commonly reached reflectively
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keep class * implements android.os.Parcelable {
+    public static final android.os.Parcelable$Creator *;
+}
