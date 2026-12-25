@@ -290,13 +290,20 @@ fun SettingsToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = titleColor ?: MaterialTheme.colorScheme.onSurface
+                fontWeight = FontWeight.Medium,
+                color = titleColor ?: MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Stage-2 minimalist settings: descriptive subtitles are not
+            // rendered; the icon + short title carries the row.
+            if (subtitle.length in 1..28) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
         Switch(
             checked = checked,

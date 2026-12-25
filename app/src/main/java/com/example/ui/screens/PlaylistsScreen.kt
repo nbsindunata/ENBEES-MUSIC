@@ -21,21 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.LibraryAddCheck
-import androidx.compose.material.icons.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DailyListeningEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
+import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
@@ -230,13 +216,13 @@ fun PlaylistsScreen(
 
         item {
             val smartCards = listOf(
-                Triple(SmartPlaylistType.HISTORY_100, Icons.Outlined.History, last100PlayedTracks.size),
-                Triple(SmartPlaylistType.LIKED_ONLINE, Icons.Outlined.Favorite, likedOnlineTracks.size),
-                Triple(SmartPlaylistType.FAVORITES, Icons.Outlined.FavoriteBorder, favoriteTracks.size),
-                Triple(SmartPlaylistType.LONGEST_PLAYED, Icons.Outlined.Schedule, longestTracks.size),
-                Triple(SmartPlaylistType.HIRES_MASTER, Icons.Outlined.HighQuality, hiResTracks.size),
-                Triple(SmartPlaylistType.MOST_PLAYED, Icons.Outlined.TrendingUp, mostPlayedTracks.size),
-                Triple(SmartPlaylistType.RECENTLY_ADDED, Icons.Outlined.LibraryAddCheck, recentTracks.size)
+                Triple(SmartPlaylistType.HISTORY_100, EnbeesIcons.HistoryClock, last100PlayedTracks.size),
+                Triple(SmartPlaylistType.LIKED_ONLINE, EnbeesIcons.HeartFilled, likedOnlineTracks.size),
+                Triple(SmartPlaylistType.FAVORITES, EnbeesIcons.HeartOutline, favoriteTracks.size),
+                Triple(SmartPlaylistType.LONGEST_PLAYED, EnbeesIcons.Clock, longestTracks.size),
+                Triple(SmartPlaylistType.HIRES_MASTER, EnbeesIcons.HiRes, hiResTracks.size),
+                Triple(SmartPlaylistType.MOST_PLAYED, EnbeesIcons.TrendingChart, mostPlayedTracks.size),
+                Triple(SmartPlaylistType.RECENTLY_ADDED, EnbeesIcons.LibraryAdd, recentTracks.size)
             )
 
             LazyRow(
@@ -274,7 +260,7 @@ fun PlaylistsScreen(
                     modifier = Modifier.testTag("create_playlist_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Add,
+                        imageVector = EnbeesIcons.Plus,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(18.dp)
@@ -329,7 +315,7 @@ fun PlaylistsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.QueueMusic,
+                                imageVector = EnbeesIcons.Queue,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -356,7 +342,7 @@ fun PlaylistsScreen(
                                     .testTag("play_custom_playlist_${pl.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
+                                    imageVector = EnbeesIcons.Play,
                                     contentDescription = strings.play,
                                     tint = accents.goldAccent
                                 )
@@ -367,7 +353,7 @@ fun PlaylistsScreen(
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
+                                imageVector = EnbeesIcons.Trash,
                                 contentDescription = "Delete playlist",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -482,7 +468,7 @@ private fun SmartPlaylistCard(
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PlayArrow,
+                        imageVector = EnbeesIcons.Play,
                         contentDescription = "Putar ${type.title}",
                         tint = accents.goldSoft
                     )
@@ -541,7 +527,7 @@ private fun PlaylistDetailContent(
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = EnbeesIcons.ArrowBack,
                     contentDescription = "Kembali",
                     tint = accents.goldAccent
                 )
@@ -566,7 +552,7 @@ private fun PlaylistDetailContent(
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PlayArrow,
+                        imageVector = EnbeesIcons.Play,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
@@ -584,7 +570,7 @@ private fun PlaylistDetailContent(
                     modifier = Modifier.padding(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = EnbeesIcons.Sparkles,
                         contentDescription = null,
                         tint = accents.goldAccent,
                         modifier = Modifier.size(36.dp)
@@ -631,7 +617,7 @@ private fun PlaylistDetailContent(
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.RemoveCircleOutline,
+                                    imageVector = EnbeesIcons.MinusCircle,
                                     contentDescription = "Keluarkan dari daftar putar",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

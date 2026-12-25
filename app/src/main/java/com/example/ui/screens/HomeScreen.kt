@@ -23,23 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Sort
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Album
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Shuffle
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.TrackEntity
 import com.example.ui.components.EnbeesBrandLogo
+import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.OnlineSourceBrand
 import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
@@ -236,7 +220,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Timer,
+                            imageVector = EnbeesIcons.Clock,
                             contentDescription = "Durasi sesi dengar",
                             tint = accents.goldAccent,
                             modifier = Modifier.size(14.dp)
@@ -263,7 +247,7 @@ fun HomeScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Outlined.Sync,
+                            imageVector = EnbeesIcons.SyncArrows,
                             contentDescription = "Sinkronkan pustaka",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -300,7 +284,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.LibraryMusic,
+                        imageVector = EnbeesIcons.Library,
                         contentDescription = null,
                         tint = if (!isOnlineMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(17.dp)
@@ -334,7 +318,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Home,
+                        imageVector = EnbeesIcons.HomeMark,
                         contentDescription = null,
                         tint = if (isOnlineMode) MaterialTheme.colorScheme.onPrimary else accents.goldAccent,
                         modifier = Modifier.size(17.dp)
@@ -412,7 +396,7 @@ fun HomeScreen(
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.Search,
+                        imageVector = EnbeesIcons.SearchLens,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -420,7 +404,7 @@ fun HomeScreen(
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Hapus pencarian")
+                            Icon(EnbeesIcons.CloseX, contentDescription = "Hapus pencarian")
                         }
                     }
                 },
@@ -457,7 +441,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AudioFile,
+                        imageVector = EnbeesIcons.MusicNote,
                         contentDescription = "Impor FLAC atau WAV",
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(20.dp)
@@ -513,7 +497,7 @@ fun HomeScreen(
                         onClick = { onTogglePrioritizeHiRes(!prioritizeHiResSort) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.HighQuality,
+                                imageVector = EnbeesIcons.HiRes,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -547,7 +531,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Sort,
+                            imageVector = EnbeesIcons.SortLines,
                             contentDescription = strings.sortLabel,
                             tint = accents.goldAccent,
                             modifier = Modifier.size(18.dp)
@@ -576,7 +560,7 @@ fun HomeScreen(
                             trailingIcon = {
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Filled.Check,
+                                        imageVector = EnbeesIcons.CheckMark,
                                         contentDescription = null,
                                         tint = accents.goldAccent
                                     )
@@ -674,7 +658,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.PlayArrow,
+                                imageVector = EnbeesIcons.Play,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(18.dp)
@@ -703,7 +687,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Shuffle,
+                                imageVector = EnbeesIcons.Shuffle,
                                 contentDescription = null,
                                 tint = accents.goldAccent,
                                 modifier = Modifier.size(18.dp)
@@ -768,7 +752,7 @@ fun HomeScreen(
             ) {
                 IconButton(onClick = { activeGroupFilter = null }) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = EnbeesIcons.ArrowBack,
                         contentDescription = "Kembali",
                         tint = accents.goldAccent
                     )
@@ -787,7 +771,7 @@ fun HomeScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = EnbeesIcons.Play,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)
@@ -833,7 +817,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.LibraryMusic,
+                            imageVector = EnbeesIcons.Library,
                             contentDescription = null,
                             tint = accents.goldAccent,
                             modifier = Modifier.size(36.dp)
@@ -891,9 +875,9 @@ fun HomeScreen(
                 }
             }
             val groupIcon = when (selectedTab) {
-                LibraryFilterTab.ALBUMS -> Icons.Outlined.Album
-                LibraryFilterTab.ARTISTS -> Icons.Outlined.Person
-                else -> Icons.Outlined.FolderOpen
+                LibraryFilterTab.ALBUMS -> EnbeesIcons.VinylDisc
+                LibraryFilterTab.ARTISTS -> EnbeesIcons.Artist
+                else -> EnbeesIcons.Folder
             }
 
             LazyColumn(

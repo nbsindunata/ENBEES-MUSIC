@@ -26,22 +26,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Album
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Coffee
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Lyrics
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -184,12 +168,6 @@ fun SettingsScreen(
                     }
                     AboutVersionBadge(versionName = appVersionName)
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = strings.settingsSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             EnbeesThemeOrnamentDivider(modifier = Modifier.padding(top = 10.dp))
         }
@@ -220,7 +198,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Palette,
+                            imageVector = EnbeesIcons.Palette,
                             contentDescription = null,
                             tint = accents.goldAccent
                         )
@@ -240,7 +218,7 @@ fun SettingsScreen(
                         }
                         ThemeSwatchDots(theme = activeTheme)
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            imageVector = EnbeesIcons.ChevronRight,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -254,7 +232,7 @@ fun SettingsScreen(
                     subtitle = strings.hiResSortDesc,
                     checked = preferences.prioritizeHiResSort,
                     onCheckedChange = onTogglePrioritizeHiRes,
-                    icon = Icons.Outlined.HighQuality,
+                    icon = EnbeesIcons.HiRes,
                     switchModifier = Modifier.testTag("settings_hires_sort_switch")
                 )
 
@@ -265,7 +243,7 @@ fun SettingsScreen(
                     subtitle = strings.autoFetchLyricsDesc,
                     checked = preferences.autoFetchLyrics,
                     onCheckedChange = onToggleAutoFetchLyrics,
-                    icon = Icons.Outlined.Lyrics,
+                    icon = EnbeesIcons.Lyrics,
                     switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
                 )
 
@@ -280,7 +258,7 @@ fun SettingsScreen(
                     },
                     checked = preferences.aodEnabled,
                     onCheckedChange = onToggleAod,
-                    icon = Icons.Outlined.Album,
+                    icon = EnbeesIcons.VinylDisc,
                     switchModifier = Modifier.testTag("settings_aod_switch")
                 )
 
@@ -351,7 +329,7 @@ fun SettingsScreen(
                                 .testTag("settings_aod_preview_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Album,
+                                imageVector = EnbeesIcons.VinylDisc,
                                 contentDescription = null,
                                 tint = accents.goldAccent,
                                 modifier = Modifier.size(18.dp)
@@ -472,7 +450,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Restore,
+                        imageVector = EnbeesIcons.RestoreArrow,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -523,7 +501,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Language,
+                        imageVector = EnbeesIcons.Globe,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -564,7 +542,7 @@ fun SettingsScreen(
                         }
                     }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        imageVector = EnbeesIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -680,7 +658,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.MusicNote,
+                        imageVector = EnbeesIcons.MusicNote,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -745,7 +723,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = EnbeesIcons.Sparkles,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -801,7 +779,7 @@ fun SettingsScreen(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
+                            imageVector = EnbeesIcons.Sparkles,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(17.dp)
@@ -823,7 +801,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.SystemUpdate,
+                        imageVector = EnbeesIcons.UpdateArrow,
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
@@ -932,7 +910,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Verified,
+                                imageVector = EnbeesIcons.BadgeCheck,
                                 contentDescription = null,
                                 tint = accents.goldAccent
                             )
@@ -969,7 +947,7 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.SystemUpdate,
+                                        imageVector = EnbeesIcons.UpdateArrow,
                                         contentDescription = null,
                                         tint = accents.goldAccent
                                     )
@@ -1012,7 +990,7 @@ fun SettingsScreen(
                                         .testTag("download_update_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.SystemUpdate,
+                                        imageVector = EnbeesIcons.UpdateArrow,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.onPrimary
@@ -1166,7 +1144,7 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("changelog_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.NewReleases,
+                            imageVector = EnbeesIcons.Sparkles,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = accents.goldAccent
@@ -1196,7 +1174,7 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Coffee,
+                        imageVector = EnbeesIcons.Coffee,
                         contentDescription = null,
                         modifier = Modifier.size(30.dp),
                         tint = accents.goldAccent
@@ -1206,13 +1184,6 @@ fun SettingsScreen(
                         text = strings.supportTrakteerTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = strings.supportTrakteerDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -1251,7 +1222,7 @@ fun SettingsScreen(
             onDismissRequest = { showThemePickerDialog = false },
             icon = {
                 Icon(
-                    imageVector = Icons.Outlined.Palette,
+                    imageVector = EnbeesIcons.Palette,
                     contentDescription = null,
                     tint = accents.goldAccent
                 )
@@ -1261,12 +1232,6 @@ fun SettingsScreen(
                     Text(
                         text = strings.darkThemeTitle,
                         style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = strings.darkThemeDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
                     )
                 }
             },
@@ -1343,7 +1308,7 @@ fun SettingsScreen(
                                 }
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
+                                        imageVector = EnbeesIcons.BadgeCheck,
                                         contentDescription = null,
                                         tint = accents.goldAccent,
                                         modifier = Modifier.size(20.dp)
@@ -1367,7 +1332,7 @@ fun SettingsScreen(
             onDismissRequest = { showLanguagePickerDialog = false },
             icon = {
                 Icon(
-                    imageVector = Icons.Outlined.Language,
+                    imageVector = EnbeesIcons.Globe,
                     contentDescription = null,
                     tint = accents.goldAccent
                 )
@@ -1440,7 +1405,7 @@ fun SettingsScreen(
                                 }
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
+                                        imageVector = EnbeesIcons.BadgeCheck,
                                         contentDescription = null,
                                         tint = accents.goldAccent,
                                         modifier = Modifier.size(20.dp)
