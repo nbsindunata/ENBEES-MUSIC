@@ -1170,7 +1170,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val onlineSelection: SmartShuffleSelectionResult? = outcome?.selection
-        val picked = onlineSelection?.track ?: pickLocalSmartShuffleFallback(anchorTrack, extraExcluded)
+        // Online-only recommendations: if the online pick fails, return
+        // nothing and let the refill retry. Substituting a local-library
+        // song here is exactly the mixing the user rejected.
+        val picked = onlineSelection?.track?.takeIf { it.isOnlineStream }
         val readyTrack = picked?.withSyncedFavorite(favoriteStableIds.value)
         return ResolvedSmartShuffleCandidate(
             pickedTrack = readyTrack,
@@ -1373,22 +1376,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             collected.add(synced)
         }
 
-        if (collected.size < count) {
-            val dynamicExcluded = extraExcluded.toMutableSet()
-            collected.forEach { dynamicExcluded.add(it.stableId) }
-            while (collected.size < count) {
-                val localPick = pickLocalSmartShuffleFallback(anchorTrack, dynamicExcluded) ?: break
-                if (collected.any { SmartShuffleQueueBuilder.isSameLogicalTrack(it, localPick) } ||
-                    baseOriginals.any { SmartShuffleQueueBuilder.isSameLogicalTrack(it, localPick) }
-                ) {
-                    dynamicExcluded.add(localPick.stableId)
-                    continue
-                }
-                dynamicExcluded.add(localPick.stableId)
-                collected.add(localPick.withSyncedFavorite(favIds))
-            }
-        }
-        return collected
+        // Online-only: a short online batch stays short. Never top it
+        // up from the local library.
+        return collected.filter { it.isOnlineStream }
     }
 
     private fun populateSmartShuffle3to1Queue(
@@ -1650,45 +1640,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    private fun pickLocalSmartShuffleFallback(
-        finishedTrack: TrackEntity,
-        recentIds: Set<String>
-    ): TrackEntity? {
-        val pool = allTracks.value.filter {
-            it.stableId != finishedTrack.stableId &&
-                it.uriString != finishedTrack.uriString &&
-                !OnlineStreamRepository.isSameCoreSong(finishedTrack, it) &&
-                it.stableId !in recentIds
-        }
-        val fallbackPool = pool.ifEmpty {
-            allTracks.value.filter {
-                it.stableId != finishedTrack.stableId &&
-                    it.uriString != finishedTrack.uriString &&
-                    !OnlineStreamRepository.isSameCoreSong(finishedTrack, it)
-            }
-        }
-        if (fallbackPool.isEmpty()) return null
-
-        val expectedLang = OnlineStreamRepository.detectTrackLanguageHint(finishedTrack)
-        val sameLangPool = if (expectedLang != OnlineStreamRepository.TrackLanguage.UNKNOWN) {
-            fallbackPool.filter {
-                OnlineStreamRepository.detectTrackLanguageHint(it) == expectedLang
-            }.ifEmpty {
-                fallbackPool.filter {
-                    val candLang = OnlineStreamRepository.detectTrackLanguageHint(it)
-                    candLang == expectedLang || candLang == OnlineStreamRepository.TrackLanguage.UNKNOWN
-                }
-            }
-        } else emptyList()
-
-        val activePool = sameLangPool.ifEmpty { fallbackPool }
-        val sameArtistOrAlbum = activePool.filter {
-            (finishedTrack.artist.isNotBlank() && it.artist.equals(finishedTrack.artist, ignoreCase = true)) ||
-                (finishedTrack.album.isNotBlank() && it.album.equals(finishedTrack.album, ignoreCase = true))
-        }
-        return (sameArtistOrAlbum.ifEmpty { activePool }).random()
     }
 
     private fun handleRequestStreamHealing(
