@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.Visualizer
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -565,15 +566,46 @@ fun CenteredVinylPlayerLayout(
                     .weight(1f, fill = false),
                 contentAlignment = Alignment.Center
             ) {
-                val discSize = minOf(maxWidth * 0.88f, maxHeight * 0.96f, 320.dp)
-                SpinningVinylDisc(
-                    track = track,
-                    rotationDeg = rotationDeg,
-                    accentGlow = palette.accentGlow,
-                    showSpindle = true,
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(discSize)
-                )
+                val discSize = minOf(maxWidth * 0.92f, maxHeight * 0.98f, 344.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    // Platter the record sits on: walnut-gold rim, strobe
+                    // dots and a soft shadow so the disc reads solid.
+                    Canvas(modifier = Modifier.size(discSize + 18.dp)) {
+                        val c = center
+                        val r = size.minDimension / 2f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF3A2A1C), Color(0xFF1D140E), Color(0xFF120D0A)),
+                                center = c, radius = r
+                            ),
+                            radius = r, center = c
+                        )
+                        drawCircle(
+                            color = palette.accentGlow.copy(alpha = 0.55f),
+                            radius = r - 1.5f, center = c, style = Stroke(2f)
+                        )
+                        for (i in 0 until 60) {
+                            val a = Math.toRadians(i * 6.0)
+                            val rr = r - 7f
+                            drawCircle(
+                                color = Color.White.copy(alpha = if (i % 5 == 0) 0.5f else 0.22f),
+                                radius = if (i % 5 == 0) 2.2f else 1.4f,
+                                center = Offset(
+                                    c.x + kotlin.math.cos(a).toFloat() * rr,
+                                    c.y + kotlin.math.sin(a).toFloat() * rr
+                                )
+                            )
+                        }
+                    }
+                    SpinningVinylDisc(
+                        track = track,
+                        rotationDeg = rotationDeg,
+                        accentGlow = palette.accentGlow,
+                        showSpindle = true,
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(discSize)
+                    )
+                }
             }
 
             Column(
@@ -1900,22 +1932,35 @@ fun FullPosterPlayerLayout(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = audioSpecLine,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenPipeline)
-                        .testTag("audio_pipeline_spec_badge")
-                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = audioSpecLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenPipeline)
+                            .testTag("audio_pipeline_spec_badge")
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                    )
+                    if (badgeInfo != null) {
+                        com.example.ui.components.AudioQualityBadge(
+                            tier = badgeInfo.tier,
+                            isBitPerfectActive = isBitPerfectActive,
+                            formatLabel = badgeInfo.formatLabel,
+                            onClick = onOpenPipeline
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2332,5 +2377,310 @@ fun HighResTrackArtwork(
                 )
             }
         }
+    }
+}
+
+/**
+ * Layout #9: Enbees Woofer — an oversized speaker cone cropped by the
+ * top-left of the screen, album art as the dust cap, glass rail on the
+ * right (loop on top), title block bottom-left, shared bottom deck.
+ * Original Canvas drawing in the Enbees brown/gold identity.
+ */
+@Composable
+fun SpeakerConePlayerLayout(
+    track: TrackEntity,
+    playbackState: PlayerUiState,
+    isOnlineTrack: Boolean,
+    parsedSynced: List<LrcLine>,
+    positionMs: Long,
+    durationMs: Long,
+    seekSliderValue: Float,
+    contextSubtitle: String,
+    audioSpecLine: String,
+    palette: PlayerAtmospherePalette,
+    audioOutputState: AudioOutputState,
+    fallbackLyricHint: String,
+    onClose: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenPipeline: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSeekDrag: (Float) -> Unit,
+    onSeekFinish: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onOpenOutputOptions: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    // Gentle cone excursion while playing: the whole driver breathes a
+    // fraction of a percent, like a woofer moving air on bass notes.
+    val pulseTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "woofer_pulse")
+    val pulse by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (playbackState.isPlaying && !playbackState.isBuffering) 1.018f else 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = tween(durationMillis = 620, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "woofer_scale"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(listOf(palette.topBg, palette.midBg, palette.bottomBg))
+            )
+    ) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val diameter = maxWidth * 1.28f
+                val centerX = maxWidth * 0.34f
+                val centerY = maxHeight * 0.44f
+                Box(
+                    modifier = Modifier
+                        .size(diameter)
+                        .offset(x = centerX - diameter / 2, y = centerY - diameter / 2)
+                        .graphicsLayer { scaleX = pulse; scaleY = pulse }
+                        .clickable(onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = center
+                        val r = size.minDimension / 2f
+                        // Mounting rim
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(Color(0xFF4A423C), Color(0xFF241D19), Color(0xFF14100D)),
+                                center = c, radius = r
+                            ),
+                            radius = r, center = c
+                        )
+                        drawCircle(
+                            color = palette.accentGlow.copy(alpha = 0.65f),
+                            radius = r - 2f, center = c, style = Stroke(3f)
+                        )
+                        // Rubber surround (torus shading)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    Color(0xFF0D0B0A), Color(0xFF3A332E),
+                                    Color(0xFF171310), Color(0xFF090807)
+                                ),
+                                center = c, radius = r * 0.94f
+                            ),
+                            radius = r * 0.94f, center = c
+                        )
+                        // Cone sloping inward toward the dust cap
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    Color(0xFF100D0B), Color(0xFF2C2521),
+                                    Color(0xFF463B33), Color(0xFF1B1512)
+                                ),
+                                center = c, radius = r * 0.80f
+                            ),
+                            radius = r * 0.80f, center = c
+                        )
+                        // Cone ribs
+                        for (i in 1..7) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.05f),
+                                radius = r * (0.30f + i * 0.068f),
+                                center = c, style = Stroke(2f)
+                            )
+                            drawCircle(
+                                color = Color.Black.copy(alpha = 0.35f),
+                                radius = r * (0.30f + i * 0.068f) + 2.4f,
+                                center = c, style = Stroke(1.6f)
+                            )
+                        }
+                        // Directional sheen so the cone reads three-dimensional
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                0f to Color.Transparent,
+                                0.12f to Color.White.copy(alpha = 0.10f),
+                                0.26f to Color.Transparent,
+                                0.60f to Color.Transparent,
+                                0.72f to palette.accentGlow.copy(alpha = 0.10f),
+                                0.86f to Color.Transparent,
+                                1f to Color.Transparent,
+                                center = c
+                            ),
+                            startAngle = 0f, sweepAngle = 360f, useCenter = true
+                        )
+                        // Dust-cap seat ring (artwork sits inside)
+                        drawCircle(Color(0xFF0B0908), radius = r * 0.315f, center = c)
+                        drawCircle(
+                            color = palette.accentGlow.copy(alpha = 0.8f),
+                            radius = r * 0.315f, center = c, style = Stroke(3f)
+                        )
+                        // Rim screws
+                        for (i in 0 until 6) {
+                            val a = Math.toRadians(30.0 + i * 60.0)
+                            val pt = Offset(
+                                c.x + kotlin.math.cos(a).toFloat() * r * 0.965f,
+                                c.y + kotlin.math.sin(a).toFloat() * r * 0.965f
+                            )
+                            drawCircle(Color(0xFFC9BBA6), radius = r * 0.022f, center = pt)
+                            drawLine(
+                                Color(0xFF3A2E20),
+                                Offset(pt.x - r * 0.014f, pt.y),
+                                Offset(pt.x + r * 0.014f, pt.y),
+                                strokeWidth = 2.4f
+                            )
+                        }
+                    }
+                    HighResTrackArtwork(
+                        track = track,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize(0.60f)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+
+            // Drag handle / close
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .clickable(onClick = onClose)
+                    .testTag("now_playing_close")
+                    .padding(top = 10.dp, bottom = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.onSurface.copy(alpha = 0.30f))
+                )
+            }
+
+            // Right glass rail: loop on top, then options, favorite,
+            // previous, play/pause, next.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                PosterRailGlassButton(
+                    icon = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                        EnbeesIcons.RepeatOne
+                    } else {
+                        EnbeesIcons.Repeat
+                    },
+                    contentDescription = "Repeat mode",
+                    tint = if (playbackState.repeatMode != PlaybackRepeatMode.OFF) {
+                        palette.accentSoft
+                    } else {
+                        palette.onSurface.copy(alpha = 0.92f)
+                    },
+                    onClick = onCycleRepeat,
+                    modifier = Modifier.testTag("speaker_repeat_button")
+                )
+                PosterRailGlassButton(
+                    icon = EnbeesIcons.MoreDots,
+                    contentDescription = "More options",
+                    tint = palette.onSurface.copy(alpha = 0.92f),
+                    onClick = onOpenOutputOptions
+                )
+                PosterRailGlassButton(
+                    icon = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
+                    contentDescription = "Favorite",
+                    tint = if (track.isFavorite) Color(0xFFFF6B8A) else palette.onSurface.copy(alpha = 0.92f),
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("now_playing_favorite_button")
+                )
+                PosterRailGlassButton(
+                    icon = EnbeesIcons.SkipPrevious,
+                    contentDescription = "Previous track",
+                    tint = palette.onSurface.copy(alpha = 0.95f),
+                    onClick = onSkipPrevious
+                )
+                PosterRailGlassButton(
+                    icon = if (playbackState.isPlaying) EnbeesIcons.Pause else EnbeesIcons.Play,
+                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                    tint = palette.accentSoft,
+                    isBuffering = playbackState.isBuffering,
+                    emphasized = true,
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.testTag("now_playing_play_pause")
+                )
+                PosterRailGlassButton(
+                    icon = EnbeesIcons.SkipNext,
+                    contentDescription = "Next track",
+                    tint = palette.onSurface.copy(alpha = 0.95f),
+                    onClick = onSkipNext
+                )
+            }
+
+            // Title block bottom-left, clear of the rail
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 96.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = track.displayTitle(),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = palette.accentSoft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = track.displayArtist(),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    color = palette.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = contextSubtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = palette.onSurfaceMuted.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                SingleLineKaraokePreview(
+                    parsedSynced = parsedSynced,
+                    positionMs = positionMs,
+                    palette = palette,
+                    fallbackHint = fallbackLyricHint,
+                    onClick = onOpenLyrics
+                )
+            }
+        }
+
+        PlayerBottomDeck(
+            audioSpecLine = audioSpecLine,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            seekSliderValue = seekSliderValue,
+            volumeFraction = audioOutputState.volumeFraction,
+            audioOutputState = audioOutputState,
+            lyricsActive = false,
+            palette = palette,
+            onSeekDrag = onSeekDrag,
+            onSeekFinish = onSeekFinish,
+            onVolumeChange = onVolumeChange,
+            onToggleLyrics = onOpenLyrics,
+            onOpenPipeline = onOpenPipeline,
+            onOpenOutputOptions = onOpenOutputOptions,
+            onOpenQueue = onOpenQueue
+        )
     }
 }

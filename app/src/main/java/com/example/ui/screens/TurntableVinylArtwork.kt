@@ -342,12 +342,11 @@ fun rememberSmoothVinylRotation(
                     lastNanos = frameNanos
                 } else {
                     val elapsedNanos = frameNanos - lastNanos
-                    // Smooth ~45-60fps cap prevents excessive 120Hz CPU ticks on high-refresh OLEDs
-                    if (elapsedNanos >= 22_000_000L) {
-                        val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.10f)
-                        rotationDeg = (rotationDeg + deltaSec * 22f) % 360f
-                        lastNanos = frameNanos
-                    }
+                    // Advance every frame: gating to ~45fps skipped
+                    // alternate frames and made rotation step visibly.
+                    val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    rotationDeg = (rotationDeg + deltaSec * 22f) % 360f
+                    lastNanos = frameNanos
                 }
             }
         }
@@ -510,16 +509,16 @@ private fun DrawScope.drawStaticVinylDisc(
 
     val grooveStart = radius * 0.53f
     val grooveEnd = radius * 0.965f
-    val grooveCount = 26
+    val grooveCount = 64
     val step = (grooveEnd - grooveStart) / grooveCount
     for (i in 0..grooveCount) {
         val r = grooveStart + i * step
-        val isTrackGap = (i == 8 || i == 16 || i == 22)
+        val isTrackGap = (i == 14 || i == 30 || i == 44 || i == 56)
         drawCircle(
-            color = if (isTrackGap) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = if (i % 2 == 0) 0.042f else 0.018f),
+            color = if (isTrackGap) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = if (i % 2 == 0) 0.055f else 0.026f),
             radius = r,
             center = center,
-            style = Stroke(width = if (isTrackGap) 2.2f else 1.1f)
+            style = Stroke(width = if (isTrackGap) 3.2f else 1.1f)
         )
     }
 
@@ -530,10 +529,23 @@ private fun DrawScope.drawStaticVinylDisc(
         useCenter = true
     )
 
+    // Deadwax run-out ring between grooves and label.
+    drawCircle(
+        color = Color.White.copy(alpha = 0.07f),
+        radius = radius * 0.545f,
+        center = center,
+        style = Stroke(width = radius * 0.028f)
+    )
     drawCircle(
         color = Color(0xFF0A090B),
         radius = radius * 0.515f,
         center = center
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = 0.14f),
+        radius = radius * 0.515f,
+        center = center,
+        style = Stroke(width = 1.6f)
     )
 }
 

@@ -390,7 +390,7 @@ fun AudioOutputAndOptionsSheet(
 
             SheetActionRow(
                 icon = EnbeesIcons.LayoutGrid,
-                title = if (isIndonesian) "Layout Pemutar (7 Pratinjau)" else "Player Layout (7 Previews)",
+                title = if (isIndonesian) "Layout Pemutar (${PlayerLayoutStyle.entries.size} Pratinjau)" else "Player Layout (${PlayerLayoutStyle.entries.size} Previews)",
                 subtitle = "${selectedLayout.title(isIndonesian)} • ${selectedLayout.subtitle(isIndonesian)}",
                 onClick = {
                     onDismiss()

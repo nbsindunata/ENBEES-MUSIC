@@ -74,6 +74,14 @@ enum class PlayerLayoutStyle(
         subtitleId = "Artwork layar penuh",
         subtitleEn = "Full-bleed cinematic art",
         icon = EnbeesIcons.OutputPhone
+    ),
+    SPEAKER_CONE(
+        key = "SPEAKER_CONE",
+        titleId = "Speaker Woofer",
+        titleEn = "Woofer Speaker",
+        subtitleId = "Cone besar & rel kaca",
+        subtitleEn = "Oversized cone & glass rail",
+        icon = EnbeesIcons.OutputSpeaker
     );
 
     fun title(isIndonesian: Boolean): String = if (isIndonesian) titleId else titleEn

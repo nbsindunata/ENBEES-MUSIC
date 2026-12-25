@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -111,9 +112,21 @@ fun CassetteTapePlayerLayout(
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
-    val reelRotation = rememberSmoothVinylRotation(
+    // Real cassette physics: both reels turn the SAME way (tape travels
+    // left -> right along the bottom, so both rotate counter-clockwise),
+    // but at different speeds — linear tape speed is constant, so the
+    // fuller pack turns slower (omega = v / r). Angles accumulate per
+    // frame for perfectly smooth motion.
+    val (leftPackNorm, rightPackNorm) = computeCassetteReelRadii(
+        progress = seekSliderValue.coerceIn(0f, 1f),
+        hubRadius = 0.135f,
+        maxPackRadius = 0.255f
+    )
+    val (leftReelAngle, rightReelAngle) = rememberCassetteReelAngles(
         isPlaying = playbackState.isPlaying,
-        isBuffering = playbackState.isBuffering
+        isBuffering = playbackState.isBuffering,
+        leftPackRadius = leftPackNorm,
+        rightPackRadius = rightPackNorm
     )
     val tapeTravelPhase = rememberTapeTravelPhase(
         isPlaying = playbackState.isPlaying,
@@ -146,7 +159,6 @@ fun CassetteTapePlayerLayout(
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val progress = seekSliderValue.coerceIn(0f, 1f)
-                    val spinDeg = reelRotation * 2.2f
 
                     // Full internal clear-shell mechanics + live transferring brown ferric oxide reels
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -227,7 +239,10 @@ fun CassetteTapePlayerLayout(
                         )
 
                         // Draw left & right brown oxide tape packs (right starts EMPTY at 0%, left ends EMPTY at 100%)
-                        listOf(leftCenter to leftTapeR, rightCenter to rightTapeR).forEach { (center, packR) ->
+                        listOf(
+                            Triple(leftCenter, leftTapeR, leftReelAngle),
+                            Triple(rightCenter, rightTapeR, rightReelAngle)
+                        ).forEach { (center, packR, reelAngle) ->
                             // Visible subtle transparent clear-window backing ring behind hub
                             drawCircle(
                                 color = Color(0xFF0E0C0C).copy(alpha = 0.56f),
@@ -270,7 +285,7 @@ fun CassetteTapePlayerLayout(
                                     r += ringStep
                                 }
                                 // Rotating specular brown ribbon sheen
-                                rotate(degrees = spinDeg, pivot = center) {
+                                rotate(degrees = reelAngle, pivot = center) {
                                     val sheenR = (hubRadius + packR) * 0.5f
                                     val sheenWidth = (packR - hubRadius).coerceAtLeast(3f) * 0.55f
                                     for (arcIdx in 0 until 2) {
@@ -289,8 +304,8 @@ fun CassetteTapePlayerLayout(
                         }
 
                         // Rotating white/clear toothed reel hubs
-                        drawTapeReelHub(leftCenter, hubRadius, spinDeg)
-                        drawTapeReelHub(rightCenter, hubRadius, spinDeg)
+                        drawTapeReelHub(leftCenter, hubRadius, leftReelAngle)
+                        drawTapeReelHub(rightCenter, hubRadius, rightReelAngle)
 
                         // Center window ruler / progress tick strip between spools
                         val tickCount = 6
@@ -322,7 +337,7 @@ fun CassetteTapePlayerLayout(
                         listOf(leftGuide, rightGuide).forEach { pt ->
                             drawCircle(Color(0xFFD6D3D1), radius = rollerR, center = pt)
                             drawCircle(Color(0xFF3F3F46), radius = rollerR * 0.46f, center = pt)
-                            rotate(degrees = reelRotation * 4.5f, pivot = pt) {
+                            rotate(degrees = -tapeTravelPhase * 720f, pivot = pt) {
                                 drawLine(
                                     color = Color(0xFF27272A),
                                     start = Offset(pt.x - rollerR * 0.82f, pt.y),
@@ -621,15 +636,24 @@ fun VintageRadioPlayerLayout(
             // Classic brushed-metal & walnut receiver faceplate
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF211C18),
-                border = BorderStroke(1.5.dp, Color(0xFF5D4B3B)),
+                color = Color(0xFF1B130E),
+                border = BorderStroke(2.dp, Color(0xFF7A5A38)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 420.dp)
                     .shadow(18.dp, RoundedCornerShape(24.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF4A3421), Color(0xFF2A1D13),
+                                    Color(0xFF1D140E), Color(0xFF3A2818)
+                                )
+                            )
+                        )
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Glowing backlit analog FM tuner scale
@@ -694,6 +718,37 @@ fun VintageRadioPlayerLayout(
                                     cap = StrokeCap.Round
                                 )
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                listOf("88", "92", "96", "100", "104", "108").forEach { n ->
+                                    Text(
+                                        n, fontSize = 8.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Color(0xFFE6B66E).copy(alpha = 0.75f)
+                                    )
+                                }
+                            }
+                        }
+                        // Glass reflection over the dial window
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val glare = Path().apply {
+                                moveTo(size.width * 0.08f, 0f)
+                                lineTo(size.width * 0.30f, 0f)
+                                lineTo(size.width * 0.12f, size.height)
+                                lineTo(0f, size.height)
+                                close()
+                            }
+                            drawPath(glare, Color.White.copy(alpha = 0.07f))
+                            val glare2 = Path().apply {
+                                moveTo(size.width * 0.72f, 0f)
+                                lineTo(size.width * 0.82f, 0f)
+                                lineTo(size.width * 0.64f, size.height)
+                                lineTo(size.width * 0.56f, size.height)
+                                close()
+                            }
+                            drawPath(glare2, Color.White.copy(alpha = 0.045f))
                         }
                     }
 
@@ -705,28 +760,72 @@ fun VintageRadioPlayerLayout(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(116.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(1.5.dp, Color(0xFF6B5947), RoundedCornerShape(16.dp))
+                                .size(122.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF14100D))
+                                .border(2.dp, Color(0xFF8A6A42), CircleShape)
                                 .clickable(onClick = onTogglePlayPause),
                             contentAlignment = Alignment.Center
                         ) {
                             HighResTrackArtwork(
                                 track = track,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize(0.62f)
+                                    .clip(CircleShape)
                             )
-                            // Fine perforated acoustic grille sheen overlay
+                            // Speaker cone depth: surround ring, concentric
+                            // grille rings and radial ribs over the artwork.
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val step = 12f
-                                var y = step / 2f
-                                while (y < size.height) {
-                                    var x = step / 2f
-                                    while (x < size.width) {
-                                        drawCircle(Color.Black.copy(alpha = 0.22f), radius = 1.6f, center = Offset(x, y))
-                                        x += step
-                                    }
-                                    y += step
+                                val c = center
+                                val r = size.minDimension / 2f
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+                                        center = c, radius = r
+                                    ),
+                                    radius = r, center = c
+                                )
+                                for (i in 1..5) {
+                                    drawCircle(
+                                        color = Color(0xFFC8A165).copy(alpha = 0.30f - i * 0.035f),
+                                        radius = r * (0.34f + i * 0.125f),
+                                        center = c,
+                                        style = Stroke(width = 2.2f)
+                                    )
+                                }
+                                for (i in 0 until 24) {
+                                    val a = Math.toRadians(i * 15.0)
+                                    drawLine(
+                                        color = Color.Black.copy(alpha = 0.28f),
+                                        start = Offset(
+                                            c.x + cos(a).toFloat() * r * 0.36f,
+                                            c.y + sin(a).toFloat() * r * 0.36f
+                                        ),
+                                        end = Offset(
+                                            c.x + cos(a).toFloat() * r * 0.97f,
+                                            c.y + sin(a).toFloat() * r * 0.97f
+                                        ),
+                                        strokeWidth = 2f
+                                    )
+                                }
+                                drawCircle(
+                                    color = Color(0xFFD9B98C).copy(alpha = 0.8f),
+                                    radius = r * 0.325f, center = c, style = Stroke(2.4f)
+                                )
+                                // Four mounting screws on the rim
+                                for (i in 0 until 4) {
+                                    val a = Math.toRadians(45.0 + i * 90.0)
+                                    val pt = Offset(
+                                        c.x + cos(a).toFloat() * r * 0.93f,
+                                        c.y + sin(a).toFloat() * r * 0.93f
+                                    )
+                                    drawCircle(Color(0xFFB8A88F), radius = 5f, center = pt)
+                                    drawLine(
+                                        Color(0xFF3A2E20),
+                                        Offset(pt.x - 3.4f, pt.y), Offset(pt.x + 3.4f, pt.y),
+                                        strokeWidth = 1.6f
+                                    )
                                 }
                             }
                         }
@@ -775,6 +874,32 @@ fun VintageRadioPlayerLayout(
                                 RotaryKnob(label = "VOL", angleDeg = audioOutputState.volumeFraction * 220f - 110f)
                             }
                         }
+                    }
+
+                    // Brand plate with stereo pilot lamp
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (playbackState.isPlaying) Color(0xFFFFB74D)
+                                    else Color(0xFF5D4B3B)
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "ENBEES  HI-RES  TUNER",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 2.5.sp,
+                            color = Color(0xFFD9B98C).copy(alpha = 0.9f)
+                        )
                     }
                 }
             }
@@ -890,8 +1015,64 @@ fun MiniDiscPlayerLayout(
                     .clickable(onClick = onTogglePlayPause)
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // Smoked translucent shell depth + corner screws
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.13f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.22f)
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            )
+                        )
+                        listOf(
+                            Offset(18f, 18f), Offset(size.width - 18f, 18f),
+                            Offset(18f, size.height - 18f), Offset(size.width - 18f, size.height - 18f)
+                        ).forEach { pt ->
+                            drawCircle(Color(0xFFCBD5E1).copy(alpha = 0.85f), radius = 6f, center = pt)
+                            drawLine(Color(0xFF334155), Offset(pt.x - 3.6f, pt.y), Offset(pt.x + 3.6f, pt.y), strokeWidth = 1.6f)
+                            drawLine(Color(0xFF334155), Offset(pt.x, pt.y - 3.6f), Offset(pt.x, pt.y + 3.6f), strokeWidth = 1.6f)
+                        }
+                        // Bottom loading groove
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = 0.35f),
+                            topLeft = Offset(size.width * 0.18f, size.height - 16f),
+                            size = Size(size.width * 0.64f, 6f),
+                            cornerRadius = CornerRadius(3f, 3f)
+                        )
+                    }
+                    // Handwritten-style label strip
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(0.78f)
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xEBF6F0E6))
+                            .border(0.75.dp, Color.Black.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = track.displayTitle(),
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1C1917), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${track.displayArtist()}  •  ENBEES MD",
+                            fontSize = 8.5.sp, fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF57534E), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     // Spinning iridescent optical disc inside cartridge
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(22.dp), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 56.dp, bottom = 20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         val sizeDp = minOf(maxWidth, maxHeight)
                         Canvas(modifier = Modifier.size(sizeDp)) {
                             val c = Offset(size.width / 2f, size.height / 2f)
@@ -915,26 +1096,91 @@ fun MiniDiscPlayerLayout(
                                 )
                             }
                             drawCircle(Color.White.copy(alpha = 0.4f), radius = r - 1.5f, center = c, style = Stroke(2f))
+                            // Recorded data area rings
+                            for (i in 0 until 14) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = if (i % 2 == 0) 0.10f else 0.045f),
+                                    radius = r * (0.52f + i * 0.033f),
+                                    center = c, style = Stroke(1.2f)
+                                )
+                            }
                             drawCircle(Color(0xFF0A0A0B), radius = r * 0.46f, center = c)
+                            // Metal hub with drive teeth
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color(0xFFE5E7EB), Color(0xFF9CA3AF), Color(0xFF4B5563)),
+                                    center = c, radius = r * 0.30f
+                                ),
+                                radius = r * 0.30f, center = c
+                            )
+                            rotate(degrees = discRotation * 1.6f, pivot = c) {
+                                for (i in 0 until 6) {
+                                    val a = Math.toRadians(i * 60.0)
+                                    drawCircle(
+                                        color = Color(0xFF1F2937),
+                                        radius = r * 0.045f,
+                                        center = Offset(
+                                            c.x + cos(a).toFloat() * r * 0.21f,
+                                            c.y + sin(a).toFloat() * r * 0.21f
+                                        )
+                                    )
+                                }
+                            }
                         }
                         HighResTrackArtwork(
                             track = track,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(sizeDp * 0.44f)
+                                .size(sizeDp * 0.40f)
                                 .clip(CircleShape)
+                                .border(2.dp, Color(0xFFD9B98C).copy(alpha = 0.85f), CircleShape)
                         )
                     }
 
-                    // Metallic shutter latch accent on right edge
+                    // Metallic shutter with stamped ridges on right edge
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .width(24.dp)
-                            .height(104.dp)
+                            .width(26.dp)
+                            .height(116.dp)
                             .clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFD6D3D1), Color(0xFF8A8580), Color(0xFFC9C4BC))
+                                )
+                            )
+                            .border(0.75.dp, Color.Black.copy(alpha = 0.35f), RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp))
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            for (i in 0 until 7) {
+                                val y = size.height * (0.14f + i * 0.12f)
+                                drawLine(
+                                    Color.Black.copy(alpha = 0.30f),
+                                    Offset(4f, y), Offset(size.width - 4f, y),
+                                    strokeWidth = 2.4f, cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    Color.White.copy(alpha = 0.45f),
+                                    Offset(4f, y + 2.6f), Offset(size.width - 4f, y + 2.6f),
+                                    strokeWidth = 1.4f, cap = StrokeCap.Round
+                                )
+                            }
+                            // Slide arrow
+                            val ay = size.height * 0.5f
+                            drawLine(Color(0xFF292524), Offset(size.width * 0.30f, ay), Offset(size.width * 0.72f, ay), strokeWidth = 3f, cap = StrokeCap.Round)
+                            drawLine(Color(0xFF292524), Offset(size.width * 0.56f, ay - 6f), Offset(size.width * 0.72f, ay), strokeWidth = 3f, cap = StrokeCap.Round)
+                            drawLine(Color(0xFF292524), Offset(size.width * 0.56f, ay + 6f), Offset(size.width * 0.72f, ay), strokeWidth = 3f, cap = StrokeCap.Round)
+                        }
+                    }
+                    // Write-protect tab, bottom-left
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(14.dp)
+                            .size(width = 22.dp, height = 12.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFFE57373).copy(alpha = 0.85f))
+                            .border(0.75.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(3.dp))
                     )
                     Text(
                         text = "MD  74",
@@ -943,8 +1189,8 @@ fun MiniDiscPlayerLayout(
                         fontFamily = FontFamily.Monospace,
                         color = palette.onSurface.copy(alpha = 0.7f),
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 40.dp, bottom = 14.dp)
                     )
                 }
             }
@@ -1091,6 +1337,44 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTapeReelHub(
     }
 }
 
+/**
+ * Accumulates left/right cassette reel angles with differential speed:
+ * omega proportional to 1/packRadius, counter-clockwise (negative) so
+ * the tape visibly travels from the left pack to the right pack.
+ * Updated every frame from the frame clock — no stepping.
+ */
+@Composable
+private fun rememberCassetteReelAngles(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    leftPackRadius: Float,
+    rightPackRadius: Float
+): Pair<Float, Float> {
+    var leftAngle by remember { mutableFloatStateOf(0f) }
+    var rightAngle by remember { mutableFloatStateOf(0f) }
+    val leftR by rememberUpdatedState(leftPackRadius)
+    val rightR by rememberUpdatedState(rightPackRadius)
+    LaunchedEffect(isPlaying, isBuffering) {
+        if (!isPlaying || isBuffering) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                } else {
+                    val deltaSec = ((frameNanos - lastNanos) / 1_000_000_000f)
+                        .coerceIn(0f, 0.05f)
+                    // Constant linear tape speed: fuller pack, slower turn.
+                    leftAngle = (leftAngle - deltaSec * 15f / leftR.coerceAtLeast(0.05f)) % 360f
+                    rightAngle = (rightAngle - deltaSec * 15f / rightR.coerceAtLeast(0.05f)) % 360f
+                    lastNanos = frameNanos
+                }
+            }
+        }
+    }
+    return leftAngle to rightAngle
+}
+
 @Composable
 private fun rememberTapeTravelPhase(
     isPlaying: Boolean,
@@ -1106,11 +1390,9 @@ private fun rememberTapeTravelPhase(
                     lastNanos = frameNanos
                 } else {
                     val elapsedNanos = frameNanos - lastNanos
-                    if (elapsedNanos >= 33_000_000L) {
-                        val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.10f)
-                        phase = (phase + deltaSec * 2.2f) % 1f
-                        lastNanos = frameNanos
-                    }
+                    val deltaSec = (elapsedNanos / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    phase = (phase + deltaSec * 2.2f) % 1f
+                    lastNanos = frameNanos
                 }
             }
         }
@@ -1181,6 +1463,32 @@ private fun RotaryKnob(label: String, angleDeg: Float) {
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                // Knurled edge ticks
+                for (i in 0 until 24) {
+                    val a = Math.toRadians(i * 15.0)
+                    val r = size.minDimension / 2f
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        start = Offset(
+                            center.x + cos(a).toFloat() * r * 0.86f,
+                            center.y + sin(a).toFloat() * r * 0.86f
+                        ),
+                        end = Offset(
+                            center.x + cos(a).toFloat() * r * 0.99f,
+                            center.y + sin(a).toFloat() * r * 0.99f
+                        ),
+                        strokeWidth = 2f
+                    )
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
+                        center = Offset(center.x - size.minDimension * 0.18f, center.y - size.minDimension * 0.18f),
+                        radius = size.minDimension * 0.42f
+                    ),
+                    radius = size.minDimension * 0.42f,
+                    center = Offset(center.x - size.minDimension * 0.18f, center.y - size.minDimension * 0.18f)
+                )
                 rotate(degrees = angleDeg, pivot = center) {
                     drawLine(
                         color = Color(0xFF1C1917),

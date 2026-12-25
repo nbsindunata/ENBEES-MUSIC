@@ -526,6 +526,33 @@ fun PlayerScreen(
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true }
                     )
+                    PlayerLayoutStyle.SPEAKER_CONE -> SpeakerConePlayerLayout(
+                        track = track,
+                        playbackState = playbackState,
+                        isOnlineTrack = isOnlineTrack,
+                        parsedSynced = parsedSynced,
+                        positionMs = effectivePositionMs,
+                        durationMs = duration,
+                        seekSliderValue = seekSliderValue,
+                        contextSubtitle = contextSubtitle,
+                        audioSpecLine = audioSpecLine,
+                        palette = palette,
+                        audioOutputState = audioOutputState,
+                        fallbackLyricHint = strings.lyricsEmptyTitle,
+                        onClose = onClose,
+                        onOpenLyrics = { showLyricsMode = true },
+                        onOpenPipeline = openPipelineHandler,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onCycleRepeat = onCycleRepeat,
+                        onSeekDrag = seekDragHandler,
+                        onSeekFinish = seekFinishHandler,
+                        onVolumeChange = onSetMediaVolumeFraction,
+                        onOpenOutputOptions = { showOutputOptionsSheet = true },
+                        onOpenQueue = { showQueueSheet = true }
+                    )
                     PlayerLayoutStyle.FULL_POSTER -> FullPosterPlayerLayout(
                         track = track,
                         playbackState = playbackState,
@@ -869,30 +896,14 @@ private fun TurntablePlayerLayout(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val badgeInfo = LocalPlayerQualityBadgeInfo.current
-                val isUsbDirectActive = LocalPlayerBitPerfectActive.current
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = track.displayArtist(),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                        color = palette.onSurfaceMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (badgeInfo != null) {
-                        com.example.ui.components.AudioQualityBadge(
-                            tier = badgeInfo.tier,
-                            isBitPerfectActive = isUsbDirectActive,
-                            formatLabel = badgeInfo.formatLabel,
-                            onClick = onOpenPipeline
-                        )
-                    }
-                }
+                // Quality badge lives once, in the bottom deck spec row.
+                Text(
+                    text = track.displayArtist(),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    color = palette.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = contextSubtitle,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),

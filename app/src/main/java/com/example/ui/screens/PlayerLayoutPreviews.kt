@@ -51,8 +51,8 @@ import com.example.ui.theme.LocalEnbeesAccents
 import java.util.Locale
 
 /**
- * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 8
- * Enbees Music player layouts (Signature, Turntable, Cassette, Vintage Radio, MiniDisc, Cover, Vinyl, Poster).
+ * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 9
+ * Enbees Music player layouts (Signature, Turntable, Cassette, Vintage Radio, MiniDisc, Cover, Vinyl, Poster, Woofer).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -304,6 +304,27 @@ fun PlayerLayoutMiniPreview(
                 drawCircle(Color(0xFF0C0B0D), radius = 3.5f, center = c)
                 drawLine(accentSoft, Offset(w * 0.25f, h * 0.69f), Offset(w * 0.75f, h * 0.69f), strokeWidth = 5f, cap = StrokeCap.Round)
                 drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.84f))
+            }
+
+            PlayerLayoutStyle.SPEAKER_CONE -> {
+                // Oversized cropped woofer cone, art dust cap, right rail
+                val c = Offset(w * 0.30f, h * 0.36f)
+                val r = w * 0.58f
+                drawCircle(Color(0xFF241D19), radius = r, center = c)
+                drawCircle(accent.copy(alpha = 0.65f), radius = r - 2f, center = c, style = Stroke(2f))
+                drawCircle(Color(0xFF171310), radius = r * 0.80f, center = c)
+                drawCircle(Color.White.copy(alpha = 0.10f), radius = r * 0.62f, center = c, style = Stroke(1.6f))
+                drawCircle(Color.White.copy(alpha = 0.08f), radius = r * 0.46f, center = c, style = Stroke(1.6f))
+                drawCircle(accent.copy(alpha = 0.80f), radius = r * 0.30f, center = c)
+                for (i in 0 until 6) {
+                    drawCircle(
+                        if (i == 4) accent.copy(alpha = 0.9f) else mutedLine,
+                        radius = 5.5f,
+                        center = Offset(w * 0.88f, h * (0.30f + i * 0.10f))
+                    )
+                }
+                drawLine(accentSoft, Offset(w * 0.08f, h * 0.80f), Offset(w * 0.58f, h * 0.80f), strokeWidth = 5f, cap = StrokeCap.Round)
+                drawLine(mutedLine, Offset(w * 0.08f, h * 0.87f), Offset(w * 0.40f, h * 0.87f), strokeWidth = 3.5f, cap = StrokeCap.Round)
             }
 
             PlayerLayoutStyle.FULL_POSTER -> {

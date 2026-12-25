@@ -232,7 +232,7 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster, Woofer Speaker.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()// Dramatic Tribute from Enbees
     var enbeesTributeEyebrow: String = "FROM ENBEES, TO THE TRUE LISTENER"
