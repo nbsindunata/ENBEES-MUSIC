@@ -5547,7 +5547,7 @@ class OnlineStreamRepository(
             "h.e.r", "giveon", "khalid", "doja cat", "nicki minaj", "cardi b",
             "megan thee stallion", "lil nas x", "jack harlow", "21 savage",
             "future", "metro boomin", "tyler the creator", "asap rocky",
-            "a$ap rocky", "logic", "nf", "macklemore", "wiz khalifa",
+            "logic", "nf", "macklemore", "wiz khalifa",
             "usher", "chris brown", "trey songz", "ne-yo", "alicia keys",
             "beyonce", "rihanna", "tinashe", "jhene aiko", "kehlani",
             "rich brian", "niko", "warren hue", "saykoji", "iye", "ramengvrl"
