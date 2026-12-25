@@ -30,6 +30,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -201,6 +204,13 @@ class OnlineStreamRepository(
     // emitted / HTTP error) instead of guessing from a 2-track queue.
     @Volatile var lastRadioFillDiagnostic: String = ""
         private set
+    private val _radioFillDiagnosticFlow = MutableStateFlow("")
+    val radioFillDiagnosticFlow: StateFlow<String> = _radioFillDiagnosticFlow.asStateFlow()
+
+    private fun setRadioDiagnostic(text: String) {
+        lastRadioFillDiagnostic = text
+        _radioFillDiagnosticFlow.value = text
+    }
     @Volatile private var lastHttpDiagnostic: String = ""
 
     private val fastClient: OkHttpClient by lazy {
@@ -1786,7 +1796,9 @@ class OnlineStreamRepository(
                 preserveOrder: Boolean = false
             ): Int {
                 if (hits.isEmpty()) return 0
-                val filteredRaw = filterSameGenreAndLanguageCandidates(
+                setRadioDiagnostic("$sourceLabel: ${hits.size} hasil, menyaring genre…")
+                val filteredRaw = try {
+                    filterSameGenreAndLanguageCandidates(
                     candidates = hits,
                     finishedTrack = anchorTrack,
                     recentlyPlayedStableIds = excludedStableIds,
@@ -1795,16 +1807,22 @@ class OnlineStreamRepository(
                     recentlyPlayedTracks = excludedTracks,
                     allowIndianBollywood = allowIndianBollywood,
                     excludedIdentityKeys = excludedIdentityKeys,
-                    rejectedArtists = normRejectedArtists,
-                    rejectedGenres = normRejectedGenres
-                )
+                        rejectedArtists = normRejectedArtists,
+                        rejectedGenres = normRejectedGenres
+                    )
+                } catch (t: Throwable) {
+                    setRadioDiagnostic(
+                        "$sourceLabel: saringan genre gagal ${t.javaClass.simpleName}: ${t.message}"
+                    )
+                    throw t
+                }
                 val filtered = if (preserveOrder) filteredRaw else filteredRaw.sortedByDescending { cand ->
                     computeOriginalityScore(cand, "") +
                         (if (cand.filePath.startsWith("http", ignoreCase = true)) 8 else 0) +
                         (if (cand.durationMs in 120_000L..480_000L) 6 else 0)
                 }
-                lastRadioFillDiagnostic =
-                    "$sourceLabel: ${hits.size} hasil, ${filtered.size} lolos genre, memasukkan ke antrean…"
+                setRadioDiagnostic(
+                    "$sourceLabel: ${hits.size} hasil, ${filtered.size} lolos genre, memasukkan ke antrean…")
                 var emittedHere = 0
                 emitMutex.withLock {
                     for (cand in filtered) {
@@ -1831,10 +1849,11 @@ class OnlineStreamRepository(
                     "[RADIO_FILL] $sourceLabel hits=${hits.size} " +
                         "filtered=${filtered.size} emitted=$emittedHere total=$resolvedTotal"
                 )
-                lastRadioFillDiagnostic =
+                setRadioDiagnostic(
                     "$sourceLabel: ${hits.size} hasil, ${filtered.size} lolos genre, " +
                         "$emittedHere masuk antrean (total $resolvedTotal)" +
                         if (lastHttpDiagnostic.isNotBlank()) " • $lastHttpDiagnostic" else ""
+                )
                 return emittedHere
             }
 
@@ -1847,30 +1866,31 @@ class OnlineStreamRepository(
             val radioHits = runCatching {
                 fetchYouTubeRadioQueue(anchorTrack, cleanArtist, cleanTitle)
             }.getOrDefault(emptyList())
-            emitFiltered(radioHits, "youtube-radio", preserveOrder = true)
+            runCatching { emitFiltered(radioHits, "youtube-radio", preserveOrder = true) }
+                .onFailure {
+                    setRadioDiagnostic(
+                        "youtube-radio gagal ${it.javaClass.simpleName}: ${it.message}"
+                    )
+                }
 
             // 2) Peer-artist searches only if radio came back thin, two at
             //    a time on the patient client, emitting as each lands.
             if (resolvedTotal < 8) {
                 val fallbackQueries =
-                    (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct()
-                for (chunk in fallbackQueries.chunked(2)) {
-                    if (resolvedTotal >= quickGoal) break
-                    coroutineScope {
-                        chunk.map { q ->
-                            launch {
-                                // Full race (InnerTube + NewPipe + Piped):
-                                // raw InnerTube alone can return empty on
-                                // device while NewPipe search works, which
-                                // left the queue at one lookahead pick.
-                                val hits = withTimeoutOrNull(12_000L) {
-                                    runCatching { fetchYouTube(q).tracks }
-                                        .getOrDefault(emptyList())
-                                } ?: emptyList()
-                                emitFiltered(hits, "quick q='$q'")
-                            }
-                        }.joinAll()
-                    }
+                    (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct().take(4)
+                for (q in fallbackQueries) {
+                    if (resolvedTotal >= 8) break
+                    setRadioDiagnostic("radio tipis ($resolvedTotal), mencari '$q'…")
+                    val hits = withTimeoutOrNull(10_000L) {
+                        runCatching { fetchYouTube(q).tracks }
+                            .getOrDefault(emptyList())
+                    } ?: emptyList()
+                    runCatching { emitFiltered(hits, "quick q='$q'") }
+                        .onFailure {
+                            setRadioDiagnostic(
+                                "quick q='$q' gagal ${it.javaClass.simpleName}: ${it.message}"
+                            )
+                        }
                 }
             }
             Log.i(
@@ -1878,8 +1898,13 @@ class OnlineStreamRepository(
                 "[RADIO_FILL] quick online done emitted=$resolvedTotal " +
                     "genre=${genreEraProfile.genreLabel}"
             )
+            if (resolvedTotal > 0) {
+                aiPlanDeferred.cancel()
+                return@withContext resolvedTotal
+            }
         }
 
+        setRadioDiagnostic("radio kosong, menunggu rencana AI…")
         val (aiPlan, seedReleaseYear) = aiPlanDeferred.await()
         val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
         val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
@@ -3512,7 +3537,7 @@ class OnlineStreamRepository(
             }
         }
         if (videoId.isNullOrBlank()) {
-            lastRadioFillDiagnostic = "radio: seed tidak ketemu ($lastHttpDiagnostic)"
+            setRadioDiagnostic("radio: seed tidak ketemu ($lastHttpDiagnostic)")
             return emptyList()
         }
         // Try in order, each only if the previous came back empty:
@@ -3530,11 +3555,11 @@ class OnlineStreamRepository(
             val tracks = fetchRadioPanel(url, clientName, playlistId, videoId, withVisitorData)
             if (tracks.isNotEmpty()) {
                 Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId client=$clientName vd=$withVisitorData tracks=${tracks.size}")
-                lastRadioFillDiagnostic = "radio $clientName: ${tracks.size} lagu"
+                setRadioDiagnostic("radio $clientName: ${tracks.size} lagu, menyaring genre…")
                 return tracks
             }
         }
-        lastRadioFillDiagnostic = "radio kosong ($lastHttpDiagnostic)"
+        setRadioDiagnostic("radio kosong ($lastHttpDiagnostic)")
         Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId tracks=0 http=$lastHttpDiagnostic")
         return emptyList()
     }

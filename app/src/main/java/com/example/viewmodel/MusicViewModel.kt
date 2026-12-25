@@ -716,6 +716,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
+        // Live radio-fill stage for the queue-sheet diagnostic line.
+        viewModelScope.launch {
+            onlineStreamRepository.radioFillDiagnosticFlow.collect { stage ->
+                if (stage.isNotBlank()) _radioFillDiagnostic.value = stage
+            }
+        }
         viewModelScope.launch {
             val initialSmart = runCatching { preferencesRepository.preferencesFlow.first().smartShuffleEnabled }.getOrDefault(true)
             val initialMode = if (initialSmart) PlaybackShuffleMode.SMART_SHUFFLE else PlaybackShuffleMode.NORMAL
