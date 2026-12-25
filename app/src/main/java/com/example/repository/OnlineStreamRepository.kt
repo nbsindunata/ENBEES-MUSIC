@@ -1755,71 +1755,95 @@ class OnlineStreamRepository(
                 else -> emptyList()
             }.filter { MetadataParser.normalize(it) != anchorArtistNorm }
             val peerQueries = peerArtists.take(8).map { "$it official audio" }
-            val quickQueries = (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct()
             val quickGoal = minOf(goal, 14)
             val emitMutex = Mutex()
-            // Emit each query's songs the moment that query lands. The old
-            // awaitAll() meant one hung search (blocking socket IO ignores
-            // coroutine timeouts) held every finished result hostage and
-            // the queue stayed at one track for minutes. Single InnerTube
-            // search per query too: the multi-engine race spawned ~20
-            // blocking calls that saturated the network they shared.
-            coroutineScope {
-                quickQueries.map { q ->
-                    launch {
-                        val hits = runCatching {
-                            fetchYouTubeViaInnerTube(q).tracks
-                        }.getOrDefault(emptyList())
-                        if (hits.isEmpty()) return@launch
-                        val filtered = filterSameGenreAndLanguageCandidates(
-                            candidates = hits,
-                            finishedTrack = anchorTrack,
-                            recentlyPlayedStableIds = excludedStableIds,
-                            recentlyPlayedCoreTitles = excludedCoreTitles,
-                            expectedLanguage = expectedBaseLang,
-                            recentlyPlayedTracks = excludedTracks,
-                            allowIndianBollywood = allowIndianBollywood,
-                            excludedIdentityKeys = excludedIdentityKeys,
-                            rejectedArtists = normRejectedArtists,
-                            rejectedGenres = normRejectedGenres
-                        ).sortedByDescending { cand ->
-                            computeOriginalityScore(cand, "") +
-                                (if (cand.filePath.startsWith("http", ignoreCase = true)) 8 else 0) +
-                                (if (cand.durationMs in 120_000L..480_000L) 6 else 0)
+
+            suspend fun emitFiltered(
+                hits: List<TrackEntity>,
+                sourceLabel: String,
+                preserveOrder: Boolean = false
+            ): Int {
+                if (hits.isEmpty()) return 0
+                val filteredRaw = filterSameGenreAndLanguageCandidates(
+                    candidates = hits,
+                    finishedTrack = anchorTrack,
+                    recentlyPlayedStableIds = excludedStableIds,
+                    recentlyPlayedCoreTitles = excludedCoreTitles,
+                    expectedLanguage = expectedBaseLang,
+                    recentlyPlayedTracks = excludedTracks,
+                    allowIndianBollywood = allowIndianBollywood,
+                    excludedIdentityKeys = excludedIdentityKeys,
+                    rejectedArtists = normRejectedArtists,
+                    rejectedGenres = normRejectedGenres
+                )
+                val filtered = if (preserveOrder) filteredRaw else filteredRaw.sortedByDescending { cand ->
+                    computeOriginalityScore(cand, "") +
+                        (if (cand.filePath.startsWith("http", ignoreCase = true)) 8 else 0) +
+                        (if (cand.durationMs in 120_000L..480_000L) 6 else 0)
+                }
+                var emittedHere = 0
+                emitMutex.withLock {
+                    for (cand in filtered) {
+                        if (resolvedTotal >= quickGoal) break
+                        if (tryEnqueueCandidate(
+                                cand,
+                                expectedBaseLang.displayName,
+                                genreEraProfile.genreLabel,
+                                maxPerArtist = 2
+                            )
+                        ) {
+                            if (emitCandidate(
+                                    cand,
+                                    expectedBaseLang.displayName,
+                                    genreEraProfile.genreLabel,
+                                    usedAi = false
+                                )
+                            ) emittedHere++
                         }
-                        var emittedHere = 0
-                        emitMutex.withLock {
-                            for (cand in filtered) {
-                                if (resolvedTotal >= quickGoal || emittedHere >= 2) break
-                                if (tryEnqueueCandidate(
-                                        cand,
-                                        expectedBaseLang.displayName,
-                                        genreEraProfile.genreLabel,
-                                        maxPerArtist = 2
-                                    )
-                                ) {
-                                    if (emitCandidate(
-                                            cand,
-                                            expectedBaseLang.displayName,
-                                            genreEraProfile.genreLabel,
-                                            usedAi = false
-                                        )
-                                    ) emittedHere++
-                                }
-                            }
-                        }
-                        Log.i(
-                            TAG,
-                            "[RADIO_FILL] quick q='$q' hits=${hits.size} " +
-                                "filtered=${filtered.size} emitted=$emittedHere total=$resolvedTotal"
-                        )
                     }
-                }.joinAll()
+                }
+                Log.i(
+                    TAG,
+                    "[RADIO_FILL] $sourceLabel hits=${hits.size} " +
+                        "filtered=${filtered.size} emitted=$emittedHere total=$resolvedTotal"
+                )
+                return emittedHere
+            }
+
+            // 1) One YouTube Music radio request for the seed song. On the
+            //    slow links this app actually runs on (single-digit KB/s
+            //    in user screenshots), ten parallel searches split the
+            //    bandwidth and every response died unfinished at the
+            //    timeout, leaving exactly one recommendation. One request
+            //    gets the whole pipe and returns ~50 related songs.
+            val radioHits = runCatching {
+                fetchYouTubeRadioQueue(anchorTrack, cleanArtist, cleanTitle)
+            }.getOrDefault(emptyList())
+            emitFiltered(radioHits, "youtube-radio", preserveOrder = true)
+
+            // 2) Peer-artist searches only if radio came back thin, two at
+            //    a time on the patient client, emitting as each lands.
+            if (resolvedTotal < 8) {
+                val fallbackQueries =
+                    (peerQueries + genreEraProfile.searchKeywords.take(2)).distinct()
+                for (chunk in fallbackQueries.chunked(2)) {
+                    if (resolvedTotal >= quickGoal) break
+                    coroutineScope {
+                        chunk.map { q ->
+                            launch {
+                                val hits = runCatching {
+                                    fetchYouTubeViaInnerTube(q, fast = false).tracks
+                                }.getOrDefault(emptyList())
+                                emitFiltered(hits, "quick q='$q'")
+                            }
+                        }.joinAll()
+                    }
+                }
             }
             Log.i(
                 TAG,
-                "[RADIO_FILL] quick online done queries=${quickQueries.size} " +
-                    "emitted=$resolvedTotal genre=${genreEraProfile.genreLabel}"
+                "[RADIO_FILL] quick online done emitted=$resolvedTotal " +
+                    "genre=${genreEraProfile.genreLabel}"
             )
         }
 
@@ -3255,7 +3279,10 @@ class OnlineStreamRepository(
         rawBundle.copy(tracks = filteredTracks)
     }
 
-    private suspend fun fetchYouTubeViaInnerTube(query: String): OnlineSearchResultBundle {
+    private suspend fun fetchYouTubeViaInnerTube(
+        query: String,
+        fast: Boolean = true
+    ): OnlineSearchResultBundle {
         // Use cached visitorData immediately without stalling search on sw.js_data network call.
         val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
         val payload = JSONObject().apply {
@@ -3277,7 +3304,8 @@ class OnlineStreamRepository(
         val body = httpPostJson(
             url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
             jsonBody = payload.toString(),
-            headers = headers
+            headers = headers,
+            fast = fast
         ) ?: return OnlineSearchResultBundle(emptyList(), emptyList())
 
         val tracks = mutableListOf<TrackEntity>()
@@ -3286,6 +3314,108 @@ class OnlineStreamRepository(
         return OnlineSearchResultBundle(
             tracks = tracks.distinctBy { it.uriString }.take(10),
             playlists = playlists.distinctBy { it.id }.take(5)
+        )
+    }
+
+    /**
+     * YouTube Music radio for the seed: ONE request returns ~50 related
+     * songs. Ten parallel artist searches on a slow link split a few
+     * KB/s ten ways and every response timed out unfinished, leaving a
+     * one-track queue; a single radio request gets the full bandwidth.
+     * Local seeds first resolve to a videoId with one search.
+     */
+    private suspend fun fetchYouTubeRadioQueue(
+        seedTrack: TrackEntity,
+        cleanArtist: String,
+        cleanTitle: String
+    ): List<TrackEntity> {
+        var videoId = extractVideoIdFromUrl(seedTrack.stableId)
+            ?: extractVideoIdFromUrl(seedTrack.uriString)
+        if (videoId.isNullOrBlank()) {
+            val seedQuery = listOf(cleanArtist, cleanTitle, "official audio")
+                .filter { it.isNotBlank() }.joinToString(" ")
+            if (seedQuery.isBlank()) return emptyList()
+            val seedHits = runCatching {
+                fetchYouTubeViaInnerTube(seedQuery, fast = false).tracks
+            }.getOrDefault(emptyList())
+            val seedMatch = seedHits.firstOrNull { isSameCoreSong(seedTrack, it) }
+                ?: seedHits.firstOrNull()
+            videoId = seedMatch?.let {
+                extractVideoIdFromUrl(it.stableId) ?: extractVideoIdFromUrl(it.uriString)
+            }
+        }
+        if (videoId.isNullOrBlank()) return emptyList()
+        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        val payload = JSONObject().apply {
+            put("videoId", videoId)
+            put("playlistId", "RDAMVM$videoId")
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20250101.01.00")
+                    put("hl", "id")
+                    put("gl", "ID")
+                    if (!vData.isNullOrBlank()) put("visitorData", vData)
+                })
+            })
+        }
+        val headers = buildMap {
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", "1.20250101.01.00")
+            put("Origin", "https://music.youtube.com")
+            put("Referer", "https://music.youtube.com/")
+            if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
+        }
+        val body = httpPostJson(
+            url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+            jsonBody = payload.toString(),
+            headers = headers,
+            fast = false
+        ) ?: return emptyList()
+        val tracks = mutableListOf<TrackEntity>()
+        runCatching { collectRadioPanelItems(JSONObject(body), tracks) }
+        val radio = tracks
+            .distinctBy { it.uriString }
+            .filter { extractVideoIdFromUrl(it.uriString) != videoId }
+        Log.i(TAG, "[RADIO_FILL] youtube radio seed=$videoId tracks=${radio.size}")
+        return radio
+    }
+
+    private fun collectRadioPanelItems(node: Any?, tracks: MutableList<TrackEntity>) {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("playlistPanelVideoRenderer")
+                    ?.let { parseRadioPanelItem(it)?.let(tracks::add) }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k == "playlistPanelVideoRenderer") continue
+                    collectRadioPanelItems(node.opt(k), tracks)
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                collectRadioPanelItems(node.opt(i), tracks)
+            }
+        }
+    }
+
+    private fun parseRadioPanelItem(item: JSONObject): TrackEntity? {
+        val videoId = item.optString("videoId").trim()
+        if (videoId.isBlank()) return null
+        val title = extractInnerTubeText(item.optJSONObject("title")).ifBlank { return null }
+        val artist = extractInnerTubeText(item.optJSONObject("longBylineText"))
+            .substringBefore(" •").trim()
+            .ifBlank { "Artis Online" }
+        val durationMs = parseInnerTubeDurationMs(
+            extractInnerTubeText(item.optJSONObject("lengthText"))
+        )
+        val thumbs = item.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val thumb = thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))
+            ?.optString("url")?.takeIf { it.startsWith("http") }
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        return buildOnlineTrack(
+            "enbees://youtube/$videoId", title, artist, "YouTube",
+            durationMs, thumb, OnlinePlatform.YOUTUBE, "audio/mp4", "AAC", 44100, 16, 128
         )
     }
 

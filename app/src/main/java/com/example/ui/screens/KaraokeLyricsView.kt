@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -288,7 +290,7 @@ fun KaraokeLyricsView(
     val scope = rememberCoroutineScope()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userPausedAutoScroll by remember { mutableStateOf(false) }
-    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    val lyricsInteractionSource = remember { MutableInteractionSource() }
     var hasInitialCentered by remember(trackTitle, parsedSynced.size, parsedSynced.firstOrNull()?.timeMs) {
         mutableStateOf(false)
     }
@@ -325,16 +327,27 @@ fun KaraokeLyricsView(
         }
     }
 
-    // Track user manual scrolling so they can browse lyrics undisturbed.
-    // Programmatic centering also sets isScrollInProgress; mistaking it
-    // for a user drag paused auto-scroll and cancelled the centering
-    // animation mid-flight, so the active line sank further every verse.
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            if (!isProgrammaticScroll) userPausedAutoScroll = true
-        } else if (userPausedAutoScroll) {
-            delay(3800L)
-            userPausedAutoScroll = false
+    // Pause auto-centering only for a real finger drag. Watching
+    // isScrollInProgress cannot tell a drag from our own centering
+    // animation: it kept pausing auto-scroll for ~4s after every line,
+    // so the active line lagged further behind each verse and sank
+    // behind the bottom panel. DragInteraction only fires for touches.
+    LaunchedEffect(lyricsInteractionSource) {
+        var resumeJob: kotlinx.coroutines.Job? = null
+        lyricsInteractionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    resumeJob?.cancel()
+                    userPausedAutoScroll = true
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    resumeJob?.cancel()
+                    resumeJob = scope.launch {
+                        delay(3800L)
+                        userPausedAutoScroll = false
+                    }
+                }
+            }
         }
     }
 
@@ -357,10 +370,10 @@ fun KaraokeLyricsView(
             ?.size
             ?.div(2)
             ?: defaultHalfLinePx
-        // Negative offset places the item below the viewport top; this
-        // centers the active line instead of pinning it to an edge.
-        val centerOffset = -((viewportHeightPx / 2) - measuredItemHalf)
-        isProgrammaticScroll = true
+        // Negative offset places the item below the viewport top. Aim a
+        // little above true center (42%) so the next line stays visible
+        // above the bottom panel instead of clipping behind it.
+        val centerOffset = -(((viewportHeightPx * 0.42f).toInt()) - measuredItemHalf)
         try {
             if (!hasInitialCentered) {
                 listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
@@ -372,8 +385,6 @@ fun KaraokeLyricsView(
             throw ce
         } catch (_: Throwable) {
             // Layout race during track change; next line change re-centers.
-        } finally {
-            isProgrammaticScroll = false
         }
     }
 
@@ -421,6 +432,7 @@ fun KaraokeLyricsView(
                 hasSynced -> {
                     LazyColumn(
                         state = listState,
+                        interactionSource = lyricsInteractionSource,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
