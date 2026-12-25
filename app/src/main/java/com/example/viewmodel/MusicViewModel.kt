@@ -1193,7 +1193,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (remainingAhead >= minAhead) return
         if (sameGenreQueueFillJob?.isActive == true) return
 
-        val desiredCount = (targetTotalAhead - remainingAhead).coerceIn(6, 20)
         sameGenreQueueFillJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 // Let the song that just started win the network first;
@@ -1217,24 +1216,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     latestSnapshot.queue.forEach { add(it.stableId) }
                     sessionRecent.forEach { add(it.stableId) }
                 }
-                onlineStreamRepository.buildSameGenreRadioQueue(
+                // Up to three fill attempts: a single pass can come back
+                // short when searches/AI return few usable candidates, and
+                // nothing else retriggers the fill while the same song
+                // keeps playing. Each attempt re-excludes what is already
+                // queued so it only adds new songs.
+                var attempt = 0
+                while (attempt < 3) {
+                    attempt++
+                    val snapNow = playbackState.value
+                    if (snapNow.repeatMode != PlaybackRepeatMode.OFF) break
+                    val anchorMismatch = smartShuffleAnchorTrack?.stableId
+                        ?.let { it != anchor.stableId } == true
+                    if (anchorMismatch) break
+                    val remainingNow =
+                        (snapNow.queue.size - 1 - snapNow.currentIndex).coerceAtLeast(0)
+                    if (remainingNow >= minAhead) break
+                    val desiredNow = (targetTotalAhead - remainingNow).coerceIn(6, 20)
+                    val excludedNow = excludedIds +
+                        snapNow.queue.map { it.stableId } +
+                        smartShuffleSessionExcludedIds
+                    onlineStreamRepository.buildSameGenreRadioQueue(
                     anchorTrack = anchor,
                     recentlyPlayedTracks = historyTracks,
-                    extraExcludedStableIds = excludedIds,
+                    extraExcludedStableIds = excludedNow,
                     extraExcludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
                     playlistSeedTracks = smartShufflePlaylistSeeds,
                     boostedArtists = feedback.boostedArtists,
                     boostedGenres = feedback.boostedGenres,
                     rejectedArtists = feedback.rejectedArtists,
                     rejectedGenres = feedback.rejectedGenres,
-                    targetCount = desiredCount,
+                    targetCount = desiredNow,
                     preferredUserGenres = userGenres,
                     preferredUserArtists = userArtists
                 ) { sel ->
                     val currentNow = playbackState.value
-                    if (currentNow.repeatMode != PlaybackRepeatMode.OFF ||
-                        smartShuffleAnchorTrack?.stableId != anchor.stableId
-                    ) {
+                    val anchorMismatchNow = smartShuffleAnchorTrack?.stableId
+                        ?.let { it != anchor.stableId } == true
+                    if (currentNow.repeatMode != PlaybackRepeatMode.OFF || anchorMismatchNow) {
                         return@buildSameGenreRadioQueue
                     }
                     val readyTrack = sel.track.withSyncedFavorite(favoriteStableIds.value)
@@ -1248,8 +1267,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         detectedGenre = sel.detectedGenre
                     )
                     withContext(Dispatchers.Main) {
+                        val anchorStillMatches = smartShuffleAnchorTrack?.stableId
+                            ?.let { it == anchor.stableId } ?: true
                         if (playbackState.value.repeatMode == PlaybackRepeatMode.OFF &&
-                            smartShuffleAnchorTrack?.stableId == anchor.stableId
+                            anchorStillMatches
                         ) {
                             audioPlayerManager.appendSmartShuffleTrackIfMissing(
                                 track = readyTrack,
@@ -1257,6 +1278,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }
+                    }
+                    if (attempt < 3) delay(2_500L)
                 }
             } catch (ce: CancellationException) {
                 throw ce

@@ -550,7 +550,7 @@ fun ActiveQueueBottomSheet(
                     val modeLabel = when (shuffleMode) {
                         PlaybackShuffleMode.NORMAL -> strings.shuffleModeNormal
                         PlaybackShuffleMode.REGULAR_SHUFFLE -> strings.shuffleModeRegular
-                        PlaybackShuffleMode.SMART_SHUFFLE -> "${strings.shuffleModeSmart} ✨ (3:1)"
+                        PlaybackShuffleMode.SMART_SHUFFLE -> "${strings.shuffleModeSmart} ✨"
                     }
                     Text(
                         text = "${queue.size} • $modeLabel",

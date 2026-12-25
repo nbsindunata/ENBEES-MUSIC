@@ -1556,10 +1556,13 @@ class OnlineStreamRepository(
     }
 
     /**
-     * Proactively builds a long, cohesive, pre-resolved same-genre & same-language radio queue
-     * across ALL genres and languages worldwide using Gemini AI classification grounded in real
-     * catalog metadata (iTunes genre/album/year). AI picks 14 curated songs + 4 genre-matched
-     * search queries; hardcoded heuristics only serve as an offline/error fallback.
+     * Proactively builds a long, cohesive same-genre & same-language radio queue
+     * across ALL genres and languages worldwide. A fast deterministic genre-profile
+     * search fills the first runway while Gemini AI classification (grounded in real
+     * catalog metadata) runs in parallel; AI picks 20 curated songs + 4 genre-matched
+     * search queries for the rest. Candidates are emitted lazily-playable so the
+     * queue is long within seconds; stream resolution happens on transition /
+     * next-track lookahead, not for every queued song up front.
      */
     suspend fun buildSameGenreRadioQueue(
         anchorTrack: TrackEntity,
@@ -1624,46 +1627,6 @@ class OnlineStreamRepository(
         val emittedTracks = excludedTracks.toMutableList()
         val candidateQueue = mutableListOf<Pair<TrackEntity, Pair<String, String>>>()
 
-        // 1. Ground Gemini AI with real catalog metadata (iTunes genre/album/year) first,
-        //    with a realistic timeout so primary + fallback models can finish classifying ANY genre.
-        val catalogMeta = withTimeoutOrNull(1600L) {
-            lookupCatalogSeedMetadata(anchorTrack, cleanArtist, cleanTitle)
-        } ?: CatalogSeedMetadata()
-        val seedReleaseYear = catalogMeta.releaseYear
-            ?: extractReleaseYear(anchorTrack.album, anchorTrack.title)
-
-        val aiPlan = withTimeoutOrNull(25_000L) {
-            runCatching {
-                smartShuffleAiService.getSmartShufflePlan(
-                    seedTrack = anchorTrack,
-                    recentlyPlayedTitles = recentTitleArtistList,
-                    excludedCoreTitles = excludedCoreTitles,
-                    useCachedPoolIfAvailable = true,
-                    playlistSeedTracks = playlistSeedTracks,
-                    boostedArtists = boostedArtists,
-                    rejectedArtists = rejectedArtists,
-                    rejectedGenres = rejectedGenres,
-                    rejectedIdentityKeys = excludedIdentityKeys,
-                    metadataHint = catalogMeta.hint,
-                    seedReleaseYear = seedReleaseYear,
-                    preferredUserGenres = preferredUserGenres,
-                    preferredUserArtists = preferredUserArtists
-                ).getOrNull()
-            }.getOrNull()
-        }
-
-        val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
-        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
-        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
-        val resolvedLang = TrackLanguage.fromLabel(aiPlan?.detectedLanguage)
-            .takeIf { it != TrackLanguage.UNKNOWN }
-            ?: expectedBaseLang
-        val resolvedGenre = aiPlan?.detectedGenre?.takeIf { it.isNotBlank() }
-            ?: genreEraProfile.genreLabel
-        val includeJioSaavn = allowIndianEffective ||
-            resolvedLang == TrackLanguage.HINDI ||
-            resolvedLang == TrackLanguage.ENGLISH
-
         fun tryEnqueueCandidate(cand: TrackEntity, langLabel: String, genreLabel: String, maxPerArtist: Int): Boolean {
             if (cand.stableId in seenIds) return false
             val idKey = trueIdentityKeyOrNull(cand)
@@ -1684,6 +1647,145 @@ class OnlineStreamRepository(
             candidateQueue.add(cand to (langLabel to genreLabel))
             return true
         }
+        // Emit a candidate into the queue immediately when it can play
+        // lazily: direct http streams, and enbees://youtube/<id> items the
+        // player's ResolvingDataSource resolves on transition. Resolving
+        // every recommendation up front (5s+ each, many failing) is why
+        // the queue used to show a single next track for ages. Only exotic
+        // schemes still resolve before emission. The next track ahead is
+        // pre-resolved separately by the ViewModel lookahead.
+        suspend fun emitCandidate(
+            cand: TrackEntity,
+            langLabel: String,
+            genreLabel: String,
+            usedAi: Boolean
+        ): Boolean {
+            if (resolvedTotal >= goal) return false
+            if (emittedTracks.any { isSameCoreSong(it, cand) }) return false
+            val lazyPlayable = cand.uriString.startsWith("http", ignoreCase = true) ||
+                cand.uriString.startsWith("enbees://youtube/", ignoreCase = true)
+            val ready = if (lazyPlayable) {
+                cand
+            } else {
+                withTimeoutOrNull(5_200L) { resolveSingleTrack(cand) }
+                    ?.takeIf { it.uriString.startsWith("http", ignoreCase = true) }
+                    ?: return false
+            }
+            val withArtwork = if (!ready.filePath.startsWith("http", ignoreCase = true)) {
+                extractVideoIdFromUrl(ready.stableId)?.let { videoId ->
+                    ready.copy(filePath = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
+                } ?: ready
+            } else {
+                ready
+            }
+            emittedTracks.add(withArtwork)
+            resolvedTotal++
+            onTrackReady(
+                SmartShuffleSelectionResult(
+                    track = withArtwork,
+                    detectedGenre = genreLabel,
+                    detectedLanguage = langLabel,
+                    usedAi = usedAi
+                )
+            )
+            return true
+        }
+
+
+        // 1. Ground Gemini AI with real catalog metadata (iTunes genre/album/year) first,
+        //    with a realistic timeout so primary + fallback models can finish classifying ANY genre.
+        val catalogMeta = withTimeoutOrNull(1600L) {
+            lookupCatalogSeedMetadata(anchorTrack, cleanArtist, cleanTitle)
+        } ?: CatalogSeedMetadata()
+        val seedReleaseYear = catalogMeta.releaseYear
+            ?: extractReleaseYear(anchorTrack.album, anchorTrack.title)
+
+        val aiPlanDeferred = async {
+            withTimeoutOrNull(18_000L) {
+            runCatching {
+                smartShuffleAiService.getSmartShufflePlan(
+                    seedTrack = anchorTrack,
+                    recentlyPlayedTitles = recentTitleArtistList,
+                    excludedCoreTitles = excludedCoreTitles,
+                    useCachedPoolIfAvailable = true,
+                    playlistSeedTracks = playlistSeedTracks,
+                    boostedArtists = boostedArtists,
+                    rejectedArtists = rejectedArtists,
+                    rejectedGenres = rejectedGenres,
+                    rejectedIdentityKeys = excludedIdentityKeys,
+                    metadataHint = catalogMeta.hint,
+                    seedReleaseYear = seedReleaseYear,
+                    preferredUserGenres = preferredUserGenres,
+                    preferredUserArtists = preferredUserArtists
+                ).getOrNull()
+            }.getOrNull()
+            }
+        }
+
+        // Fast deterministic fill while the AI plan is still thinking:
+        // genre-profile searches (e.g. Indonesian alternative slow rock
+        // 2000s for Ipang) through the same genre guard, emitted lazily.
+        // The queue reaches a long runway in seconds instead of waiting
+        // on AI classification plus per-track stream resolution.
+        if (genreEraProfile.searchKeywords.isNotEmpty() && resolvedTotal < goal) {
+            val quickHits = coroutineScope {
+                genreEraProfile.searchKeywords.take(4).map { q ->
+                    async {
+                        withTimeoutOrNull(4_200L) { fetchYouTube(q).tracks }.orEmpty()
+                    }
+                }.awaitAll().flatten()
+            }
+            val quickFiltered = filterSameGenreAndLanguageCandidates(
+                candidates = quickHits,
+                finishedTrack = anchorTrack,
+                recentlyPlayedStableIds = excludedStableIds,
+                recentlyPlayedCoreTitles = excludedCoreTitles,
+                expectedLanguage = expectedBaseLang,
+                recentlyPlayedTracks = excludedTracks,
+                allowIndianBollywood = allowIndianBollywood,
+                excludedIdentityKeys = excludedIdentityKeys,
+                rejectedArtists = normRejectedArtists,
+                rejectedGenres = normRejectedGenres
+            ).sortedByDescending { cand ->
+                computeOriginalityScore(cand, "") +
+                    (if (cand.filePath.startsWith("http", ignoreCase = true)) 8 else 0) +
+                    (if (cand.durationMs in 120_000L..480_000L) 6 else 0)
+            }
+            val quickGoal = minOf(goal, 14)
+            for (maxPerArtist in listOf(2, 3)) {
+                for (cand in quickFiltered) {
+                    if (resolvedTotal >= quickGoal) break
+                    if (tryEnqueueCandidate(
+                            cand,
+                            expectedBaseLang.displayName,
+                            genreEraProfile.genreLabel,
+                            maxPerArtist = maxPerArtist
+                        )
+                    ) {
+                        emitCandidate(
+                            cand,
+                            expectedBaseLang.displayName,
+                            genreEraProfile.genreLabel,
+                            usedAi = false
+                        )
+                    }
+                }
+                if (resolvedTotal >= quickGoal) break
+            }
+        }
+
+        val aiPlan = aiPlanDeferred.await()
+        val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
+        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
+        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
+        val resolvedLang = TrackLanguage.fromLabel(aiPlan?.detectedLanguage)
+            .takeIf { it != TrackLanguage.UNKNOWN }
+            ?: expectedBaseLang
+        val resolvedGenre = aiPlan?.detectedGenre?.takeIf { it.isNotBlank() }
+            ?: genreEraProfile.genreLabel
+        val includeJioSaavn = allowIndianEffective ||
+            resolvedLang == TrackLanguage.HINDI ||
+            resolvedLang == TrackLanguage.ENGLISH
 
         // 2. Resolve AI's curated recommendations FIRST (all 14 songs in chunks of 4),
         //    prioritizing boosted artists and closest release years, and immediately stream ready tracks!
@@ -1736,29 +1838,9 @@ class OnlineStreamRepository(
                         newlyQueued.add(cand to (langLabel to genreLabel))
                     }
                 }
-                if (newlyQueued.isNotEmpty()) {
-                    coroutineScope {
-                        val readyBatch = newlyQueued.map { (cand, meta) ->
-                            async {
-                                val resolved = withTimeoutOrNull(5200L) { resolveSingleTrack(cand) }
-                                if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
-                                    SmartShuffleSelectionResult(
-                                        track = resolved,
-                                        detectedGenre = meta.second,
-                                        detectedLanguage = meta.first,
-                                        usedAi = true
-                                    )
-                                } else null
-                            }
-                        }.awaitAll().filterNotNull()
-                        for (sel in readyBatch) {
-                            if (resolvedTotal >= goal) break
-                            if (emittedTracks.any { isSameCoreSong(it, sel.track) }) continue
-                            emittedTracks.add(sel.track)
-                            resolvedTotal++
-                            onTrackReady(sel)
-                        }
-                    }
+                for ((cand, meta) in newlyQueued) {
+                    if (resolvedTotal >= goal) break
+                    emitCandidate(cand, meta.first, meta.second, usedAi = true)
                 }
             }
         }
@@ -1849,31 +1931,9 @@ class OnlineStreamRepository(
             }
 
             val supplementQueue = candidateQueue.drop(supplementStart)
-            for (batch in supplementQueue.chunked(3)) {
+            for ((cand, meta) in supplementQueue) {
                 if (resolvedTotal >= goal) break
-                coroutineScope {
-                    val results = batch.map { (cand, meta) ->
-                        async {
-                            val resolved = withTimeoutOrNull(5200L) { resolveSingleTrack(cand) }
-                            if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
-                                SmartShuffleSelectionResult(
-                                    track = resolved,
-                                    detectedGenre = meta.second,
-                                    detectedLanguage = meta.first,
-                                    usedAi = aiPlan != null
-                                )
-                            } else null
-                        }
-                    }.awaitAll().filterNotNull()
-
-                    for (sel in results) {
-                        if (resolvedTotal >= goal) break
-                        if (emittedTracks.any { isSameCoreSong(it, sel.track) }) continue
-                        emittedTracks.add(sel.track)
-                        resolvedTotal++
-                        onTrackReady(sel)
-                    }
-                }
+                emitCandidate(cand, meta.first, meta.second, usedAi = aiPlan != null)
             }
         }
         resolvedTotal
