@@ -288,6 +288,7 @@ fun KaraokeLyricsView(
     val scope = rememberCoroutineScope()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userPausedAutoScroll by remember { mutableStateOf(false) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
     var hasInitialCentered by remember(trackTitle, parsedSynced.size, parsedSynced.firstOrNull()?.timeMs) {
         mutableStateOf(false)
     }
@@ -324,10 +325,13 @@ fun KaraokeLyricsView(
         }
     }
 
-    // Track user manual scrolling so they can browse lyrics undisturbed
+    // Track user manual scrolling so they can browse lyrics undisturbed.
+    // Programmatic centering also sets isScrollInProgress; mistaking it
+    // for a user drag paused auto-scroll and cancelled the centering
+    // animation mid-flight, so the active line sank further every verse.
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
-            userPausedAutoScroll = true
+            if (!isProgrammaticScroll) userPausedAutoScroll = true
         } else if (userPausedAutoScroll) {
             delay(3800L)
             userPausedAutoScroll = false
@@ -353,13 +357,23 @@ fun KaraokeLyricsView(
             ?.size
             ?.div(2)
             ?: defaultHalfLinePx
-        runCatching {
+        // Negative offset places the item below the viewport top; this
+        // centers the active line instead of pinning it to an edge.
+        val centerOffset = -((viewportHeightPx / 2) - measuredItemHalf)
+        isProgrammaticScroll = true
+        try {
             if (!hasInitialCentered) {
-                listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = measuredItemHalf)
+                listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
                 hasInitialCentered = true
             } else {
-                listState.animateScrollToItem(index = effectiveCenterIndex, scrollOffset = measuredItemHalf)
+                listState.animateScrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Layout race during track change; next line change re-centers.
+        } finally {
+            isProgrammaticScroll = false
         }
     }
 

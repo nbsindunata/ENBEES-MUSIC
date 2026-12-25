@@ -716,7 +716,10 @@ private fun TurntablePlayerLayout(
                 progressFraction = seekSliderValue,
                 accentGlow = palette.accentGlow,
                 onTogglePlayPause = onTogglePlayPause,
-                modifier = Modifier.fillMaxSize()
+                // Lift the disc so its lower edge clears the title block.
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 30.dp)
             )
 
             // Centered subtle drag handle pill (swipe down or tap to dismiss)
