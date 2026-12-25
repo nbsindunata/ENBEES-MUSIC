@@ -818,12 +818,14 @@ private fun TurntablePlayerLayout(
                 )
             }
 
-            // Bottom-left track metadata & single-line live karaoke preview
+            // Bottom-left track metadata & single-line live karaoke preview.
+            // Anchored low (bottom = 4dp) so a two-line title clears the
+            // vinyl disc above instead of riding over its lower edge.
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 82.dp, bottom = 10.dp),
+                    .padding(start = 20.dp, end = 82.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
@@ -867,7 +869,7 @@ private fun TurntablePlayerLayout(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 SingleLineKaraokePreview(
                     parsedSynced = parsedSynced,
                     positionMs = positionMs,
