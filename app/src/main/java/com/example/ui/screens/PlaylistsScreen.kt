@@ -102,6 +102,8 @@ fun PlaylistsScreen(
     var selectedSmartType by remember { mutableStateOf<SmartPlaylistType?>(null) }
     var selectedCustomPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    // 0 = Semua, 1 = Playlist Saya, 2 = Cerdas (Spotify-style filter chips)
+    var playlistFilter by remember { mutableStateOf(0) }
 
     LaunchedEffect(scrollToStatsNonce) {
         if (scrollToStatsNonce > 0) {
@@ -188,90 +190,126 @@ fun PlaylistsScreen(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = strings.playlistsTitle,
-                        style = MaterialTheme.typography.displaySmall,
-                        color = accents.goldSoft
-                    )
-                    Text(
-                        text = strings.playlistsSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.playlistsTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = accents.goldSoft
+                        )
+                        Text(
+                            text = strings.playlistsSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(50.dp))
+                            .clickable { showCreateDialog = true }
+                            .testTag("create_playlist_button"),
+                        shape = RoundedCornerShape(50.dp),
+                        color = accents.goldAccent
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = EnbeesIcons.Plus,
+                                contentDescription = strings.createAction,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Semua", strings.customPlaylistsHeading, "Cerdas").forEachIndexed { index, label ->
+                        val selected = playlistFilter == index
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50.dp))
+                                .clickable { playlistFilter = index }
+                                .testTag("playlist_filter_$index"),
+                            shape = RoundedCornerShape(50.dp),
+                            color = if (selected) accents.goldAccent
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                0.75.dp,
+                                if (selected) accents.goldAccent else accents.cardBorder
+                            )
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        item {
+        if (playlistFilter != 1) {
+            item {
+                Text(
+                    text = "Dibuat untukmu",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accents.goldSoft,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
             val smartCards = listOf(
+                Triple(SmartPlaylistType.FAVORITES, EnbeesIcons.HeartFilled, favoriteTracks.size),
                 Triple(SmartPlaylistType.HISTORY_100, EnbeesIcons.HistoryClock, last100PlayedTracks.size),
-                Triple(SmartPlaylistType.LIKED_ONLINE, EnbeesIcons.HeartFilled, likedOnlineTracks.size),
-                Triple(SmartPlaylistType.FAVORITES, EnbeesIcons.HeartOutline, favoriteTracks.size),
-                Triple(SmartPlaylistType.LONGEST_PLAYED, EnbeesIcons.Clock, longestTracks.size),
-                Triple(SmartPlaylistType.HIRES_MASTER, EnbeesIcons.HiRes, hiResTracks.size),
+                Triple(SmartPlaylistType.LIKED_ONLINE, EnbeesIcons.HeartOutline, likedOnlineTracks.size),
                 Triple(SmartPlaylistType.MOST_PLAYED, EnbeesIcons.TrendingChart, mostPlayedTracks.size),
-                Triple(SmartPlaylistType.RECENTLY_ADDED, EnbeesIcons.LibraryAdd, recentTracks.size)
+                Triple(SmartPlaylistType.HIRES_MASTER, EnbeesIcons.HiRes, hiResTracks.size),
+                Triple(SmartPlaylistType.RECENTLY_ADDED, EnbeesIcons.LibraryAdd, recentTracks.size),
+                Triple(SmartPlaylistType.LONGEST_PLAYED, EnbeesIcons.Clock, longestTracks.size)
             )
-
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(smartCards, key = { it.first.name }) { (type, icon, count) ->
-                    SmartPlaylistCard(
-                        type = type,
-                        icon = icon,
-                        trackCount = count,
-                        onOpen = { selectedSmartType = type },
-                        onPlay = { onPlaySmartPlaylist(type) }
-                    )
-                }
+            items(smartCards, key = { it.first.name }) { (type, icon, count) ->
+                SmartPlaylistRow(
+                    type = type,
+                    icon = icon,
+                    trackCount = count,
+                    onOpen = { selectedSmartType = type },
+                    onPlay = { onPlaySmartPlaylist(type) }
+                )
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        if (playlistFilter != 2) {
+            item {
                 Text(
                     text = strings.customPlaylistsHeading,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accents.goldSoft,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
-                Button(
-                    onClick = { showCreateDialog = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
-                    modifier = Modifier.testTag("create_playlist_button")
-                ) {
-                    Icon(
-                        imageVector = EnbeesIcons.Plus,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.createAction, color = MaterialTheme.colorScheme.onPrimary)
-                }
             }
         }
 
-        if (customPlaylists.isEmpty()) {
+        if (playlistFilter != 2 && customPlaylists.isEmpty()) {
             item {
                 EnbeesSurfaceCard(cornerRadius = 18.dp, contentPadding = 20.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -288,7 +326,7 @@ fun PlaylistsScreen(
                     }
                 }
             }
-        } else {
+        } else if (playlistFilter != 2) {
             items(customPlaylists, key = { it.id }) { pl ->
                 val count by observePlaylistTrackCount(pl.id)
                     .collectAsStateWithLifecycle(initialValue = 0)
@@ -296,28 +334,35 @@ fun PlaylistsScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { selectedCustomPlaylist = pl },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
                     border = BorderStroke(0.75.dp, accents.cardBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            accents.goldAccent,
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        )
+                                    )
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = EnbeesIcons.Queue,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            Text(
+                                text = pl.name.trim().firstOrNull()?.uppercase() ?: "♪",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
@@ -329,7 +374,7 @@ fun PlaylistsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = String.format(strings.songsCountFormat, count),
+                                text = "Playlist • " + String.format(strings.songsCountFormat, count),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -363,7 +408,7 @@ fun PlaylistsScreen(
             }
         }
 
-        insightsStatsSection(
+        if (playlistFilter == 0) insightsStatsSection(
             sessionListenedMs = sessionListenedMs,
             todayListenedMs = todayListenedMs,
             totalAllTimeMs = totalAllTimeMs,
@@ -413,7 +458,7 @@ fun PlaylistsScreen(
 }
 
 @Composable
-private fun SmartPlaylistCard(
+private fun SmartPlaylistRow(
     type: SmartPlaylistType,
     icon: ImageVector,
     trackCount: Int,
@@ -433,62 +478,73 @@ private fun SmartPlaylistCard(
     }
     Surface(
         modifier = Modifier
-            .width(210.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onOpen)
             .testTag("smart_playlist_${type.name.lowercase()}"),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.80f),
-        border = BorderStroke(1.dp, accents.goldAccent.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
+        border = BorderStroke(0.75.dp, accents.cardBorder)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(accents.hiResGoldBg, MaterialTheme.colorScheme.primaryContainer)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accents.goldAccent,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = smartTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Playlist cerdas • ${String.format(strings.songsCountFormat, trackCount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (trackCount > 0) {
+                Surface(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accents.hiResGoldBg),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(50.dp))
+                        .clickable(onClick = onPlay),
+                    shape = RoundedCornerShape(50.dp),
+                    color = accents.goldAccent
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accents.goldAccent
-                    )
-                }
-                IconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = EnbeesIcons.Play,
-                        contentDescription = "Putar ${type.title}",
-                        tint = accents.goldSoft
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = EnbeesIcons.Play,
+                            contentDescription = "Putar $smartTitle",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
-
-            Text(
-                text = smartTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = accents.goldSoft,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${String.format(strings.songsCountFormat, trackCount)} • $smartSub",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -519,7 +575,7 @@ private fun PlaylistDetailContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -532,32 +588,111 @@ private fun PlaylistDetailContent(
                     tint = accents.goldAccent
                 )
             }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(accents.goldAccent, MaterialTheme.colorScheme.primaryContainer)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = EnbeesIcons.Queue,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = accents.goldSoft,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            if (tracks.isNotEmpty()) {
-                Button(
-                    onClick = onPlayAll,
-                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+        }
+        if (tracks.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50.dp))
+                        .clickable(onClick = onPlayAll)
+                        .testTag("playlist_detail_play_all"),
+                    shape = RoundedCornerShape(50.dp),
+                    color = accents.goldAccent
                 ) {
-                    Icon(
-                        imageVector = EnbeesIcons.Play,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Putar", color = MaterialTheme.colorScheme.onPrimary)
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = EnbeesIcons.Play,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Putar",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50.dp))
+                        .clickable { onPlayTrack(tracks.random(), tracks) }
+                        .testTag("playlist_detail_shuffle"),
+                    shape = RoundedCornerShape(50.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.9.dp, accents.goldAccent.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = EnbeesIcons.Shuffle,
+                            contentDescription = null,
+                            tint = accents.goldAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Acak",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accents.goldSoft
+                        )
+                    }
                 }
             }
         }
@@ -589,8 +724,8 @@ private fun PlaylistDetailContent(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(tracks, key = { it.stableId }) { track ->
                     val playedHint = if (track.totalPlayedMs > 0) {

@@ -177,7 +177,7 @@ fun indonesianStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Fitur Unggulan Enbees Music"
     changelogBody = """## Putar dari Mana Saja
 Lokal: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. Pustaka dikelompokkan per Lagu, Hi-Res, Album, Artis, Genre, dan Folder.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Kualitas mengikuti sumbernya masing-masing.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Kualitas mengikuti sumbernya masing-masing.
 Pencarian lagu menampilkan satu salinan terbaik per platform, dengan metadata dan artwork resmi bila ditemukan.
 Smart Shuffle menyusun antrean lagu segenre dari sumber online dan mengisi ulang otomatis saat antrean menipis.
 
@@ -192,9 +192,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, dan Car Audio Boost.
 Surround 5.1/7.1 serta mode Spatial Binaural, Dolby Atmos, dan Sony 360 RA adalah racikan kurva EQ + virtualizer untuk menyerupai karakter ruangnya. Bukan dekoder Dolby/Sony berlisensi, dan tidak mengklaim sertifikasi apa pun.
 
 ## Tampilan & Lirik
-18 tema dan 8 layout pemutar: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} tema dan {layouts} layout pemutar: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Lirik sinkron dengan mode karaoke dan penyesuaian otomatis mengikuti durasi versi lagu yang diputar.
-AOD vinyl untuk layar OLED. Antarmuka 6 bahasa.""".trimIndent()updateAvailableTitle = "Pembaruan tersedia"
+AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
+    updateAvailableTitle = "Pembaruan tersedia"
     updateDownloadInstallButton = "Unduh & Pasang"
     updateDownloadingLabel = "Mengunduh pembaruan"
     updateReadyTitle = "Pembaruan siap dipasang"
@@ -451,7 +452,7 @@ fun englishStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Enbees Music Key Features"
     changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -466,9 +467,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()updateAvailableTitle = "Update available"
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
+    updateAvailableTitle = "Update available"
     updateDownloadInstallButton = "Download & Install"
     updateDownloadingLabel = "Downloading update"
     updateReadyTitle = "Update ready to install"

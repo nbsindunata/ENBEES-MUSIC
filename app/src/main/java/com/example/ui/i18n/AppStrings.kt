@@ -217,7 +217,7 @@ class AppStrings {
     var changelogTitle: String = "Enbees Music Key Features"
     var changelogBody: String = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -232,9 +232,9 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()// Dramatic Tribute from Enbees
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()// Dramatic Tribute from Enbees
     var enbeesTributeEyebrow: String = "FROM ENBEES, TO THE TRUE LISTENER"
     var enbeesTributeHeadline: String = "Every Bit Is a Promise."
     var enbeesTributeParagraph1: String = "Music is born of breath, vibrating strings, and the room that held them. Our task is simple, yet sacred: to carry it to your ears without surrendering a shred of its honesty — no hidden resampling, no compromise, no lies."

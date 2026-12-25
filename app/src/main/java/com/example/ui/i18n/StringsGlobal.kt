@@ -165,7 +165,7 @@ fun japaneseStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Enbees Music 更新履歴"
     changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -180,9 +180,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
+    enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
     enbeesTributeHeadline = "すべてのビットは約束です。"
     enbeesTributeParagraph1 = "音楽は息づかい、弦の震え、そしてそれを包んだ部屋から生まれます。私たちの務めはシンプルでありながら神聖です。その誠実さを一欠片も損なわずに、あなたの耳へ届けること。隠れたリサンプルも、妥協も、嘘もありません。"
     enbeesTributeParagraph2 = "ライブラリのHi-Resファイルから、ビットパーフェクトに脈打つUSB DACまで、Enbeesはその道を純粋に保ちます。さらに深く潜りたいときは、すべてのニュアンスをあなたの手に。最後のマエストロは、あなたの耳なのです。"
@@ -356,7 +357,7 @@ fun koreanStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Enbees Music 업데이트 내역"
     changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -371,9 +372,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
+    enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
     enbeesTributeHeadline = "모든 비트는 약속입니다."
     enbeesTributeParagraph1 = "음악은 숨결과 현의 떨림, 그리고 그것을 품었던 공간에서 태어납니다. 우리의 임무는 단순하면서도 신성합니다. 그 정직함을 한 조각도 잃지 않고 당신의 귀에 전하는 것. 숨은 리샘플링도, 타협도, 거짓도 없습니다."
     enbeesTributeParagraph2 = "라이브러리의 Hi-Res 파일부터 비트 퍼펙트로 맥동하는 USB DAC까지, Enbees는 그 길을 순수하게 지킵니다. 더 깊이 잠기고 싶을 때는 모든 뉘앙스를 당신의 손에 맡깁니다. 마지막 마에스트로는 당신의 귀입니다."
@@ -547,7 +549,7 @@ fun spanishStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Novedades de Enbees Music"
     changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -562,9 +564,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
+    enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
     enbeesTributeHeadline = "Cada bit es una promesa."
     enbeesTributeParagraph1 = "La música nace del aliento, de las cuerdas que vibran y de la sala que las guardó. Nuestra tarea es simple y sagrada: llevarla a tus oídos sin entregar ni una hebra de su honestidad, sin remuestreos ocultos, sin compromisos, sin mentiras."
     enbeesTributeParagraph2 = "Desde los archivos Hi-Res de tu biblioteca hasta un DAC USB que late bit-perfect, Enbees mantiene puro el camino. Y cuando quieras sumergirte más, cada matiz queda en tus manos, porque tus oídos son el maestro final."
@@ -738,7 +741,7 @@ fun germanStrings(): AppStrings = AppStrings().apply {
     changelogTitle = "Enbees Music Versionshinweise"
     changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
-Online: YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
+Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.
 Smart Shuffle builds a same-genre queue from online sources and refills it automatically as it runs low.
 
@@ -753,9 +756,10 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-18 themes and 8 player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Modern Cover, Centered Vinyl, Full Poster.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
-Vinyl AOD for OLED screens. Interface in 6 languages.""".trimIndent()enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"
+Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
+    enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"
     enbeesTributeHeadline = "Jedes Bit ist ein Versprechen."
     enbeesTributeParagraph1 = "Musik entsteht aus Atem, schwingenden Saiten und dem Raum, der sie hielt. Unsere Aufgabe ist einfach und doch heilig: sie an Ihre Ohren zu tragen, ohne einen Faden ihrer Ehrlichkeit preiszugeben — kein verstecktes Resampling, kein Kompromiss, keine Lüge."
     enbeesTributeParagraph2 = "Von den Hi-Res-Dateien in Ihrer Bibliothek bis zum bit-perfekt pulsierenden USB-DAC hält Enbees den Weg rein. Und wenn Sie tiefer eintauchen möchten, liegt jede Nuance in Ihren Händen — denn Ihre Ohren sind der letzte Maestro."

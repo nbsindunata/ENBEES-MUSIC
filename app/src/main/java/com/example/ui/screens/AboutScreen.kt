@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.repository.OnlinePlatform
+import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.enbeesClassicBackdrop
 
@@ -211,7 +214,14 @@ fun AboutChangelogDialog(onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                strings.changelogBody.lines().forEach { line ->
+                // Counts come from the real enums, so adding a theme/layout/
+                // platform/language updates this text by itself.
+                strings.changelogBody
+                    .replace("{themes}", AppThemeOption.entries.size.toString())
+                    .replace("{layouts}", PlayerLayoutStyle.entries.size.toString())
+                    .replace("{platforms}", OnlinePlatform.entries.size.toString())
+                    .replace("{languages}", AppLanguage.entries.size.toString())
+                    .lines().forEach { line ->
                     when {
                         line.startsWith("## ") -> Text(
                             text = line.removePrefix("## "),
