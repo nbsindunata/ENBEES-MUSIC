@@ -1747,13 +1747,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     try {
                         coroutineScope {
-                            val enrichmentDeferred = async {
-                                withTimeoutOrNull(2200L) {
-                                    onlineStreamRepository.enrichOnlineTrackMetadata(track)
-                                }
+                            // Swapped/junk identity (e.g. title "ROSE &
+                            // Bruno Mars ~ Viral TikTok", artist "Too Good
+                            // to Say Goodbye") is revised against the
+                            // catalog first, so the player, queue and
+                            // lyrics all work on the real song identity.
+                            val revision = withTimeoutOrNull(3500L) {
+                                onlineStreamRepository.reviseOnlineTrackIdentity(track)
                             }
-                            val enrichment = enrichmentDeferred.await()
-                            val workingTrack = if (enrichment != null) {
+                            val enrichment = if (revision == null) {
+                                async {
+                                    withTimeoutOrNull(2200L) {
+                                        onlineStreamRepository.enrichOnlineTrackMetadata(track)
+                                    }
+                                }.await()
+                            } else {
+                                null
+                            }
+                            val workingTrack = if (revision != null) {
+                                if (revision.track != track) {
+                                    audioPlayerManager.updateTrackInQueue(revision.track)
+                                }
+                                revision.track
+                            } else if (enrichment != null) {
                                 val genericArtists = setOf(
                                     "artis online", "artis ccmixter", "artis tidak diketahui", "koleksi pilihan", "bandcamp artist"
                                 )
@@ -1780,8 +1796,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             if (!alreadyHasLyrics) {
                                 val fetched = lyricsRepository.autoFetchOnlineForTrack(
                                     track = workingTrack,
-                                    preferredArtist = enrichment?.officialArtist,
-                                    preferredTitle = enrichment?.officialTitle
+                                    preferredArtist = revision?.track?.artist
+                                        ?: enrichment?.officialArtist,
+                                    preferredTitle = revision?.track?.title
+                                        ?: enrichment?.officialTitle
                                 )
                                 if (fetched != null) {
                                     autoFetchedTrackUris.add(track.uriString)

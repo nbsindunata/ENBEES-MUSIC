@@ -132,7 +132,21 @@ data class OnlineTrackEnrichment(
     val officialTitle: String? = null,
     val officialArtist: String? = null,
     val officialAlbum: String? = null,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val genre: String = "",
+    val year: Int = 0,
+    val trackNumber: Int = 0
+)
+
+/**
+ * Catalog-proven identity revision for a swapped/junk online track:
+ * the corrected track plus release facts the TrackEntity has no fields
+ * for, used when embedding tags into a downloaded file.
+ */
+data class RevisedTrackIdentity(
+    val track: TrackEntity,
+    val year: Int = 0,
+    val trackNumber: Int = 0
 )
 
 data class ExtractedYouTubeAudio(
@@ -238,6 +252,8 @@ class OnlineStreamRepository(
     // no confident match; timestamped so misses are retried later, hits are
     // reused for hours instead of re-querying on every home load.
     private val officialArtworkCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private data class CachedRevision(val atMs: Long, val revision: RevisedTrackIdentity?)
+    private val revisedIdentityCache = ConcurrentHashMap<String, CachedRevision>()
 
     private data class CatalogIdentity(
         val title: String,
@@ -2374,9 +2390,158 @@ class OnlineStreamRepository(
      * album, then the closest duration, so the player shows the real
      * artist and original cover instead of "Title - Single" as artist.
      */
+    /**
+     * Revise a swapped/junk online identity against the official catalog.
+     *
+     * Fan uploads often arrive with title and artist roles exchanged plus
+     * clickbait junk, e.g. title "ROSE & Bruno Mars ~ Viral TikTok" with
+     * artist "Too Good to Say Goodbye" (the real song is Bruno Mars —
+     * "Too Good to Say Goodbye"). Lyrics search, the player and downloads
+     * all fail on that identity. Revision is accepted only on catalog
+     * evidence, never on text patterns alone:
+     *  - swapped: catalog title tokens exactly equal our artist field and
+     *    the catalog artist appears inside our title field, or
+     *  - contained: junk-marked title contains both the catalog title and
+     *    catalog artist;
+     * and the duration must agree (<=15s, or <=60s for an explicit
+     * sped-up/slowed/nightcore upload, which keeps its version suffix).
+     * A named cover singer therefore never gets revised into the original
+     * artist: the original artist is not inside the cover's title field.
+     * Cover/acoustic/live/remix/karaoke uploads are left untouched.
+     * Only junk-marked or broken-artist tracks pay the catalog queries;
+     * results (including misses) are cached per stableId.
+     */
+    suspend fun reviseOnlineTrackIdentity(track: TrackEntity): RevisedTrackIdentity? =
+        withContext(Dispatchers.IO) {
+            if (!track.isOnlineStream) return@withContext null
+            val rawTitle = track.title.trim()
+            val rawArtist = track.artist.trim()
+            if (rawTitle.isBlank() || rawArtist.isBlank()) return@withContext null
+            val lowerTitle = rawTitle.lowercase()
+            val versionSuffix = when {
+                "sped up" in lowerTitle || "spedup" in lowerTitle -> " (Sped Up)"
+                "slowed" in lowerTitle -> " (Slowed)"
+                "nightcore" in lowerTitle -> " (Nightcore)"
+                else -> ""
+            }
+            val junkMarkers = listOf(
+                "viral", "tiktok", "tik tok", "fyp", "terjemahan", "lirik",
+                "lyrics", "official audio", "official video", "official music",
+                "full song", "sped up", "spedup", "slowed", "nightcore"
+            )
+            val hasJunk = junkMarkers.any { it in lowerTitle }
+            val versionClaim = listOf(
+                "cover", "akustik", "acoustic", "live", "remix", "karaoke", "instrumental"
+            ).any { it in lowerTitle }
+            if (versionClaim && versionSuffix.isBlank()) return@withContext null
+            if (!hasJunk && !hasBrokenOnlineArtist(track)) return@withContext null
+
+            val cacheKey = track.stableId
+            revisedIdentityCache[cacheKey]?.let { cached ->
+                val ttl = if (cached.revision != null) 6 * 60 * 60_000L else 30 * 60_000L
+                if (System.currentTimeMillis() - cached.atMs < ttl) {
+                    return@withContext cached.revision
+                }
+            }
+
+            val titleTokens = tokenizeForMatch(rawTitle)
+            val artistTokens = tokenizeForMatch(rawArtist)
+            val cleanedTitleNames = rawTitle
+                .replace(
+                    Regex(
+                        "(?i)\\b(viral|tiktok|tik tok|fyp|terjemahan|lirik|lyrics|official|audio|video|music|full song|sped up|spedup|slowed|nightcore)\\b"
+                    ),
+                    " "
+                )
+                .replace(Regex("[~|]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val queries = listOf(
+                "$rawArtist $cleanedTitleNames",
+                rawArtist,
+                "$cleanedTitleNames $rawArtist"
+            ).map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
+
+            var best: RevisedTrackIdentity? = null
+            var bestDiffSec = Double.MAX_VALUE
+            for (query in queries) {
+                currentCoroutineContext().ensureActive()
+                val url = "https://itunes.apple.com/search?term=${encode(query)}" +
+                    "&media=music&entity=song&limit=25"
+                val body = httpGet(url, fast = true) ?: continue
+                val results = runCatching { JSONObject(body).optJSONArray("results") }
+                    .getOrNull() ?: continue
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val tName = obj.optString("trackName").trim()
+                    val aName = obj.optString("artistName").trim()
+                    if (tName.isBlank() || aName.isBlank()) continue
+                    val bareTitle = tName.substringBefore(" (").substringBefore(" [").trim()
+                    val catTitleTokens = tokenizeForMatch(bareTitle)
+                    val catArtistTokens = tokenizeForMatch(aName)
+                    if (catTitleTokens.isEmpty() || catArtistTokens.isEmpty()) continue
+
+                    val swapped = catTitleTokens == artistTokens
+                    val contained = hasJunk &&
+                        titleTokens.containsAll(catTitleTokens) &&
+                        titleTokens.containsAll(catArtistTokens)
+                    if (!swapped && !contained) continue
+
+                    val artistInTitle = catArtistTokens.count { it in titleTokens }
+                        .toDouble() / catArtistTokens.size.toDouble()
+                    if (swapped && artistInTitle < 0.5) continue
+
+                    val durMs = obj.optLong("trackTimeMillis", 0L)
+                    val diffSec = if (track.durationMs > 0L && durMs > 0L) {
+                        abs(track.durationMs - durMs) / 1000.0
+                    } else {
+                        999.0
+                    }
+                    val allowanceSec = if (versionSuffix.isBlank()) 15.0 else 60.0
+                    if (diffSec > allowanceSec &&
+                        !(track.durationMs <= 0L && artistInTitle >= 0.99)
+                    ) continue
+
+                    // Already the correct identity; nothing to revise.
+                    if (MetadataParser.normalize(bareTitle) ==
+                        MetadataParser.normalize(cleanRawTrackTitle(rawTitle)) &&
+                        MetadataParser.normalize(aName) == MetadataParser.normalize(rawArtist)
+                    ) continue
+
+                    if (diffSec < bestDiffSec) {
+                        val artwork = obj.optString("artworkUrl100").trim()
+                            .replace("100x100bb", "1200x1200bb")
+                            .replace("http://", "https://")
+                            .takeIf { it.startsWith("https://") }
+                        val collection = obj.optString("collectionName").trim()
+                        bestDiffSec = diffSec
+                        best = RevisedTrackIdentity(
+                            track = track.copy(
+                                title = bareTitle + versionSuffix,
+                                artist = aName,
+                                album = collection.ifBlank { track.album },
+                                genre = obj.optString("primaryGenreName").trim()
+                                    .ifBlank { track.genre },
+                                filePath = artwork ?: track.filePath
+                            ),
+                            year = obj.optString("releaseDate").take(4).toIntOrNull() ?: 0,
+                            trackNumber = obj.optInt("trackNumber", 0)
+                        )
+                    }
+                }
+                if (best != null && bestDiffSec <= 3.0) break
+            }
+            revisedIdentityCache[cacheKey] =
+                CachedRevision(System.currentTimeMillis(), best)
+            best
+        }
+
     suspend fun repairOnlineTrackMetadata(track: TrackEntity): TrackEntity =
         withContext(Dispatchers.IO) {
             if (!track.isOnlineStream) return@withContext track
+            // Swapped/junk identity first: catalog revision fixes title,
+            // artist, album, genre and artwork in one proven step.
+            reviseOnlineTrackIdentity(track)?.let { return@withContext it.track }
             val needsArtist = hasBrokenOnlineArtist(track)
             val art = track.filePath.trim()
             val needsArtwork = !art.startsWith("http", ignoreCase = true) ||
@@ -2523,7 +2688,10 @@ class OnlineStreamRepository(
                     officialTitle = tName,
                     officialArtist = aName,
                     officialAlbum = obj.optString("collectionName").trim().takeIf { it.isNotBlank() },
-                    durationMs = durMs
+                    durationMs = durMs,
+                    genre = obj.optString("primaryGenreName").trim(),
+                    year = obj.optString("releaseDate").take(4).toIntOrNull() ?: 0,
+                    trackNumber = obj.optInt("trackNumber", 0)
                 )
             }
         }

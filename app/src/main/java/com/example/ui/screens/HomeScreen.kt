@@ -948,13 +948,13 @@ fun HomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(54.dp)
+                                                .height(62.dp)
                                                 .clip(RoundedCornerShape(material.artworkRadius))
                                                 .background(
-                                                    Brush.linearGradient(
+                                                    Brush.verticalGradient(
                                                         listOf(
-                                                            accents.hiResGoldBg,
-                                                            MaterialTheme.colorScheme.primaryContainer
+                                                            MaterialTheme.colorScheme.primaryContainer,
+                                                            MaterialTheme.colorScheme.surfaceContainerLow
                                                         )
                                                     )
                                                 )
@@ -962,9 +962,7 @@ fun HomeScreen(
                                             val motifAccent = accents.goldAccent
                                             val motifSoft = accents.goldSoft
                                             Canvas(modifier = Modifier.matchParentSize()) {
-                                                withTransform({ translate(left = -size.width * 0.13f) }) {
-                                                    drawGenreMotif(entry.key, motifAccent, motifSoft)
-                                                }
+                                                drawGenreMotif(entry.key, motifAccent, motifSoft)
                                             }
                                         }
                                         Text(
@@ -1109,21 +1107,21 @@ private fun LibraryCategoryCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(62.dp)
                     .background(
-                        Brush.linearGradient(
-                            listOf(accents.hiResGoldBg, MaterialTheme.colorScheme.primaryContainer)
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            )
                         )
                     )
             ) {
                 val motifAccent = accents.goldAccent
                 val motifSoft = accents.goldSoft
-                // Motif alone, centered: the small black icon chip made
-                // the card busy and fought the illustration.
+                // Silhouette on a spotlight stage, centered; no icon chip.
                 Canvas(modifier = Modifier.matchParentSize()) {
-                    withTransform({ translate(left = -size.width * 0.15f) }) {
-                        drawCategoryMotif(motif, motifAccent, motifSoft)
-                    }
+                    drawCategoryMotif(motif, motifAccent, motifSoft)
                 }
             }
             Column(
@@ -1150,216 +1148,258 @@ private fun LibraryCategoryCard(
 }
 
 /**
- * Abstract vector illustration per library category, drawn in the active
- * theme's accent colours so it follows all 18 themes. Original shapes:
- * vinyl + tonearm, crystal waveform, fanned sleeves, vintage mic,
- * guitar crossed with drumsticks, and a vinyl crate.
+ * Silhouette-on-spotlight illustration per library category (chosen
+ * preview "Alternatif 2"): one filled dark object with negative-space
+ * detail standing in a soft cone of theme-coloured light. Filled shapes
+ * stay readable at card size where the old line-art turned busy, and the
+ * glow/cone colours follow the active theme while the silhouette ink
+ * stays near-black like a stage shadow in every theme.
  */
-private fun DrawScope.drawCategoryMotif(kind: String, accent: Color, soft: Color) {
+private val SilhouetteInk = Color(0xFF1D120A)
+
+private fun DrawScope.drawSpotlightStage(soft: Color) {
     val w = size.width
     val h = size.height
-    // faint vinyl rings texture on every card
-    for (i in 0..2) {
-        drawCircle(
-            color = soft.copy(alpha = 0.10f),
-            radius = h * (0.55f + i * 0.28f),
-            center = Offset(w * 0.92f, h * 0.1f),
-            style = Stroke(width = 1.2f)
+    // Cone of light falling from above the card.
+    val cone = Path().apply {
+        moveTo(w * 0.43f, 0f)
+        lineTo(w * 0.57f, 0f)
+        lineTo(w * 0.88f, h)
+        lineTo(w * 0.12f, h)
+        close()
+    }
+    drawPath(cone, color = soft.copy(alpha = 0.16f))
+    // Warm pool of light behind the object.
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(soft.copy(alpha = 0.72f), soft.copy(alpha = 0f)),
+            center = Offset(w * 0.5f, h * 0.54f),
+            radius = h * 0.92f
+        )
+    )
+}
+
+private fun DrawScope.silhouetteVinyl(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    val r = 46f * u
+    drawCircle(ink, r, Offset(cx, cy))
+    drawCircle(neg.copy(alpha = 0.75f), r * 0.62f, Offset(cx, cy), style = Stroke(3f * u))
+    drawCircle(neg, r * 0.34f, Offset(cx, cy))
+    drawCircle(ink, 4.5f * u, Offset(cx, cy))
+    val px = cx + r * 0.98f
+    val py = cy - r * 0.98f
+    drawLine(ink, Offset(px, py), Offset(cx + r * 0.30f, cy - r * 0.32f), 7f * u, StrokeCap.Round)
+    drawCircle(ink, 9f * u, Offset(px, py))
+    drawCircle(neg, 3.5f * u, Offset(px, py))
+}
+
+private fun DrawScope.silhouetteBars(cx: Float, cy: Float, u: Float, ink: Color) {
+    val heights = listOf(34f, 58f, 82f, 104f, 74f, 96f, 52f, 68f)
+    val bw = 13f * u
+    val gap = 9f * u
+    var x = cx - (heights.size * bw + (heights.size - 1) * gap) / 2f
+    for (hgt in heights) {
+        val bh = hgt * u
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(x, cy - bh / 2f),
+            size = Size(bw, bh),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw / 2f, bw / 2f)
+        )
+        x += bw + gap
+    }
+}
+
+private fun DrawScope.silhouetteAlbum(
+    cx: Float, cy: Float, u: Float, ink: Color, softInk: Color, neg: Color
+) {
+    val side = 102f * u
+    rotate(-10f, Offset(cx - 24f * u, cy + 4f * u)) {
+        drawRoundRect(
+            color = softInk,
+            topLeft = Offset(cx - 24f * u - side / 2f, cy + 4f * u - side / 2f),
+            size = Size(side, side),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f * u, 10f * u)
         )
     }
-    when (kind) {
-        "HIRES" -> {
-            val bars = listOf(0.25f, 0.55f, 0.9f, 0.45f, 1f, 0.65f, 0.35f, 0.75f)
-            bars.forEachIndexed { i, frac ->
-                val x = w * 0.42f + i * w * 0.07f
-                val barH = h * 0.72f * frac
-                drawLine(
-                    color = if (i % 2 == 0) accent else soft,
-                    start = Offset(x, h * 0.86f - barH),
-                    end = Offset(x, h * 0.86f),
-                    strokeWidth = w * 0.028f,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
-        "ALBUMS" -> {
-            listOf(-14f, 0f, 14f).forEachIndexed { i, angle ->
-                rotate(angle, pivot = Offset(w * 0.72f, h * 0.95f)) {
-                    drawRoundRect(
-                        color = (if (i == 1) accent else soft).copy(alpha = 0.55f + i * 0.18f),
-                        topLeft = Offset(w * 0.58f, h * 0.12f),
-                        size = Size(h * 0.78f, h * 0.78f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
-                        style = Stroke(width = 2.4f)
-                    )
-                }
-            }
-        }
-        "ARTISTS" -> {
-            drawCircle(color = soft.copy(alpha = 0.22f), radius = h * 0.42f, center = Offset(w * 0.74f, h * 0.42f))
-            drawRoundRect(
-                color = accent,
-                topLeft = Offset(w * 0.70f, h * 0.10f),
-                size = Size(w * 0.085f, h * 0.46f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f, 18f)
-            )
-            drawArc(
-                color = soft,
-                startAngle = 15f,
-                sweepAngle = 150f,
-                useCenter = false,
-                topLeft = Offset(w * 0.63f, h * 0.28f),
-                size = Size(w * 0.23f, h * 0.62f),
-                style = Stroke(width = 2.6f, cap = StrokeCap.Round)
-            )
-            drawLine(soft, Offset(w * 0.745f, h * 0.78f), Offset(w * 0.745f, h * 0.96f), 2.6f, StrokeCap.Round)
-        }
-        "GENRES" -> drawGuitarAndDrum(accent, soft)
-        "FOLDERS" -> {
-            for (i in 0..4) {
-                val x = w * 0.52f + i * w * 0.085f
-                drawLine(
-                    color = if (i % 2 == 0) soft.copy(alpha = 0.75f) else accent.copy(alpha = 0.8f),
-                    start = Offset(x, h * 0.18f),
-                    end = Offset(x - w * 0.02f, h * 0.72f),
-                    strokeWidth = 3f,
-                    cap = StrokeCap.Round
-                )
-            }
-            val crate = Path().apply {
-                moveTo(w * 0.46f, h * 0.62f)
-                lineTo(w * 0.96f, h * 0.62f)
-                lineTo(w * 0.90f, h * 0.98f)
-                lineTo(w * 0.52f, h * 0.98f)
-                close()
-            }
-            drawPath(crate, color = accent.copy(alpha = 0.35f))
-            drawPath(crate, color = accent, style = Stroke(width = 2.4f))
-        }
-        else -> { // ALL: vinyl + tonearm
-            val center = Offset(w * 0.76f, h * 0.52f)
-            drawCircle(color = accent.copy(alpha = 0.85f), radius = h * 0.44f, center = center)
-            drawCircle(color = soft.copy(alpha = 0.5f), radius = h * 0.30f, center = center, style = Stroke(1.6f))
-            drawCircle(color = soft, radius = h * 0.13f, center = center)
-            drawLine(
-                color = soft,
-                start = Offset(w * 0.52f, h * 0.08f),
-                end = Offset(w * 0.70f, h * 0.38f),
-                strokeWidth = 3f,
-                cap = StrokeCap.Round
-            )
-            drawCircle(color = soft, radius = 4f, center = Offset(w * 0.52f, h * 0.08f))
-        }
+    rotate(8f, Offset(cx + 16f * u, cy - 4f * u)) {
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(cx + 16f * u - side / 2f, cy - 4f * u - side / 2f),
+            size = Size(side, side),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f * u, 10f * u)
+        )
+        drawCircle(neg, 29f * u, Offset(cx + 16f * u, cy - 4f * u))
+        drawCircle(ink, 5f * u, Offset(cx + 16f * u, cy - 4f * u))
     }
 }
 
-private fun DrawScope.drawGuitarAndDrum(accent: Color, soft: Color) {
-    val w = size.width
-    val h = size.height
-    // guitar body + neck, diagonal
-    drawCircle(color = accent.copy(alpha = 0.9f), radius = h * 0.30f, center = Offset(w * 0.62f, h * 0.68f))
-    drawCircle(color = soft.copy(alpha = 0.75f), radius = h * 0.20f, center = Offset(w * 0.70f, h * 0.52f))
-    drawLine(
-        color = soft,
-        start = Offset(w * 0.72f, h * 0.48f),
-        end = Offset(w * 0.96f, h * 0.10f),
-        strokeWidth = 5f,
-        cap = StrokeCap.Round
+private fun DrawScope.silhouetteMic(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    val w = 44f * u
+    val top = cy - 62f * u
+    drawRoundRect(
+        color = ink,
+        topLeft = Offset(cx - w / 2f, top),
+        size = Size(w, 78f * u),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2f, w / 2f)
     )
-    drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = h * 0.10f, center = Offset(w * 0.64f, h * 0.64f))
-    // drum + crossed sticks, left of the guitar
-    drawOval(
-        color = soft.copy(alpha = 0.85f),
-        topLeft = Offset(w * 0.30f, h * 0.58f),
-        size = Size(w * 0.24f, h * 0.30f),
-        style = Stroke(width = 2.6f)
+    for (i in 0..2) {
+        val y = top + (18f + i * 16f) * u
+        drawLine(neg, Offset(cx - w / 2f + 7f * u, y), Offset(cx + w / 2f - 7f * u, y), 4f * u, StrokeCap.Round)
+    }
+    drawArc(
+        color = ink,
+        startAngle = 15f,
+        sweepAngle = 150f,
+        useCenter = false,
+        topLeft = Offset(cx - 38f * u, cy - 34f * u),
+        size = Size(76f * u, 76f * u),
+        style = Stroke(width = 8f * u, cap = StrokeCap.Round)
     )
-    drawLine(accent, Offset(w * 0.30f, h * 0.22f), Offset(w * 0.44f, h * 0.60f), 3f, StrokeCap.Round)
-    drawLine(accent, Offset(w * 0.56f, h * 0.22f), Offset(w * 0.42f, h * 0.60f), 3f, StrokeCap.Round)
+    drawLine(ink, Offset(cx, cy + 38f * u), Offset(cx, cy + 58f * u), 8f * u, StrokeCap.Round)
+    drawLine(ink, Offset(cx - 30f * u, cy + 62f * u), Offset(cx + 30f * u, cy + 62f * u), 8f * u, StrokeCap.Round)
 }
 
-/** Small abstract motif per genre family; unknown genres get vinyl rings. */
+private fun DrawScope.silhouetteGuitar(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    rotate(38f, Offset(cx, cy)) {
+        // Neck and headstock.
+        drawRect(ink, Offset(cx - 9f * u, cy - 148f * u), Size(18f * u, 138f * u))
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(cx - 14f * u, cy - 172f * u),
+            size = Size(28f * u, 32f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f * u, 6f * u)
+        )
+        // Body: small upper bout over a large lower bout.
+        drawCircle(ink, 44f * u, Offset(cx, cy - 14f * u))
+        drawCircle(ink, 58f * u, Offset(cx, cy + 52f * u))
+        drawCircle(neg, 17f * u, Offset(cx, cy - 17f * u))
+        drawRoundRect(
+            color = neg,
+            topLeft = Offset(cx - 26f * u, cy + 34f * u),
+            size = Size(52f * u, 10f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f * u, 4f * u)
+        )
+    }
+}
+
+private fun DrawScope.silhouetteCrate(
+    cx: Float, cy: Float, u: Float, ink: Color, softInk: Color, neg: Color
+) {
+    // Vinyl tops peeking out of the crate.
+    for ((dx, r, col) in listOf(
+        Triple(-42f, 34f, softInk), Triple(0f, 40f, ink), Triple(42f, 34f, softInk)
+    )) {
+        drawCircle(col, r * u, Offset(cx + dx * u, cy - 58f * u))
+        drawCircle(neg, 5f * u, Offset(cx + dx * u, cy - 58f * u))
+    }
+    val topY = cy - 34f * u
+    val botY = cy + 58f * u
+    val body = Path().apply {
+        moveTo(cx - 84f * u, topY)
+        lineTo(cx + 84f * u, topY)
+        lineTo(cx + 68f * u, botY)
+        lineTo(cx - 68f * u, botY)
+        close()
+    }
+    drawPath(body, ink)
+    drawRect(ink, Offset(cx - 88f * u, topY - 8f * u), Size(176f * u, 12f * u))
+    for (dx in listOf(-48f, -16f, 16f, 48f)) {
+        drawLine(
+            neg,
+            Offset(cx + dx * u, topY + 14f * u),
+            Offset(cx + dx * 0.86f * u, botY - 12f * u),
+            6f * u,
+            StrokeCap.Round
+        )
+    }
+}
+
+private fun DrawScope.silhouetteDrum(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    // Kendang-style hand drum with two sticks.
+    drawLine(ink, Offset(cx - 62f * u, cy - 66f * u), Offset(cx - 14f * u, cy - 18f * u), 7f * u, StrokeCap.Round)
+    drawLine(ink, Offset(cx + 62f * u, cy - 66f * u), Offset(cx + 14f * u, cy - 18f * u), 7f * u, StrokeCap.Round)
+    drawCircle(ink, 8f * u, Offset(cx - 64f * u, cy - 68f * u))
+    drawCircle(ink, 8f * u, Offset(cx + 64f * u, cy - 68f * u))
+    val body = Path().apply {
+        moveTo(cx - 52f * u, cy - 26f * u)
+        lineTo(cx + 52f * u, cy - 26f * u)
+        lineTo(cx + 38f * u, cy + 58f * u)
+        lineTo(cx - 38f * u, cy + 58f * u)
+        close()
+    }
+    drawPath(body, ink)
+    drawOval(neg, Offset(cx - 52f * u, cy - 40f * u), Size(104f * u, 28f * u))
+    drawLine(neg, Offset(cx - 44f * u, cy + 6f * u), Offset(cx + 44f * u, cy + 6f * u), 5f * u, StrokeCap.Round)
+    drawLine(neg, Offset(cx - 40f * u, cy + 34f * u), Offset(cx + 40f * u, cy + 34f * u), 5f * u, StrokeCap.Round)
+}
+
+private fun DrawScope.silhouetteSax(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
+    val body = Path().apply {
+        moveTo(cx - 6f * u, cy - 66f * u)
+        cubicTo(cx - 6f * u, cy + 6f * u, cx + 34f * u, cy + 10f * u, cx + 34f * u, cy + 38f * u)
+        cubicTo(cx + 34f * u, cy + 66f * u, cx - 26f * u, cy + 66f * u, cx - 26f * u, cy + 36f * u)
+    }
+    drawPath(body, ink, style = Stroke(width = 17f * u, cap = StrokeCap.Round))
+    // Bell flare.
+    val bell = Path().apply {
+        moveTo(cx - 26f * u, cy + 36f * u)
+        lineTo(cx - 52f * u, cy + 12f * u)
+        lineTo(cx - 6f * u, cy + 8f * u)
+        close()
+    }
+    drawPath(bell, ink)
+    drawCircle(ink, 7f * u, Offset(cx - 6f * u, cy - 68f * u))
+    for (i in 0..2) {
+        drawCircle(neg, 3.4f * u, Offset(cx - 6f * u, cy - (34f - i * 20f) * u))
+    }
+}
+
+private fun DrawScope.drawCategoryMotif(kind: String, accent: Color, soft: Color) {
+    drawSpotlightStage(soft)
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.54f
+    val u = size.height / 150f
+    val ink = SilhouetteInk
+    val softInk = ink.copy(alpha = 0.55f)
+    when (kind) {
+        "HIRES" -> silhouetteBars(cx, cy, u, ink)
+        "ALBUMS" -> silhouetteAlbum(cx, cy, u, ink, softInk, soft)
+        "ARTISTS" -> silhouetteMic(cx, cy, u, ink, soft)
+        "GENRES" -> silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
+        "FOLDERS" -> silhouetteCrate(cx, cy, u * 0.92f, ink, softInk, soft)
+        else -> silhouetteVinyl(cx, cy, u, ink, soft)
+    }
+}
+
+/** Silhouette motif per genre family on the same spotlight stage. */
 private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) {
+    drawSpotlightStage(soft)
     val g = genre.lowercase()
-    val w = size.width
-    val h = size.height
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.54f
+    val u = size.height / 150f
+    val ink = SilhouetteInk
     when {
-        "rock" in g || "metal" in g || "punk" in g -> drawGuitarAndDrum(accent, soft)
-        "jazz" in g || "blues" in g || "soul" in g -> {
-            val sax = Path().apply {
-                moveTo(w * 0.62f, h * 0.08f)
-                cubicTo(w * 0.62f, h * 0.55f, w * 0.78f, h * 0.55f, w * 0.78f, h * 0.82f)
-                cubicTo(w * 0.78f, h * 1.02f, w * 0.52f, h * 1.02f, w * 0.52f, h * 0.80f)
-            }
-            drawPath(sax, color = accent, style = Stroke(width = 6f, cap = StrokeCap.Round))
-            drawCircle(color = soft, radius = h * 0.16f, center = Offset(w * 0.52f, h * 0.78f))
-            drawCircle(color = soft, radius = 4f, center = Offset(w * 0.62f, h * 0.08f))
-        }
-        "dangdut" in g || "koplo" in g -> {
-            drawOval(
-                color = accent.copy(alpha = 0.9f),
-                topLeft = Offset(w * 0.52f, h * 0.30f),
-                size = Size(w * 0.34f, h * 0.52f)
-            )
-            drawOval(
-                color = soft,
-                topLeft = Offset(w * 0.52f, h * 0.30f),
-                size = Size(w * 0.34f, h * 0.24f),
-                style = Stroke(width = 2.6f)
-            )
-            drawLine(soft, Offset(w * 0.46f, h * 0.10f), Offset(w * 0.62f, h * 0.38f), 3f, StrokeCap.Round)
-            drawLine(soft, Offset(w * 0.92f, h * 0.10f), Offset(w * 0.76f, h * 0.38f), 3f, StrokeCap.Round)
-        }
-        "electronic" in g || "edm" in g || "dance" in g || "house" in g || "techno" in g -> {
-            val bars = listOf(0.35f, 0.8f, 0.5f, 1f, 0.45f, 0.85f, 0.3f)
-            bars.forEachIndexed { i, frac ->
-                val x = w * 0.48f + i * w * 0.065f
-                drawLine(
-                    color = if (i % 2 == 0) accent else soft,
-                    start = Offset(x, h * 0.88f - h * 0.7f * frac),
-                    end = Offset(x, h * 0.88f),
-                    strokeWidth = w * 0.03f,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
+        "rock" in g || "metal" in g || "punk" in g ->
+            silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
+        "jazz" in g || "blues" in g || "soul" in g ->
+            silhouetteSax(cx, cy, u, ink, soft)
+        "dangdut" in g || "koplo" in g ->
+            silhouetteDrum(cx, cy, u, ink, soft)
+        "electronic" in g || "edm" in g || "dance" in g || "house" in g || "techno" in g ->
+            silhouetteBars(cx, cy, u, ink)
         "classical" in g || "klasik" in g || "orchestra" in g -> {
-            drawCircle(color = accent.copy(alpha = 0.9f), radius = h * 0.26f, center = Offset(w * 0.64f, h * 0.68f))
-            drawCircle(color = soft.copy(alpha = 0.8f), radius = h * 0.18f, center = Offset(w * 0.74f, h * 0.46f))
-            drawLine(soft, Offset(w * 0.78f, h * 0.38f), Offset(w * 0.95f, h * 0.08f), 4f, StrokeCap.Round)
-            drawLine(accent, Offset(w * 0.44f, h * 0.95f), Offset(w * 0.92f, h * 0.30f), 2.2f, StrokeCap.Round)
-        }
-        "hip" in g || "rap" in g -> {
-            val center = Offset(w * 0.72f, h * 0.52f)
-            drawCircle(color = accent.copy(alpha = 0.9f), radius = h * 0.42f, center = center)
-            drawCircle(color = soft.copy(alpha = 0.55f), radius = h * 0.28f, center = center, style = Stroke(1.8f))
-            drawCircle(color = soft, radius = h * 0.11f, center = center)
-            drawLine(soft, Offset(w * 0.50f, h * 0.10f), Offset(w * 0.66f, h * 0.36f), 3f, StrokeCap.Round)
-        }
-        "pop" in g || "r&b" in g -> {
-            drawCircle(color = soft.copy(alpha = 0.22f), radius = h * 0.44f, center = Offset(w * 0.74f, h * 0.44f))
-            drawRoundRect(
-                color = accent,
-                topLeft = Offset(w * 0.70f, h * 0.10f),
-                size = Size(w * 0.085f, h * 0.48f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f, 18f)
-            )
-            drawArc(
-                color = soft,
-                startAngle = 15f,
-                sweepAngle = 150f,
-                useCenter = false,
-                topLeft = Offset(w * 0.63f, h * 0.28f),
-                size = Size(w * 0.23f, h * 0.62f),
-                style = Stroke(width = 2.6f, cap = StrokeCap.Round)
+            silhouetteGuitar(cx - 8f * u, cy + 8f * u, u * 0.72f, ink, soft)
+            drawLine(
+                ink,
+                Offset(cx - 58f * u, cy + 62f * u),
+                Offset(cx + 62f * u, cy - 58f * u),
+                4f * u,
+                StrokeCap.Round
             )
         }
-        else -> {
-            val center = Offset(w * 0.76f, h * 0.52f)
-            drawCircle(color = accent.copy(alpha = 0.85f), radius = h * 0.42f, center = center)
-            drawCircle(color = soft.copy(alpha = 0.5f), radius = h * 0.28f, center = center, style = Stroke(1.6f))
-            drawCircle(color = soft, radius = h * 0.12f, center = center)
-        }
+        "pop" in g || "r&b" in g -> silhouetteMic(cx, cy, u, ink, soft)
+        else -> silhouetteVinyl(cx, cy, u, ink, soft)
     }
 }
 

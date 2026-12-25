@@ -76,8 +76,57 @@ class OnlineTrackDownloader(
     ): Result<DownloadedTrackResult> = withContext(Dispatchers.IO) {
         ensureDownloadNotificationChannel()
         val notifId = ((track.stableId.hashCode() and 0x7FFFFFFF) % 100_000) + 4100
-        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(track.title)
-            .ifBlank { track.title.trim().ifBlank { "Enbees Track" } }
+        // A download must carry the revised identity, not the fan-upload
+        // junk it arrived with: swapped title/artist is corrected against
+        // the catalog first, and even a normal track gets its official
+        // album/genre/year filled for the embedded tags.
+        val revision = withTimeoutOrNull(4000L) {
+            onlineStreamRepository.reviseOnlineTrackIdentity(track)
+        }
+        val enrichment = if (revision == null && track.isOnlineStream) {
+            withTimeoutOrNull(2500L) {
+                onlineStreamRepository.enrichOnlineTrackMetadata(track)
+            }
+        } else {
+            null
+        }
+        val syntheticAlbums = setOf(
+            "musik online", "audius", "soundcloud", "hearthis", "ccmixter",
+            "internet archive", "jiosaavn", "bandcamp", "youtube"
+        )
+        val effectiveTrack = revision?.track ?: enrichment?.let { e ->
+            track.copy(
+                filePath = e.artworkUrl ?: track.filePath,
+                album = if (track.album.trim().lowercase() in syntheticAlbums &&
+                    !e.officialAlbum.isNullOrBlank()
+                ) {
+                    e.officialAlbum
+                } else {
+                    track.album
+                },
+                genre = track.genre.ifBlank { e.genre }
+            )
+        } ?: track
+        val tagIdentity = AudioTagIdentity(
+            title = if (revision != null) {
+                effectiveTrack.title
+            } else {
+                OnlineStreamRepository.cleanRawTrackTitle(effectiveTrack.title)
+                    .ifBlank { effectiveTrack.title.trim() }
+            },
+            artist = if (revision != null) {
+                effectiveTrack.artist
+            } else {
+                cleanArtistForTag(effectiveTrack.artist)
+            },
+            album = effectiveTrack.album
+                .takeUnless { it.isBlank() || it.trim().lowercase() in syntheticAlbums }
+                ?: "",
+            genre = effectiveTrack.genre,
+            year = revision?.year ?: enrichment?.year ?: 0,
+            trackNumber = revision?.trackNumber ?: enrichment?.trackNumber ?: 0
+        )
+        val cleanTitle = tagIdentity.title.ifBlank { "Enbees Track" }
         var lastNotifiedPct = -1
 
         fun reportProgress(pct: Int) {
@@ -119,16 +168,18 @@ class OnlineTrackDownloader(
                 val isHls = AudioPlayerManager.isHlsMediaSource(url, candidate.mimeType)
                 return if (isHls) {
                     downloadHlsToMediaStore(
-                        originalTrack = track,
+                        originalTrack = effectiveTrack,
                         resolvedTrack = candidate,
                         playlistUrl = url,
+                        tagIdentity = tagIdentity,
                         onProgress = ::reportProgress
                     )
                 } else {
                     downloadProgressiveChunkedToMediaStore(
-                        originalTrack = track,
+                        originalTrack = effectiveTrack,
                         resolvedTrack = candidate,
                         streamUrl = url,
+                        tagIdentity = tagIdentity,
                         onProgress = ::reportProgress
                     )
                 }
@@ -209,6 +260,7 @@ class OnlineTrackDownloader(
         originalTrack: TrackEntity,
         resolvedTrack: TrackEntity,
         streamUrl: String,
+        tagIdentity: AudioTagIdentity,
         onProgress: (Int) -> Unit
     ): Result<DownloadedTrackResult> {
         val firstRangeEnd = DOWNLOAD_CHUNK_SIZE_BYTES - 1L
@@ -226,25 +278,16 @@ class OnlineTrackDownloader(
             }
 
             val meta = resolveAudioFormatMeta(streamUrl, contentType, resolvedTrack)
-            val cleanArtist = cleanArtistForTag(originalTrack.artist.ifBlank { resolvedTrack.artist })
-            val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(originalTrack.title)
-                .ifBlank { originalTrack.title.trim().ifBlank { "Enbees Track" } }
-            val fileName = sanitizeFileName(cleanArtist, cleanTitle, meta.extension)
-
-            val sink = createOutputDestination(
-                fileName = fileName,
-                title = cleanTitle,
-                artist = cleanArtist,
-                album = originalTrack.album.ifBlank { ENBEES_MUSIC_FOLDER },
-                mimeType = meta.mimeType
-            )
+            // Download to a temp file first so tags can be embedded into
+            // the file itself before it is published to Music/.
+            val tempFile = File.createTempFile("enbees_dl_", ".tmp", context.cacheDir)
 
             var bytesWritten = 0L
             var completedSuccessfully = false
             try {
                 if (firstResp.code == 206) {
                     val totalFromRange = parseTotalBytesFromContentRange(firstResp.header("Content-Range")) ?: 0L
-                    sink.outputStream.use { out ->
+                    FileOutputStream(tempFile, true).use { out ->
                         var lastReportedPct = 1
                         firstBody.byteStream().use { input ->
                             val buf = ByteArray(16 * 1024)
@@ -299,7 +342,7 @@ class OnlineTrackDownloader(
                 } else {
                     // Server returned 200 OK ignoring Range header -> stream full response safely
                     val totalBytes = firstBody.contentLength().coerceAtLeast(0L)
-                    sink.outputStream.use { out ->
+                    FileOutputStream(tempFile, true).use { out ->
                         firstBody.byteStream().use { input ->
                             val buffer = ByteArray(16 * 1024)
                             var lastReportedPct = 1
@@ -327,26 +370,24 @@ class OnlineTrackDownloader(
                 }
                 completedSuccessfully = true
             } finally {
-                if (!completedSuccessfully) {
-                    sink.abort()
+                if (!completedSuccessfully && tempFile.exists()) {
+                    tempFile.delete()
                 }
             }
 
-            val savedTrack = sink.finalizeAndBuildTrack(
+            val published = publishDownloadedTempFile(
+                tempFile = tempFile,
+                meta = meta,
                 originalTrack = originalTrack,
                 resolvedTrack = resolvedTrack,
-                cleanTitle = cleanTitle,
-                cleanArtist = cleanArtist,
-                meta = meta,
-                bytesWritten = bytesWritten
+                tagIdentity = tagIdentity
             )
-            persistCoverArtForDownloadedTrack(originalTrack, resolvedTrack, savedTrack)
             onProgress(100)
             return Result.success(
                 DownloadedTrackResult(
-                    localTrack = savedTrack,
-                    displayPath = "${Environment.DIRECTORY_MUSIC}/$ENBEES_MUSIC_FOLDER/$fileName",
-                    fileSizeBytes = bytesWritten
+                    localTrack = published.first,
+                    displayPath = "${Environment.DIRECTORY_MUSIC}/$ENBEES_MUSIC_FOLDER/${published.third}",
+                    fileSizeBytes = published.second
                 )
             )
         }
@@ -413,6 +454,7 @@ class OnlineTrackDownloader(
         originalTrack: TrackEntity,
         resolvedTrack: TrackEntity,
         playlistUrl: String,
+        tagIdentity: AudioTagIdentity,
         onProgress: (Int) -> Unit
     ): Result<DownloadedTrackResult> {
         val initialText = fetchText(playlistUrl)
@@ -444,23 +486,12 @@ class OnlineTrackDownloader(
             else -> "AAC"
         }
         val meta = AudioFileFormatMeta(extension = ext, mimeType = mime, formatLabel = formatLabel)
-        val cleanArtist = cleanArtistForTag(originalTrack.artist.ifBlank { resolvedTrack.artist })
-        val cleanTitle = OnlineStreamRepository.cleanRawTrackTitle(originalTrack.title)
-            .ifBlank { originalTrack.title.trim().ifBlank { "Enbees Track" } }
-        val fileName = sanitizeFileName(cleanArtist, cleanTitle, meta.extension)
-
-        val sink = createOutputDestination(
-            fileName = fileName,
-            title = cleanTitle,
-            artist = cleanArtist,
-            album = originalTrack.album.ifBlank { ENBEES_MUSIC_FOLDER },
-            mimeType = meta.mimeType
-        )
+        val tempFile = File.createTempFile("enbees_dl_", ".tmp", context.cacheDir)
 
         var bytesWritten = 0L
         var completedSuccessfully = false
         try {
-            sink.outputStream.use { out ->
+            FileOutputStream(tempFile, true).use { out ->
                 val allUrls = buildList {
                     parsed.initSegmentUrl?.let { add(it) }
                     addAll(parsed.segmentUrls)
@@ -482,34 +513,124 @@ class OnlineTrackDownloader(
             }
             completedSuccessfully = true
         } finally {
-            if (!completedSuccessfully) {
-                sink.abort()
+            if (!completedSuccessfully && tempFile.exists()) {
+                tempFile.delete()
             }
         }
 
-        val savedTrack = sink.finalizeAndBuildTrack(
+        val published = publishDownloadedTempFile(
+            tempFile = tempFile,
+            meta = meta,
             originalTrack = originalTrack,
             resolvedTrack = resolvedTrack,
-            cleanTitle = cleanTitle,
-            cleanArtist = cleanArtist,
-            meta = meta,
-            bytesWritten = bytesWritten
+            tagIdentity = tagIdentity
         )
-        persistCoverArtForDownloadedTrack(originalTrack, resolvedTrack, savedTrack)
         onProgress(100)
         return Result.success(
             DownloadedTrackResult(
-                localTrack = savedTrack,
-                displayPath = "${Environment.DIRECTORY_MUSIC}/$ENBEES_MUSIC_FOLDER/$fileName",
-                fileSizeBytes = bytesWritten
+                localTrack = published.first,
+                displayPath = "${Environment.DIRECTORY_MUSIC}/$ENBEES_MUSIC_FOLDER/${published.third}",
+                fileSizeBytes = published.second
             )
         )
+    }
+
+    /**
+     * Fetch cover bytes for tagging/cache: revised official artwork first,
+     * then the resolved track's art, then the YouTube thumbnail.
+     */
+    private suspend fun fetchCoverBytes(
+        originalTrack: TrackEntity,
+        resolvedTrack: TrackEntity
+    ): ByteArray? {
+        val ytId = OnlineStreamRepository.extractVideoIdFromUrl(originalTrack.stableId)
+            ?: OnlineStreamRepository.extractVideoIdFromUrl(resolvedTrack.stableId)
+        val candidateUrls = buildList {
+            originalTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
+            resolvedTrack.filePath.takeIf { it.startsWith("http", ignoreCase = true) }?.let { add(it) }
+            if (!ytId.isNullOrBlank()) {
+                add("https://i.ytimg.com/vi/$ytId/hqdefault.jpg")
+            }
+        }.distinct()
+        for (url in candidateUrls) {
+            val downloaded = withTimeoutOrNull(3000L) { fetchBytes(url) }
+            if (downloaded != null && downloaded.size in 256..8_000_000) return downloaded
+        }
+        val enrichedUrl = withTimeoutOrNull(2500L) {
+            onlineStreamRepository.enrichOnlineTrackMetadata(originalTrack)?.artworkUrl
+        }
+        if (!enrichedUrl.isNullOrBlank()) {
+            val downloaded = withTimeoutOrNull(3000L) { fetchBytes(enrichedUrl) }
+            if (downloaded != null && downloaded.size in 256..8_000_000) return downloaded
+        }
+        return null
+    }
+
+    /**
+     * Embed the revised identity into the downloaded temp file's own tags,
+     * then publish it to Music/Enbees Music with the revised file name and
+     * MediaStore fields. Tag embedding is best-effort and fail-safe: an
+     * unsupported container (WebM/WAV/raw AAC) still publishes with the
+     * revised name/metadata everywhere else.
+     */
+    private suspend fun publishDownloadedTempFile(
+        tempFile: File,
+        meta: AudioFileFormatMeta,
+        originalTrack: TrackEntity,
+        resolvedTrack: TrackEntity,
+        tagIdentity: AudioTagIdentity
+    ): Triple<TrackEntity, Long, String> {
+        try {
+            val coverBytes = fetchCoverBytes(originalTrack, resolvedTrack)
+            val embedded = AudioTagWriter.embed(tempFile, meta.extension, tagIdentity, coverBytes)
+            Log.i(
+                TAG,
+                "Tag embed .${meta.extension}: $embedded for " +
+                    "${tagIdentity.artist} - ${tagIdentity.title}"
+            )
+            val cleanTitle = tagIdentity.title.ifBlank { "Enbees Track" }
+            val cleanArtist = tagIdentity.artist
+            val fileName = sanitizeFileName(cleanArtist, cleanTitle, meta.extension)
+            val sink = createOutputDestination(
+                fileName = fileName,
+                title = cleanTitle,
+                artist = cleanArtist,
+                album = tagIdentity.album.ifBlank { ENBEES_MUSIC_FOLDER },
+                mimeType = meta.mimeType,
+                genre = tagIdentity.genre,
+                year = tagIdentity.year
+            )
+            var copied = 0L
+            var published = false
+            try {
+                sink.outputStream.use { out ->
+                    tempFile.inputStream().use { input -> copied = input.copyTo(out) }
+                }
+                published = copied > 0L
+            } finally {
+                if (!published) sink.abort()
+            }
+            val savedTrack = sink.finalizeAndBuildTrack(
+                originalTrack = originalTrack,
+                resolvedTrack = resolvedTrack,
+                cleanTitle = cleanTitle,
+                cleanArtist = cleanArtist,
+                meta = meta,
+                bytesWritten = copied,
+                genre = tagIdentity.genre
+            )
+            persistCoverArtForDownloadedTrack(originalTrack, resolvedTrack, savedTrack, coverBytes)
+            return Triple(savedTrack, copied, fileName)
+        } finally {
+            if (tempFile.exists()) tempFile.delete()
+        }
     }
 
     private suspend fun persistCoverArtForDownloadedTrack(
         originalTrack: TrackEntity,
         resolvedTrack: TrackEntity,
-        savedTrack: TrackEntity
+        savedTrack: TrackEntity,
+        prefetchedArtBytes: ByteArray? = null
     ) {
         AlbumArtResolver.clearKnownNoArt(savedTrack.uriString)
         runCatching {
@@ -523,12 +644,14 @@ class OnlineTrackDownloader(
                 }
             }.distinct()
 
-            var artBytes: ByteArray? = null
-            for (url in candidateUrls) {
-                val downloaded = withTimeoutOrNull(3000L) { fetchBytes(url) }
-                if (downloaded != null && downloaded.size in 256..8_000_000) {
-                    artBytes = downloaded
-                    break
+            var artBytes: ByteArray? = prefetchedArtBytes
+            if (artBytes == null) {
+                for (url in candidateUrls) {
+                    val downloaded = withTimeoutOrNull(3000L) { fetchBytes(url) }
+                    if (downloaded != null && downloaded.size in 256..8_000_000) {
+                        artBytes = downloaded
+                        break
+                    }
                 }
             }
             if (artBytes == null) {
@@ -707,7 +830,8 @@ class OnlineTrackDownloader(
             cleanTitle: String,
             cleanArtist: String,
             meta: AudioFileFormatMeta,
-            bytesWritten: Long
+            bytesWritten: Long,
+            genre: String
         ): TrackEntity
     }
 
@@ -716,7 +840,9 @@ class OnlineTrackDownloader(
         title: String,
         artist: String,
         album: String,
-        mimeType: String
+        mimeType: String,
+        genre: String = "",
+        year: Int = 0
     ): DownloadSink {
         val resolver: ContentResolver = context.contentResolver
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -728,6 +854,10 @@ class OnlineTrackDownloader(
                 put(MediaStore.Audio.Media.ARTIST, artist)
                 put(MediaStore.Audio.Media.ALBUM, album)
                 put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                if (year > 0) put(MediaStore.Audio.Media.YEAR, year)
+                if (genre.isNotBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    put(MediaStore.Audio.Media.GENRE, genre)
+                }
                 put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
                 put(MediaStore.Audio.Media.IS_MUSIC, 1)
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -751,7 +881,8 @@ class OnlineTrackDownloader(
                     cleanTitle: String,
                     cleanArtist: String,
                     meta: AudioFileFormatMeta,
-                    bytesWritten: Long
+                    bytesWritten: Long,
+                    genre: String
                 ): TrackEntity {
                     val doneValues = ContentValues().apply {
                         put(MediaStore.Audio.Media.IS_PENDING, 0)
@@ -777,6 +908,7 @@ class OnlineTrackDownloader(
                         title = cleanTitle,
                         artist = cleanArtist,
                         album = album,
+                        genre = genre,
                         durationMs = specs.durationMs.coerceAtLeast(originalTrack.durationMs),
                         folderName = ENBEES_MUSIC_FOLDER,
                         filePath = "/storage/emulated/0/$relativePath/$fileName",
@@ -821,7 +953,8 @@ class OnlineTrackDownloader(
                     cleanTitle: String,
                     cleanArtist: String,
                     meta: AudioFileFormatMeta,
-                    bytesWritten: Long
+                    bytesWritten: Long,
+                    genre: String
                 ): TrackEntity {
                     MediaScannerConnection.scanFile(
                         context,
@@ -848,6 +981,7 @@ class OnlineTrackDownloader(
                         title = cleanTitle,
                         artist = cleanArtist,
                         album = album,
+                        genre = genre,
                         durationMs = specs.durationMs.coerceAtLeast(originalTrack.durationMs),
                         folderName = ENBEES_MUSIC_FOLDER,
                         filePath = destFile.absolutePath,
