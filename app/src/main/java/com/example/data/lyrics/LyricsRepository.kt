@@ -39,12 +39,91 @@ class LyricsRepository(
         "internet archive", "hearthis", "ccmixter", "youtube", "jiosaavn", "bandcamp", "unknown album"
     )
 
+    /**
+     * Lyrics auto-saved by the old loose matcher (no "•2" marker) may be a
+     * different song/version with the same title. They are refetched once
+     * under the strict matcher; manual/AI/adjusted lyrics are never touched.
+     */
+    private fun isLegacyAutoLyrics(entity: LyricsEntity): Boolean {
+        val src = entity.source.trim()
+        if (src.contains("•2") || src.contains("Adjusted", ignoreCase = true)) return false
+        return src.startsWith("LRCLIB", ignoreCase = true) ||
+            src.startsWith("YouLyPlus", ignoreCase = true) ||
+            src.startsWith("Lyrics.ovh", ignoreCase = true)
+    }
+
+    /**
+     * A lyrics result only counts as this song when the title really
+     * matches AND the artist is confirmed, or the title is exact with a
+     * near-identical duration. Same-title songs by other artists and
+     * live/remix versions with very different durations are rejected
+     * instead of being saved and shown against the wrong vocal.
+     */
+    private fun isPlausibleLyricsMatch(
+        expectedTitle: String,
+        expectedArtists: List<String>,
+        candidateTitle: String,
+        candidateArtist: String,
+        expectedDurationSec: Double,
+        candidateDurationSec: Double?
+    ): Boolean {
+        val expectedTitleTokens = OnlineStreamRepository.tokenizeForMatch(expectedTitle)
+        if (expectedTitleTokens.isEmpty() || candidateTitle.isBlank()) return false
+        val titleSim = OnlineStreamRepository.tokenOverlapScore(
+            expectedTitleTokens,
+            OnlineStreamRepository.tokenizeForMatch(candidateTitle)
+        )
+        if (titleSim < 0.60) return false
+
+        val candidateArtistTokens = OnlineStreamRepository.tokenizeForMatch(candidateArtist)
+        val artistSim = expectedArtists
+            .filter { it.isNotBlank() }
+            .maxOfOrNull { expected ->
+                OnlineStreamRepository.tokenOverlapScore(
+                    OnlineStreamRepository.tokenizeForMatch(expected),
+                    candidateArtistTokens
+                )
+            } ?: 0.0
+        val artistConfirmed = candidateArtist.isNotBlank() && artistSim >= 0.34
+
+        val durationDiff = if (expectedDurationSec > 0.0 &&
+            candidateDurationSec != null && candidateDurationSec > 0.0
+        ) {
+            abs(candidateDurationSec - expectedDurationSec)
+        } else {
+            null
+        }
+        if (durationDiff != null && durationDiff > 60.0) return false
+        if (!artistConfirmed &&
+            !(titleSim >= 0.99 && durationDiff != null && durationDiff <= 12.0)
+        ) {
+            return false
+        }
+        if (durationDiff != null && durationDiff > 30.0 &&
+            !(titleSim >= 0.99 && artistSim >= 0.99)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /** Synced lines running far past the track end mean a wrong version. */
+    private fun syncedTimingPlausible(synced: String, trackDurationSec: Double): Boolean {
+        if (synced.isBlank() || trackDurationSec <= 0.0) return true
+        val lines = LrcParser.parseSyncedLrc(synced)
+        if (lines.isEmpty()) return false
+        val lastMs = lines.maxOf { it.endTimeMs ?: it.timeMs }
+        return lastMs <= (trackDurationSec * 1000.0 + 20_000.0)
+    }
+
     fun observeLyrics(trackUri: String): Flow<LyricsEntity?> =
         lyricsDao.observeLyricsForTrack(trackUri)
 
     suspend fun hasSavedLyrics(trackUri: String): Boolean = withContext(Dispatchers.IO) {
         val existing = lyricsDao.getLyricsForTrack(trackUri)
-        existing != null && (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())
+        existing != null &&
+            (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank()) &&
+            !isLegacyAutoLyrics(existing)
     }
 
     suspend fun autoFetchOnlineForTrack(
@@ -53,7 +132,12 @@ class LyricsRepository(
         preferredTitle: String? = null
     ): LyricsEntity? = withContext(Dispatchers.IO) {
         val existing = lyricsDao.getLyricsForTrack(track.uriString)
-        if (existing != null && (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())) {
+        val legacyExisting = existing?.takeIf {
+            (it.syncedLyrics.isNotBlank() || it.plainLyrics.isNotBlank()) && isLegacyAutoLyrics(it)
+        }
+        if (existing != null && legacyExisting == null &&
+            (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())
+        ) {
             return@withContext existing
         }
 
@@ -73,6 +157,11 @@ class LyricsRepository(
             track.album.trim().takeIf { it.isNotBlank() }
         }
         val trackDurSec = track.durationMs / 1000.0
+        val expectedTitle = preferredTitle?.takeIf { it.isNotBlank() }
+            ?: OnlineStreamRepository.cleanRawTrackTitle(track.title)
+        val expectedArtists = (candidatePairs.map { it.first } + track.artist)
+            .filter { it.isNotBlank() }.distinct()
+        var plainOnlyFallback: LyricsEntity? = null
 
         // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
         for ((candArtist, candTitle) in candidatePairs) {
@@ -85,14 +174,31 @@ class LyricsRepository(
                 durationSec = durationSec
             )
             if (youly != null && (youly.syncedElrc.isNotBlank() || youly.plainLyrics.isNotBlank())) {
-                val entity = LyricsEntity(
-                    trackUri = track.uriString,
-                    plainLyrics = youly.plainLyrics,
-                    syncedLyrics = youly.syncedElrc,
-                    source = youly.sourceLabel
-                )
-                lyricsDao.saveLyrics(entity)
-                return@withContext entity
+                val metadataOk = if (youly.metadataTitle.isNotBlank() || youly.metadataArtist.isNotBlank()) {
+                    isPlausibleLyricsMatch(
+                        expectedTitle = expectedTitle,
+                        expectedArtists = expectedArtists,
+                        candidateTitle = youly.metadataTitle.ifBlank { candTitle },
+                        candidateArtist = youly.metadataArtist,
+                        expectedDurationSec = trackDurSec,
+                        candidateDurationSec = youly.metadataDurationSec
+                    )
+                } else {
+                    candArtist.isNotBlank()
+                }
+                if (metadataOk && syncedTimingPlausible(youly.syncedElrc, trackDurSec)) {
+                    val entity = LyricsEntity(
+                        trackUri = track.uriString,
+                        plainLyrics = youly.plainLyrics,
+                        syncedLyrics = youly.syncedElrc,
+                        source = "${youly.sourceLabel} •2"
+                    )
+                    if (youly.syncedElrc.isNotBlank()) {
+                        lyricsDao.saveLyrics(entity)
+                        return@withContext entity
+                    }
+                    if (plainOnlyFallback == null) plainOnlyFallback = entity
+                }
             }
         }
 
@@ -108,15 +214,28 @@ class LyricsRepository(
                 )
             }.getOrNull()
 
-            if (exact != null && (!exact.syncedLyrics.isNullOrBlank() || !exact.plainLyrics.isNullOrBlank())) {
+            if (exact != null && (!exact.syncedLyrics.isNullOrBlank() || !exact.plainLyrics.isNullOrBlank()) &&
+                isPlausibleLyricsMatch(
+                    expectedTitle = expectedTitle,
+                    expectedArtists = expectedArtists,
+                    candidateTitle = exact.trackName.orEmpty().ifBlank { candTitle },
+                    candidateArtist = exact.artistName.orEmpty(),
+                    expectedDurationSec = trackDurSec,
+                    candidateDurationSec = exact.duration
+                ) &&
+                syncedTimingPlausible(exact.syncedLyrics.orEmpty(), trackDurSec)
+            ) {
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
                     syncedLyrics = exact.syncedLyrics.orEmpty(),
-                    source = "LRCLIB"
+                    source = "LRCLIB •2"
                 )
-                lyricsDao.saveLyrics(entity)
-                return@withContext entity
+                if (!exact.syncedLyrics.isNullOrBlank()) {
+                    lyricsDao.saveLyrics(entity)
+                    return@withContext entity
+                }
+                if (plainOnlyFallback == null) plainOnlyFallback = entity
             }
         }
 
@@ -132,40 +251,50 @@ class LyricsRepository(
                     .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
                 if (results.isEmpty()) return@runCatching null
 
-                val refTitleTokens = OnlineStreamRepository.tokenizeForMatch(
-                    preferredTitle ?: OnlineStreamRepository.cleanRawTrackTitle(track.title)
-                )
-                val refArtists = candidatePairs.map { it.first }.filter { it.isNotBlank() }
+                val refTitleTokens = OnlineStreamRepository.tokenizeForMatch(expectedTitle)
 
                 results
                     .mapNotNull { cand ->
                         val candTitle = cand.trackName.orEmpty()
-                        val titleSim = if (refTitleTokens.isNotEmpty()) {
-                            OnlineStreamRepository.tokenOverlapScore(
-                                refTitleTokens,
-                                OnlineStreamRepository.tokenizeForMatch(candTitle)
-                            )
-                        } else 0.5
-                        if (titleSim < 0.45) return@mapNotNull null
-
                         val candArtist = cand.artistName.orEmpty()
-                        val artistMatch = refArtists.any { a ->
-                            candArtist.contains(a, ignoreCase = true) || a.contains(candArtist, ignoreCase = true)
+                        if (!isPlausibleLyricsMatch(
+                                expectedTitle = expectedTitle,
+                                expectedArtists = expectedArtists,
+                                candidateTitle = candTitle,
+                                candidateArtist = candArtist,
+                                expectedDurationSec = trackDurSec,
+                                candidateDurationSec = cand.duration
+                            ) ||
+                            !syncedTimingPlausible(cand.syncedLyrics.orEmpty(), trackDurSec)
+                        ) {
+                            return@mapNotNull null
                         }
+                        val titleSim = OnlineStreamRepository.tokenOverlapScore(
+                            refTitleTokens,
+                            OnlineStreamRepository.tokenizeForMatch(candTitle)
+                        )
+                        val candArtistTokens = OnlineStreamRepository.tokenizeForMatch(candArtist)
+                        val artistSim = expectedArtists.maxOfOrNull { a ->
+                            OnlineStreamRepository.tokenOverlapScore(
+                                OnlineStreamRepository.tokenizeForMatch(a),
+                                candArtistTokens
+                            )
+                        } ?: 0.0
                         val durScore = cand.duration?.let { d ->
                             if (trackDurSec > 0) {
                                 val diff = abs(d - trackDurSec)
                                 when {
-                                    diff <= 8.0 -> 2.0
-                                    diff <= 25.0 -> 1.0
-                                    diff <= 60.0 -> 0.2
-                                    else -> -0.5
+                                    diff <= 5.0 -> 2.0
+                                    diff <= 12.0 -> 1.2
+                                    diff <= 25.0 -> 0.4
+                                    diff <= 45.0 -> -0.8
+                                    else -> -2.0
                                 }
                             } else 0.0
                         } ?: 0.0
 
                         val score = (titleSim * 3.0) +
-                            (if (artistMatch) 2.5 else 0.0) +
+                            (artistSim * 2.5) +
                             (if (!cand.syncedLyrics.isNullOrBlank()) 1.2 else 0.0) +
                             durScore
                         score to cand
@@ -179,10 +308,13 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = bestCandidate.plainLyrics.orEmpty(),
                     syncedLyrics = bestCandidate.syncedLyrics.orEmpty(),
-                    source = "LRCLIB"
+                    source = "LRCLIB •2"
                 )
-                lyricsDao.saveLyrics(entity)
-                return@withContext entity
+                if (!bestCandidate.syncedLyrics.isNullOrBlank()) {
+                    lyricsDao.saveLyrics(entity)
+                    return@withContext entity
+                }
+                if (plainOnlyFallback == null) plainOnlyFallback = entity
             }
         }
 
@@ -195,14 +327,21 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = plain.trim(),
                     syncedLyrics = "",
-                    source = "Lyrics.ovh"
+                    source = "Lyrics.ovh •2"
                 )
-                lyricsDao.saveLyrics(entity)
-                return@withContext entity
+                if (plainOnlyFallback == null) plainOnlyFallback = entity
+                break
             }
         }
 
-        null
+        val fallback = plainOnlyFallback
+        if (fallback != null) {
+            lyricsDao.saveLyrics(fallback)
+            return@withContext fallback
+        }
+        // Strict refetch found nothing better; keep showing the old lyrics
+        // rather than blanking a song that at least had some.
+        legacyExisting
     }
 
     suspend fun fetchOnlineForTrack(
@@ -225,6 +364,11 @@ class LyricsRepository(
         } else {
             track.album.trim().takeIf { it.isNotBlank() }
         }
+        val trackDurSec = track.durationMs / 1000.0
+        val expectedTitle = preferredTitle?.takeIf { it.isNotBlank() }
+            ?: OnlineStreamRepository.cleanRawTrackTitle(track.title)
+        val expectedArtists = (candidatePairs.map { it.first } + track.artist)
+            .filter { it.isNotBlank() }.distinct()
 
         // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
         for ((candArtist, candTitle) in candidatePairs) {
@@ -236,12 +380,28 @@ class LyricsRepository(
                 album = validAlbum,
                 durationSec = durationSec
             )
-            if (youly != null && youly.hasWordTiming && youly.syncedElrc.isNotBlank()) {
+            val metadataOk = youly != null && (
+                if (youly.metadataTitle.isNotBlank() || youly.metadataArtist.isNotBlank()) {
+                    isPlausibleLyricsMatch(
+                        expectedTitle = expectedTitle,
+                        expectedArtists = expectedArtists,
+                        candidateTitle = youly.metadataTitle.ifBlank { candTitle },
+                        candidateArtist = youly.metadataArtist,
+                        expectedDurationSec = trackDurSec,
+                        candidateDurationSec = youly.metadataDurationSec
+                    )
+                } else {
+                    candArtist.isNotBlank()
+                }
+            )
+            if (youly != null && metadataOk && youly.hasWordTiming && youly.syncedElrc.isNotBlank() &&
+                syncedTimingPlausible(youly.syncedElrc, trackDurSec)
+            ) {
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = youly.plainLyrics,
                     syncedLyrics = youly.syncedElrc,
-                    source = youly.sourceLabel,
+                    source = "${youly.sourceLabel} •2",
                     updatedAtMs = System.currentTimeMillis()
                 )
                 lyricsDao.saveLyrics(entity)
@@ -261,12 +421,22 @@ class LyricsRepository(
                 )
             }.getOrNull()
 
-            if (exact != null && (!exact.syncedLyrics.isNullOrBlank() || !exact.plainLyrics.isNullOrBlank())) {
+            if (exact != null && (!exact.syncedLyrics.isNullOrBlank() || !exact.plainLyrics.isNullOrBlank()) &&
+                isPlausibleLyricsMatch(
+                    expectedTitle = expectedTitle,
+                    expectedArtists = expectedArtists,
+                    candidateTitle = exact.trackName.orEmpty().ifBlank { candTitle },
+                    candidateArtist = exact.artistName.orEmpty(),
+                    expectedDurationSec = trackDurSec,
+                    candidateDurationSec = exact.duration
+                ) &&
+                syncedTimingPlausible(exact.syncedLyrics.orEmpty(), trackDurSec)
+            ) {
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
                     syncedLyrics = exact.syncedLyrics.orEmpty(),
-                    source = "LRCLIB"
+                    source = "LRCLIB •2"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext LyricsFetchResult.Success(entity)
@@ -283,6 +453,20 @@ class LyricsRepository(
             val results = runCatching {
                 apiService.searchLyrics(query)
                     .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
+                    .filter { cand ->
+                        isPlausibleLyricsMatch(
+                            expectedTitle = expectedTitle,
+                            expectedArtists = expectedArtists,
+                            candidateTitle = cand.trackName.orEmpty(),
+                            candidateArtist = cand.artistName.orEmpty(),
+                            expectedDurationSec = trackDurSec,
+                            candidateDurationSec = cand.duration
+                        ) && syncedTimingPlausible(cand.syncedLyrics.orEmpty(), trackDurSec)
+                    }
+                    .sortedByDescending { cand ->
+                        val diff = cand.duration?.let { abs(it - trackDurSec) } ?: 999.0
+                        (if (!cand.syncedLyrics.isNullOrBlank()) 100.0 else 0.0) - diff
+                    }
             }.getOrNull().orEmpty()
             if (results.isNotEmpty()) {
                 return@withContext LyricsFetchResult.Candidates(results.take(10))
@@ -298,7 +482,7 @@ class LyricsRepository(
                     trackUri = track.uriString,
                     plainLyrics = plain.trim(),
                     syncedLyrics = "",
-                    source = "Lyrics.ovh"
+                    source = "Lyrics.ovh •2"
                 )
                 lyricsDao.saveLyrics(entity)
                 return@withContext LyricsFetchResult.Success(entity)
@@ -389,7 +573,7 @@ class LyricsRepository(
             trackUri = trackUri,
             plainLyrics = candidate.plainLyrics.orEmpty(),
             syncedLyrics = candidate.syncedLyrics.orEmpty(),
-            source = "LRCLIB Online",
+            source = "LRCLIB Online •2",
             updatedAtMs = System.currentTimeMillis()
         )
         lyricsDao.saveLyrics(entity)

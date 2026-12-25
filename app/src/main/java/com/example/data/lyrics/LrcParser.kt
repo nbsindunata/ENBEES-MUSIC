@@ -21,7 +21,10 @@ data class LyricsPlusParseResult(
     val syncedElrc: String,
     val plainLyrics: String,
     val sourceLabel: String,
-    val hasWordTiming: Boolean
+    val hasWordTiming: Boolean,
+    val metadataTitle: String = "",
+    val metadataArtist: String = "",
+    val metadataDurationSec: Double? = null
 )
 
 object LrcParser {
@@ -293,9 +296,26 @@ object LrcParser {
                 syncedElrc = formatLrc(parsedLines),
                 plainLyrics = plainBuilder.joinToString("\n"),
                 sourceLabel = sourceLabel,
-                hasWordTiming = anyWordTiming
+                hasWordTiming = anyWordTiming,
+                metadataTitle = metadata?.optString("title")?.trim().orEmpty(),
+                metadataArtist = metadata?.optString("artist")?.trim().orEmpty(),
+                metadataDurationSec = parseMetadataDurationSec(metadata)
             )
         }.getOrNull()
+    }
+
+    private fun parseMetadataDurationSec(metadata: JSONObject?): Double? {
+        if (metadata == null) return null
+        val numeric = metadata.optDouble("duration", 0.0)
+        if (numeric > 0.0) return if (numeric > 10_000.0) numeric / 1000.0 else numeric
+        val text = metadata.optString("totalDuration").trim()
+        if (text.isBlank()) return null
+        val parts = text.split(":").map { it.toDoubleOrNull() ?: return null }
+        return when (parts.size) {
+            2 -> parts[0] * 60.0 + parts[1]
+            3 -> parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
+            else -> null
+        }?.takeIf { it > 0.0 }
     }
 
     private fun buildWordsFromJson(
