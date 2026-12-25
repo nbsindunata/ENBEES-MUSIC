@@ -264,11 +264,27 @@ fun SettingsToggleRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint ?: accents.goldAccent
-            )
+            val material = materialForTheme(LocalAppThemeOption.current)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(material.badgeRadius))
+                    .background(accents.hiResGoldBg)
+                    .border(
+                        width = 0.75.dp,
+                        color = accents.goldAccent.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(material.badgeRadius)
+                    )
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint ?: accents.goldAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

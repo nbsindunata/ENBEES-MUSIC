@@ -55,6 +55,11 @@ class AppStrings {
     var songsCountFormat: String = "%d tracks"
     // Library
     var librarySubtitleFormat: String = "%d Tracks • %d Hi-Res Lossless"
+    var libraryStatTracks: String = "Tracks"
+    var libraryStatHiRes: String = "Hi-Res"
+    var libraryStatFavorites: String = "Favorites"
+    var libraryPlayAll: String = "Play All"
+    var libraryShuffle: String = "Shuffle"
     var searchPlaceholder: String = "Search tracks, artists, FLAC, WAV..."
     var importAction: String = "Import"
     var prioritizeHiRes: String = "Hi-Res Priority"

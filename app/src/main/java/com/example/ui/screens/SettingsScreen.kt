@@ -85,6 +85,9 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.EnbeesThemeOrnamentDivider
+import com.example.ui.theme.LocalAppThemeOption
+import com.example.ui.theme.materialForTheme
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.backgroundGradientColorsFor
 import com.example.ui.theme.bodyFontForTheme
@@ -130,6 +133,7 @@ fun SettingsScreen(
     onOpenTasteEditor: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
     val strings = LocalAppStrings.current
     val currentLang = AppLanguage.fromCode(preferences.appLanguageCode)
     val activeThemeInfo = remember(activeTheme, currentLang) {
@@ -185,6 +189,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            EnbeesThemeOrnamentDivider(modifier = Modifier.padding(top = 10.dp))
         }
 
         item {
@@ -198,10 +203,10 @@ fun SettingsScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(material.cardRadius))
                         .clickable { showThemePickerDialog = true }
                         .testTag("settings_theme_selector"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(material.cardRadius),
                     color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f),
                     border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.45f))
                 ) {

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -586,6 +588,133 @@ fun HomeScreen(
                             },
                             modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
                         )
+                    }
+                }
+            }
+        }
+
+        if (tracks.isNotEmpty() && activeGroupFilter == null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            // Library stats strip: clean floating card, numbers carry the design.
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .testTag("library_stats_strip"),
+                shape = RoundedCornerShape(material.cardRadius),
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
+                border = BorderStroke(
+                    material.borderWidth,
+                    if (material.doubleBorder) accents.goldAccent.copy(alpha = 0.65f)
+                    else accents.cardBorder.copy(alpha = 0.7f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        tracks.size.toString() to strings.libraryStatTracks,
+                        hiResCount.toString() to strings.libraryStatHiRes,
+                        tracks.count { it.isFavorite }.toString() to strings.libraryStatFavorites
+                    ).forEachIndexed { index, (value, label) ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(36.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = accents.goldSoft,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = label.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (displayedTracks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(pillRadius))
+                            .clickable { onPlayTrack(displayedTracks.first(), displayedTracks) }
+                            .testTag("library_play_all_button"),
+                        shape = RoundedCornerShape(pillRadius),
+                        color = accents.goldAccent
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.libraryPlayAll,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(pillRadius))
+                            .clickable { onPlayTrack(displayedTracks.random(), displayedTracks) }
+                            .testTag("library_shuffle_button"),
+                        shape = RoundedCornerShape(pillRadius),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.9.dp, accents.goldAccent.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shuffle,
+                                contentDescription = null,
+                                tint = accents.goldAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.libraryShuffle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = accents.goldSoft
+                            )
+                        }
                     }
                 }
             }
