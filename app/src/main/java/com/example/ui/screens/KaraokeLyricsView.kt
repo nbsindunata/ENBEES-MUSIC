@@ -189,10 +189,28 @@ fun SingleLineKaraokePreview(
     val activeIdx = remember(parsedSynced, positionMs) {
         LrcParser.findActiveLineIndex(parsedSynced, positionMs)
     }
-    val activeLine = parsedSynced.getOrNull(activeIdx)
-        ?: parsedSynced.firstOrNull()
+    val rawActiveLine = parsedSynced.getOrNull(activeIdx)
+    val nextLine = if (activeIdx >= 0) {
+        parsedSynced.getOrNull(activeIdx + 1)
+    } else {
+        parsedSynced.firstOrNull()
+    }
+    // In a long vocal gap, preview the upcoming line dimmed instead of
+    // holding the previous line (or wrapping to the first line).
+    val activeLineEndMs = rawActiveLine?.endTimeMs
+        ?: nextLine?.timeMs?.let { nextStart ->
+            rawActiveLine?.let { it.timeMs + ((nextStart - it.timeMs) * 0.9f).toLong() }
+        }
+    val inGap = rawActiveLine != null && nextLine != null &&
+        activeLineEndMs != null && positionMs > activeLineEndMs + 650L &&
+        nextLine.timeMs - positionMs > 1_500L
+    val activeLine = when {
+        inGap -> nextLine
+        rawActiveLine != null -> rawActiveLine
+        else -> parsedSynced.firstOrNull()
+    }
     val nextLineStart = if (activeIdx >= 0) parsedSynced.getOrNull(activeIdx + 1)?.timeMs else null
-    val sweep = if (activeLine != null && activeIdx >= 0) {
+    val sweep = if (activeLine != null && activeIdx >= 0 && !inGap) {
         LrcParser.computeLineSweepProgress(activeLine, nextLineStart, positionMs)
     } else 0f
 

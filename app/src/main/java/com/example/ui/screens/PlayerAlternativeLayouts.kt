@@ -1311,12 +1311,21 @@ fun FullPosterPlayerLayout(
         posterOverlapsOf(preparedEntries, positionMs)
     }
     val currentEntry = activeEntries.lastOrNull()
-    val nextEntryText = remember(preparedEntries, currentEntry, plainLines) {
+    // During a long instrumental gap there is no current entry. The old
+    // fallback showed the first plain line again ("Kalau saja aku...")
+    // mid-song; instead show interlude dots with the upcoming line
+    // underneath, so what is displayed is what will be sung next.
+    val upcomingEntry = remember(preparedEntries, positionMs) {
+        preparedEntries.firstOrNull { it.startMs > positionMs + POSTER_ENTER_LEAD_MS }
+    }
+    val inLyricGap = preparedEntries.isNotEmpty() && currentEntry == null && !showOpeningInterlude
+    val nextEntryText = remember(preparedEntries, currentEntry, upcomingEntry, plainLines) {
         when {
-            preparedEntries.isNotEmpty() -> {
-                val idx = if (currentEntry != null) preparedEntries.indexOf(currentEntry) else -1
+            currentEntry != null -> {
+                val idx = preparedEntries.indexOf(currentEntry)
                 preparedEntries.getOrNull(idx + 1)?.text.orEmpty()
             }
+            preparedEntries.isNotEmpty() -> upcomingEntry?.text.orEmpty()
             plainLines.size > 1 -> plainLines[1]
             else -> ""
         }
@@ -1625,9 +1634,9 @@ fun FullPosterPlayerLayout(
                         val lyricBoxHeightDp = maxHeight.value
                         val textMeasurer = rememberTextMeasurer()
                         val displayText = when {
-                            showOpeningInterlude -> "• • •"
+                            showOpeningInterlude || inLyricGap -> "• • •"
                             currentEntry != null -> currentEntry.text
-                            plainLines.isNotEmpty() -> plainLines.first()
+                            preparedEntries.isEmpty() && plainLines.isNotEmpty() -> plainLines.first()
                             else -> fallbackLyricHint
                         }
                         val subText = currentEntry?.subText?.takeIf { it.isNotBlank() }
@@ -1666,7 +1675,7 @@ fun FullPosterPlayerLayout(
                                 displayText.split(Regex("\\s+")).filter { it.isNotBlank() }
                             }
                             val wordScales = remember(words) { posterWordScales(words) }
-                            val wordGlow = if (styleSpec.continuousGlowAlpha > 0f && !showOpeningInterlude) {
+                            val wordGlow = if (styleSpec.continuousGlowAlpha > 0f && !showOpeningInterlude && !inLyricGap) {
                                 Shadow(
                                     color = Color.White.copy(alpha = styleSpec.continuousGlowAlpha),
                                     offset = Offset.Zero,
@@ -1693,7 +1702,7 @@ fun FullPosterPlayerLayout(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                 }
-                            } else if (words.size > 1 && !showOpeningInterlude && words.size <= 10) {
+                            } else if (words.size > 1 && !showOpeningInterlude && !inLyricGap && words.size <= 10) {
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1727,7 +1736,7 @@ fun FullPosterPlayerLayout(
                                         fontWeight = FontWeight.ExtraBold,
                                         shadow = wordGlow
                                     ),
-                                    color = if (showOpeningInterlude) Color.White.copy(alpha = 0.68f) else Color.White,
+                                    color = if (showOpeningInterlude || inLyricGap) Color.White.copy(alpha = 0.68f) else Color.White,
                                     maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
                                 )

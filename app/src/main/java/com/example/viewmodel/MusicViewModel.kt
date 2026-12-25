@@ -1216,6 +1216,70 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     latestSnapshot.queue.forEach { add(it.stableId) }
                     sessionRecent.forEach { add(it.stableId) }
                 }
+                // Instant local runway first: same-genre songs already in
+                // the user's library need no network, so the queue is long
+                // within a second even when online search/AI is slow or
+                // hanging on blocking IO. Online radio then fills the rest
+                // for discovery. Cap local at 10 of the ~20 ahead.
+                run {
+                    val snapLocal = playbackState.value
+                    val remainingLocal =
+                        (snapLocal.queue.size - 1 - snapLocal.currentIndex).coerceAtLeast(0)
+                    if (remainingLocal < minAhead) {
+                        val localPool = OnlineStreamRepository.filterSameGenreAndLanguageCandidates(
+                            candidates = allTracks.value.filter {
+                                !it.isOnlineStream && it.stableId != anchor.stableId
+                            },
+                            finishedTrack = anchor,
+                            recentlyPlayedStableIds = excludedIds +
+                                snapLocal.queue.map { it.stableId },
+                            expectedLanguage = OnlineStreamRepository.detectTrackLanguageHint(anchor),
+                            recentlyPlayedTracks = historyTracks,
+                            excludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
+                            rejectedArtists = feedback.rejectedArtists
+                                .map { MetadataParser.normalize(it) }.filter { it.isNotBlank() }.toSet(),
+                            rejectedGenres = feedback.rejectedGenres
+                                .map { it.lowercase().trim() }.filter { it.isNotBlank() }.toSet()
+                        ).sortedWith(
+                            compareByDescending<TrackEntity> { it.isFavorite }
+                                .thenByDescending { it.playCount }
+                                .thenByDescending { it.isHiRes }
+                        )
+                        val artistUse = mutableMapOf<String, Int>()
+                        var appendedLocal = 0
+                        for (cand in localPool) {
+                            if (appendedLocal >= 10) break
+                            val artistKey = MetadataParser.normalize(
+                                MetadataParser.parse(cand).trueArtist
+                            )
+                            val used = artistUse.getOrDefault(artistKey, 0)
+                            if (artistKey.isNotBlank() && used >= 2) continue
+                            if (artistKey.isNotBlank()) artistUse[artistKey] = used + 1
+                            val readyLocal = cand.withSyncedFavorite(favoriteStableIds.value)
+                            smartShuffleSessionExcludedIds.add(readyLocal.stableId)
+                            smartShuffleTrackLabels[readyLocal.stableId] =
+                                buildSmartShuffleDisplayLabel(
+                                    track = readyLocal,
+                                    detectedLanguage = "",
+                                    detectedGenre = OnlineStreamRepository
+                                        .detectGenreAndEraProfile(anchor).genreLabel
+                                )
+                            withContext(Dispatchers.Main) {
+                                audioPlayerManager.appendSmartShuffleTrackIfMissing(
+                                    track = readyLocal,
+                                    isSmartRecommendation = true
+                                )
+                            }
+                            appendedLocal++
+                        }
+                        Log.i(
+                            TAG,
+                            "[RADIO_FILL] local runway appended=$appendedLocal pool=${localPool.size} " +
+                                "anchor=${anchor.title}"
+                        )
+                    }
+                }
+
                 // Up to three fill attempts: a single pass can come back
                 // short when searches/AI return few usable candidates, and
                 // nothing else retriggers the fill while the same song
@@ -1236,6 +1300,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val excludedNow = excludedIds +
                         snapNow.queue.map { it.stableId } +
                         smartShuffleSessionExcludedIds
+                    val fillDeferred = async(Dispatchers.IO) {
                     onlineStreamRepository.buildSameGenreRadioQueue(
                     anchorTrack = anchor,
                     recentlyPlayedTracks = historyTracks,
@@ -1278,6 +1343,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }
+                    }
+                    }
+                    val fillResult = withTimeoutOrNull(30_000L) { fillDeferred.await() }
+                    if (fillResult == null) {
+                        fillDeferred.cancel()
+                        Log.w(TAG, "[RADIO_FILL] attempt=$attempt timed out after 30s; abandoning")
+                    } else {
+                        Log.i(TAG, "[RADIO_FILL] attempt=$attempt emitted=$fillResult")
                     }
                     if (attempt < 3) delay(2_500L)
                 }
