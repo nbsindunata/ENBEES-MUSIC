@@ -3197,11 +3197,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             "nbsindunata/ENBEES-MUSIC",
             "nbsindunata/enbees-music-site"
         )
+        var lastFailure: Exception? = null
         for (repo in sources) {
+            // The public release page goes first: it has no API quota, and
+            // api.github.com is both rate-limited per IP (HTTP 403 on shared
+            // mobile networks) and sometimes simply unreachable while
+            // github.com still answers. Any failure here - HTTP error or a
+            // connect/read timeout - falls through to the API, then to the
+            // mirror repo, instead of failing the whole check.
+            fetchReleasePageUpdate(repo)?.let { return it }
             val connection = (URL("https://api.github.com/repos/$repo/releases/tags/latest")
                 .openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 12_000
+                connectTimeout = 15_000
+                readTimeout = 20_000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
             }
@@ -3210,28 +3218,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     HttpURLConnection.HTTP_OK -> {
                         val body = connection.inputStream.bufferedReader().use { it.readText() }
                         parseRemoteUpdate(body)?.let { return it }
-                        fetchReleasePageUpdate(repo)?.let { return it }
                     }
                     HttpURLConnection.HTTP_NOT_FOUND -> Unit // private or no release yet: try mirror
-                    else -> {
-                        // Unauthenticated GitHub API calls are rate-limited per IP
-                        // (HTTP 403/429), which is easy to hit on shared mobile
-                        // networks. The public release page is not API-limited,
-                        // so fall back to reading the version from there instead
-                        // of failing the whole update check.
-                        fetchReleasePageUpdate(repo)?.let { return it }
-                        throw IllegalStateException(
-                            if (isIndonesianLocale()) {
-                                "GitHub sedang membatasi pemeriksaan update (HTTP ${connection.responseCode}). Tunggu beberapa menit lalu coba lagi, atau download APK terbaru dari landing page Enbees Music."
-                            } else {
-                                "GitHub is rate-limiting update checks (HTTP ${connection.responseCode}). Wait a few minutes and try again, or download the latest APK from the Enbees Music landing page."
-                            }
-                        )
-                    }
+                    else -> lastFailure = IllegalStateException("GitHub HTTP ${connection.responseCode}")
                 }
+            } catch (e: Exception) {
+                lastFailure = e
             } finally {
                 connection.disconnect()
             }
+        }
+        lastFailure?.let {
+            throw IllegalStateException(
+                if (isIndonesianLocale()) {
+                    "Tidak bisa menghubungi GitHub saat ini. Periksa koneksi internet, coba ganti Wi-Fi/data seluler, lalu periksa lagi. APK terbaru juga bisa didownload dari landing page Enbees Music."
+                } else {
+                    "Could not reach GitHub right now. Check your connection, try switching between Wi-Fi and mobile data, then check again. The latest APK can also be downloaded from the Enbees Music landing page."
+                }
+            )
         }
         return null
     }
@@ -3246,8 +3250,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun fetchReleasePageUpdate(repo: String): RemoteUpdate? {
         val pageConnection = (URL("https://github.com/$repo/releases/tag/latest")
             .openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8_000
-            readTimeout = 12_000
+            connectTimeout = 15_000
+            readTimeout = 20_000
             setRequestProperty("Accept", "text/html")
             setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
         }
@@ -3268,8 +3272,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val apkSizeBytes = runCatching {
             val head = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "HEAD"
-                connectTimeout = 8_000
-                readTimeout = 12_000
+                connectTimeout = 15_000
+                readTimeout = 20_000
                 setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
             }
             try {
@@ -3424,6 +3428,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun downloadUpdateApk(available: UpdateCheckStatus.Available): File {
+        // One automatic retry: a single connect/read timeout on a flaky
+        // network should not force the user to start over manually.
+        return try {
+            downloadUpdateApkOnce(available)
+        } catch (e: java.io.IOException) {
+            downloadUpdateApkOnce(available)
+        }
+    }
+
+    private fun downloadUpdateApkOnce(available: UpdateCheckStatus.Available): File {
         val context = getApplication<Application>()
         val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val safeVersion = available.versionName
@@ -3434,8 +3448,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (partFile.exists()) partFile.delete()
 
         val connection = (URL(available.apkUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 30_000
+            connectTimeout = 20_000
+            readTimeout = 60_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "EnbeesMusic/$appVersionName")
             setRequestProperty("Accept", "application/vnd.android.package-archive")
