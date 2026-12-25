@@ -77,6 +77,7 @@ import com.example.ui.components.TrackRowItem
 import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.EnbeesThemeOrnamentDivider
 import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.enbeesCardTexture
@@ -268,6 +269,8 @@ fun HomeScreen(
                 }
             }
         }
+
+        EnbeesThemeOrnamentDivider(modifier = Modifier.padding(bottom = 8.dp))
 
         Row(
             modifier = Modifier

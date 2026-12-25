@@ -1,6 +1,10 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -1104,7 +1108,7 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
             drawThemeOrnament(
                 personality = themeOption.personality,
                 color = accents.goldAccent,
-                alpha = if (isDark) 0.13f else 0.16f
+                alpha = if (isDark) 0.24f else 0.30f
             )
         }
     }
@@ -1117,6 +1121,17 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
  * gold rules for Obsidian Gold, waves, ticks, hatch, blooms and so on.
  * Kept at very low alpha so content always stays readable.
  */
+private fun DrawScope.drawOrnamentDiamond(center: Offset, radius: Float, color: Color, filled: Boolean = false) {
+    val path = androidx.compose.ui.graphics.Path().apply {
+        moveTo(center.x, center.y - radius)
+        lineTo(center.x + radius, center.y)
+        lineTo(center.x, center.y + radius)
+        lineTo(center.x - radius, center.y)
+        close()
+    }
+    if (filled) drawPath(path, color) else drawPath(path, color, style = Stroke(width = 1.4f))
+}
+
 private fun DrawScope.drawThemeOrnament(
     personality: ThemePersonality,
     color: Color,
@@ -1139,6 +1154,22 @@ private fun DrawScope.drawThemeOrnament(
                 )
             }
             drawCircle(color = line, radius = minDim * 0.035f, center = center)
+            val lower = Offset(w * 0.02f, h * 0.96f)
+            listOf(0.16f, 0.26f, 0.36f).forEach { fraction ->
+                drawCircle(color = faint, radius = minDim * fraction, center = lower, style = Stroke(width = 1.2f))
+            }
+            repeat(18) { index ->
+                val angle = Math.toRadians(105.0 + index * 7.0)
+                val r = minDim * 0.65f
+                drawCircle(
+                    color = line,
+                    radius = 2.2f,
+                    center = Offset(
+                        center.x + (r * kotlin.math.cos(angle)).toFloat(),
+                        center.y + (r * kotlin.math.sin(angle)).toFloat()
+                    )
+                )
+            }
         }
         ThemePersonality.ROYAL_FRAME -> {
             val outer = 14.dp.toPx()
@@ -1171,6 +1202,18 @@ private fun DrawScope.drawThemeOrnament(
                     center = Offset(origin.x + 10.dp.toPx() * dir.x, origin.y + 10.dp.toPx() * dir.y)
                 )
             }
+            // Diamond lattice running down both sides of the manuscript frame.
+            var latticeY = outer + 56.dp.toPx()
+            while (latticeY < h - outer - 40.dp.toPx()) {
+                drawOrnamentDiamond(Offset(outer, latticeY), 5.dp.toPx(), line)
+                drawOrnamentDiamond(Offset(w - outer, latticeY), 5.dp.toPx(), line)
+                latticeY += 64.dp.toPx()
+            }
+            // Crest medallions centred on the top and bottom frame rules.
+            listOf(outer, h - outer).forEach { cy ->
+                drawCircle(color = line, radius = 11.dp.toPx(), center = Offset(w / 2f, cy), style = Stroke(width = 1.6f))
+                drawOrnamentDiamond(Offset(w / 2f, cy), 6.dp.toPx(), line, filled = true)
+            }
         }
         ThemePersonality.GILDED_LINES -> {
             repeat(7) { index ->
@@ -1189,6 +1232,23 @@ private fun DrawScope.drawThemeOrnament(
             drawLine(line, Offset(cx + r, cy), Offset(cx, cy + r), strokeWidth = 1.6f)
             drawLine(line, Offset(cx, cy + r), Offset(cx - r, cy), strokeWidth = 1.6f)
             drawLine(line, Offset(cx - r, cy), Offset(cx, cy - r), strokeWidth = 1.6f)
+            repeat(7) { index ->
+                val y = h * (0.68f + index * 0.045f)
+                drawLine(
+                    color = if (index % 2 == 0) faint else line,
+                    start = Offset(w * 0.08f, y),
+                    end = Offset(w * 0.92f, y),
+                    strokeWidth = 1f
+                )
+            }
+            repeat(5) { index ->
+                drawOrnamentDiamond(
+                    Offset(w * (0.30f + index * 0.10f), h * 0.565f),
+                    5.dp.toPx(),
+                    if (index == 2) line else faint,
+                    filled = index == 2
+                )
+            }
         }
         ThemePersonality.OCEAN_WAVES -> {
             repeat(3) { index ->
@@ -1203,6 +1263,18 @@ private fun DrawScope.drawThemeOrnament(
                     style = Stroke(width = 1.5f)
                 )
             }
+            repeat(2) { index ->
+                val radius = minDim * (0.42f + index * 0.20f)
+                drawArc(
+                    color = faint,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.08f - radius, -radius * 0.55f),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.4f)
+                )
+            }
         }
         ThemePersonality.FORGE_HATCH -> {
             repeat(9) { index ->
@@ -1213,6 +1285,24 @@ private fun DrawScope.drawThemeOrnament(
                     end = Offset(0f, offset),
                     strokeWidth = 1.4f
                 )
+            }
+            repeat(9) { index ->
+                val offset = index * minDim * 0.07f
+                drawLine(
+                    color = if (index % 2 == 0) line else faint,
+                    start = Offset(w - offset, h),
+                    end = Offset(w, h - offset),
+                    strokeWidth = 1.4f
+                )
+            }
+            listOf(
+                Offset(18.dp.toPx(), 18.dp.toPx()),
+                Offset(w - 18.dp.toPx(), 18.dp.toPx()),
+                Offset(18.dp.toPx(), h - 18.dp.toPx()),
+                Offset(w - 18.dp.toPx(), h - 18.dp.toPx())
+            ).forEach { rivet ->
+                drawCircle(color = line, radius = 4.dp.toPx(), center = rivet, style = Stroke(width = 1.6f))
+                drawCircle(color = line, radius = 1.6f, center = rivet)
             }
         }
         ThemePersonality.CHRONOGRAPH_TICKS -> {
@@ -1236,6 +1326,28 @@ private fun DrawScope.drawThemeOrnament(
                 )
             }
             drawCircle(color = faint, radius = radius, center = center, style = Stroke(width = 1.2f))
+            drawCircle(color = faint, radius = radius * 0.72f, center = center, style = Stroke(width = 1f))
+            drawLine(line, center, Offset(center.x, center.y - radius * 0.62f), strokeWidth = 2.4f)
+            drawLine(line, center, Offset(center.x + radius * 0.45f, center.y + radius * 0.20f), strokeWidth = 2f)
+            drawCircle(color = line, radius = 4f, center = center)
+            val small = Offset(w * 0.10f, h * 0.92f)
+            val smallR = minDim * 0.16f
+            drawCircle(color = faint, radius = smallR, center = small, style = Stroke(width = 1.2f))
+            repeat(12) { index ->
+                val angle = Math.toRadians(index * 30.0)
+                drawLine(
+                    color = faint,
+                    start = Offset(
+                        small.x + (smallR * 0.85f * kotlin.math.cos(angle)).toFloat(),
+                        small.y + (smallR * 0.85f * kotlin.math.sin(angle)).toFloat()
+                    ),
+                    end = Offset(
+                        small.x + (smallR * kotlin.math.cos(angle)).toFloat(),
+                        small.y + (smallR * kotlin.math.sin(angle)).toFloat()
+                    ),
+                    strokeWidth = 1.2f
+                )
+            }
         }
         ThemePersonality.BOTANICAL -> {
             val centers = listOf(
@@ -1259,6 +1371,28 @@ private fun DrawScope.drawThemeOrnament(
                 }
                 drawCircle(color = line, radius = 3f, center = center)
             }
+            // Curving stems sweeping in from the lower corners.
+            repeat(3) { index ->
+                val radius = minDim * (0.35f + index * 0.16f)
+                drawArc(
+                    color = faint,
+                    startAngle = 270f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(-radius * 0.4f, h - radius * 1.4f),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.3f)
+                )
+                drawArc(
+                    color = faint,
+                    startAngle = 180f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(w - radius * 1.6f, -radius * 0.6f),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.3f)
+                )
+            }
         }
         ThemePersonality.VELVET_BLOOM -> {
             drawCircle(color = faint, radius = minDim * 0.42f, center = Offset(w * 0.92f, h * 0.08f))
@@ -1269,6 +1403,18 @@ private fun DrawScope.drawThemeOrnament(
                 center = Offset(w * 0.92f, h * 0.08f),
                 style = Stroke(width = 1.2f)
             )
+            repeat(4) { index ->
+                val radius = minDim * (0.55f + index * 0.18f)
+                drawArc(
+                    color = faint,
+                    startAngle = 90f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(w - radius, -radius * 0.35f),
+                    size = Size(radius * 2, radius * 2),
+                    style = Stroke(width = 1.3f)
+                )
+            }
         }
         ThemePersonality.FACETS -> {
             repeat(6) { index ->
@@ -1280,6 +1426,17 @@ private fun DrawScope.drawThemeOrnament(
                     strokeWidth = 1.3f
                 )
             }
+            repeat(6) { index ->
+                val endX = w * (0.45f - index * 0.09f)
+                drawLine(
+                    color = if (index % 2 == 0) faint else line,
+                    start = Offset(0f, endX * 0.6f),
+                    end = Offset(endX, 0f),
+                    strokeWidth = 1.3f
+                )
+            }
+            drawOrnamentDiamond(Offset(w * 0.86f, h * 0.16f), 12.dp.toPx(), line)
+            drawOrnamentDiamond(Offset(w * 0.74f, h * 0.10f), 7.dp.toPx(), faint)
         }
         ThemePersonality.HORIZON -> {
             repeat(4) { index ->
@@ -1297,11 +1454,118 @@ private fun DrawScope.drawThemeOrnament(
                 center = Offset(w * 0.82f, h * 0.80f),
                 style = Stroke(width = 1.5f)
             )
+            drawCircle(color = faint, radius = minDim * 0.055f, center = Offset(w * 0.82f, h * 0.80f))
+            repeat(5) { index ->
+                val y = h * (0.875f + index * 0.028f)
+                val half = minDim * (0.10f - index * 0.014f)
+                drawLine(line, Offset(w * 0.82f - half, y), Offset(w * 0.82f + half, y), strokeWidth = 2f)
+            }
+            drawCircle(color = faint, radius = minDim * 0.14f, center = Offset(w * 0.10f, h * 0.10f), style = Stroke(width = 1.2f))
         }
-        ThemePersonality.CLASSIC_GLOW -> Unit
+        ThemePersonality.CLASSIC_GLOW -> {
+            // Quiet double ring and diamond, so classic themes still have a mark.
+            val center = Offset(w * 0.90f, h * 0.06f)
+            listOf(0.22f, 0.32f, 0.42f).forEach { fraction ->
+                drawCircle(color = faint, radius = minDim * fraction, center = center, style = Stroke(width = 1.2f))
+            }
+            drawOrnamentDiamond(Offset(w * 0.10f, h * 0.90f), 9.dp.toPx(), line)
+            drawOrnamentDiamond(Offset(w * 0.18f, h * 0.94f), 5.dp.toPx(), faint, filled = true)
+        }
     }
 }
 
+
+
+/**
+ * Ornamental divider under screen headers, drawn in the active theme's
+ * language: line-diamond-line for manuscript/gilded, rings for Signature,
+ * ticks for Chronograph, waves, hatch, petals, facets or horizon.
+ */
+@Composable
+fun EnbeesThemeOrnamentDivider(modifier: Modifier = Modifier) {
+    val accents = LocalEnbeesAccents.current
+    val personality = LocalAppThemeOption.current.personality
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .height(16.dp)
+    ) {
+        val w = size.width
+        val cy = size.height / 2f
+        val color = accents.goldAccent
+        val line = color.copy(alpha = 0.65f)
+        val faint = color.copy(alpha = 0.35f)
+        when (personality) {
+            ThemePersonality.ROYAL_FRAME, ThemePersonality.GILDED_LINES, ThemePersonality.CLASSIC_GLOW -> {
+                drawLine(line, Offset(0f, cy), Offset(w * 0.42f, cy), strokeWidth = 1.6f)
+                drawLine(line, Offset(w * 0.58f, cy), Offset(w, cy), strokeWidth = 1.6f)
+                drawLine(faint, Offset(0f, cy + 4.dp.toPx()), Offset(w * 0.42f, cy + 4.dp.toPx()), strokeWidth = 1f)
+                drawLine(faint, Offset(w * 0.58f, cy + 4.dp.toPx()), Offset(w, cy + 4.dp.toPx()), strokeWidth = 1f)
+                drawOrnamentDiamond(Offset(w / 2f, cy + 2.dp.toPx()), 6.dp.toPx(), line, filled = true)
+                drawOrnamentDiamond(Offset(w * 0.46f, cy + 2.dp.toPx()), 3.5.dp.toPx(), faint)
+                drawOrnamentDiamond(Offset(w * 0.54f, cy + 2.dp.toPx()), 3.5.dp.toPx(), faint)
+            }
+            ThemePersonality.SIGNATURE_RINGS -> {
+                drawLine(faint, Offset(0f, cy), Offset(w * 0.40f, cy), strokeWidth = 1.4f)
+                drawLine(faint, Offset(w * 0.60f, cy), Offset(w, cy), strokeWidth = 1.4f)
+                listOf(0.46f, 0.50f, 0.54f).forEachIndexed { index, fraction ->
+                    drawCircle(
+                        color = if (index == 1) line else faint,
+                        radius = if (index == 1) 6.dp.toPx() else 4.dp.toPx(),
+                        center = Offset(w * fraction, cy),
+                        style = Stroke(width = 1.6f)
+                    )
+                }
+                drawCircle(color = line, radius = 2f, center = Offset(w / 2f, cy))
+            }
+            ThemePersonality.CHRONOGRAPH_TICKS, ThemePersonality.FORGE_HATCH -> {
+                val count = 28
+                repeat(count) { index ->
+                    val x = w * index / (count - 1)
+                    val long = index % 4 == 0
+                    drawLine(
+                        color = if (long) line else faint,
+                        start = Offset(x, cy - if (long) 6.dp.toPx() else 3.5.dp.toPx()),
+                        end = Offset(x, cy + if (long) 6.dp.toPx() else 3.5.dp.toPx()),
+                        strokeWidth = if (long) 2f else 1.2f
+                    )
+                }
+            }
+            ThemePersonality.OCEAN_WAVES, ThemePersonality.VELVET_BLOOM, ThemePersonality.BOTANICAL -> {
+                repeat(7) { index ->
+                    val cx = w * (0.08f + index * 0.14f)
+                    drawArc(
+                        color = if (index % 2 == 0) line else faint,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = Offset(cx - 16.dp.toPx(), cy - 8.dp.toPx()),
+                        size = Size(32.dp.toPx(), 16.dp.toPx()),
+                        style = Stroke(width = 1.6f)
+                    )
+                }
+            }
+            ThemePersonality.FACETS -> {
+                repeat(9) { index ->
+                    val x = w * (0.06f + index * 0.11f)
+                    drawOrnamentDiamond(
+                        Offset(x, cy),
+                        if (index == 4) 6.dp.toPx() else 4.dp.toPx(),
+                        if (index % 2 == 0) line else faint,
+                        filled = index == 4
+                    )
+                }
+            }
+            ThemePersonality.HORIZON -> {
+                drawLine(line, Offset(0f, cy + 4.dp.toPx()), Offset(w, cy + 4.dp.toPx()), strokeWidth = 1.6f)
+                drawLine(faint, Offset(0f, cy + 7.dp.toPx()), Offset(w, cy + 7.dp.toPx()), strokeWidth = 1f)
+                drawCircle(color = line, radius = 6.dp.toPx(), center = Offset(w / 2f, cy - 1.dp.toPx()), style = Stroke(width = 1.6f))
+                drawCircle(color = faint, radius = 3.dp.toPx(), center = Offset(w / 2f, cy - 1.dp.toPx()))
+            }
+        }
+    }
+}
 
 /** Surface material of a theme: how cards, artwork, badges and the nav bar are built. */
 enum class CardTexture {
@@ -1344,8 +1608,8 @@ fun materialForTheme(option: AppThemeOption): ThemeMaterial = when (option.perso
 fun Modifier.enbeesCardTexture(material: ThemeMaterial, color: Color): Modifier = drawBehind {
     val w = size.width
     val h = size.height
-    val line = color.copy(alpha = 0.10f)
-    val faint = color.copy(alpha = 0.055f)
+    val line = color.copy(alpha = 0.20f)
+    val faint = color.copy(alpha = 0.12f)
     when (material.texture) {
         CardTexture.PARCHMENT_LINES -> {
             var y = 15.dp.toPx()
@@ -1353,13 +1617,30 @@ fun Modifier.enbeesCardTexture(material: ThemeMaterial, color: Color): Modifier 
                 drawLine(faint, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
                 y += 15.dp.toPx()
             }
-            // Manuscript margin rule, like the red line on old ledger paper.
+            // Manuscript margin rule down the right edge, clear of the artwork.
             drawLine(
-                color.copy(alpha = 0.22f),
-                Offset(34.dp.toPx(), 0f),
-                Offset(34.dp.toPx(), h),
-                strokeWidth = 1.2f
+                color.copy(alpha = 0.32f),
+                Offset(w - 14.dp.toPx(), 6.dp.toPx()),
+                Offset(w - 14.dp.toPx(), h - 6.dp.toPx()),
+                strokeWidth = 1.4f
             )
+            // Illuminated corner flourishes inside the double border.
+            val inset = 7.dp.toPx()
+            val arm = 13.dp.toPx()
+            listOf(
+                Offset(inset, inset) to Offset(1f, 1f),
+                Offset(w - inset, inset) to Offset(-1f, 1f),
+                Offset(inset, h - inset) to Offset(1f, -1f),
+                Offset(w - inset, h - inset) to Offset(-1f, -1f)
+            ).forEach { (origin, dir) ->
+                drawLine(line, origin, Offset(origin.x + arm * dir.x, origin.y), strokeWidth = 2f)
+                drawLine(line, origin, Offset(origin.x, origin.y + arm * dir.y), strokeWidth = 2f)
+                drawCircle(
+                    color = line,
+                    radius = 2.4f,
+                    center = Offset(origin.x + 5.dp.toPx() * dir.x, origin.y + 5.dp.toPx() * dir.y)
+                )
+            }
         }
         CardTexture.VINYL_RINGS -> {
             val center = Offset(w, 0f)
