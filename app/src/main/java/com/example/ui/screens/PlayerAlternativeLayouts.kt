@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -2496,7 +2497,7 @@ fun SpeakerConePlayerLayout(
                 val centerY = maxHeight * 0.405f
                 Box(
                     modifier = Modifier
-                        .size(diameter)
+                        .requiredSize(diameter)
                         .offset(x = centerX - diameter / 2, y = centerY - diameter / 2)
                         .graphicsLayer { scaleX = pulse; scaleY = pulse }
                         .clickable(onClick = onTogglePlayPause),
@@ -3125,7 +3126,7 @@ fun GununganPlayerLayout(
                     // blurred artwork colour — no hard oval edge.
                     Box(
                         modifier = Modifier
-                            .size(gunW * 1.85f, gunH * 1.18f)
+                            .requiredSize(gunW * 1.85f, gunH * 1.18f)
                             .graphicsLayer {
                                 alpha = 0.34f + 0.20f * glowPulse
                                 translationX = -swayDeg * 2.4f
@@ -3140,7 +3141,7 @@ fun GununganPlayerLayout(
                         )
                     }
                     Canvas(
-                        modifier = Modifier.size(gunW * 1.95f, gunH * 1.22f)
+                        modifier = Modifier.requiredSize(gunW * 1.95f, gunH * 1.22f)
                     ) {
                         val c = Offset(size.width / 2f, size.height * 0.46f)
                         val glowR = size.width * 0.52f
