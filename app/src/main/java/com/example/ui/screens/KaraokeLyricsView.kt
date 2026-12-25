@@ -9,8 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.DragInteraction
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +68,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
@@ -290,7 +290,7 @@ fun KaraokeLyricsView(
     val scope = rememberCoroutineScope()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var userPausedAutoScroll by remember { mutableStateOf(false) }
-    val lyricsInteractionSource = remember { MutableInteractionSource() }
+    var lyricsDragGeneration by remember { mutableIntStateOf(0) }
     var hasInitialCentered by remember(trackTitle, parsedSynced.size, parsedSynced.firstOrNull()?.timeMs) {
         mutableStateOf(false)
     }
@@ -327,26 +327,22 @@ fun KaraokeLyricsView(
         }
     }
 
-    // Pause auto-centering only for a real finger drag. Watching
+    // Pause auto-centering only for a real finger drag, observed in the
+    // Initial pointer pass without consuming anything (LazyColumn in
+    // this Compose version has no interactionSource parameter, and
     // isScrollInProgress cannot tell a drag from our own centering
-    // animation: it kept pausing auto-scroll for ~4s after every line,
-    // so the active line lagged further behind each verse and sank
-    // behind the bottom panel. DragInteraction only fires for touches.
-    LaunchedEffect(lyricsInteractionSource) {
-        var resumeJob: kotlinx.coroutines.Job? = null
-        lyricsInteractionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is DragInteraction.Start -> {
-                    resumeJob?.cancel()
-                    userPausedAutoScroll = true
-                }
-                is DragInteraction.Stop, is DragInteraction.Cancel -> {
-                    resumeJob?.cancel()
-                    resumeJob = scope.launch {
-                        delay(3800L)
-                        userPausedAutoScroll = false
-                    }
-                }
+    // animation -- that confusion kept pausing auto-scroll ~4s after
+    // every line, so the active line sank behind the bottom panel).
+    val onLyricsUserDragStart: () -> Unit = {
+        lyricsDragGeneration++
+        userPausedAutoScroll = true
+    }
+    val onLyricsUserDragEnd: () -> Unit = {
+        val generation = lyricsDragGeneration
+        scope.launch {
+            delay(3800L)
+            if (lyricsDragGeneration == generation) {
+                userPausedAutoScroll = false
             }
         }
     }
@@ -432,9 +428,35 @@ fun KaraokeLyricsView(
                 hasSynced -> {
                     LazyColumn(
                         state = listState,
-                        interactionSource = lyricsInteractionSource,
                         modifier = Modifier
                             .fillMaxSize()
+                            .pointerInput(Unit) {
+                                var downPosition: Offset? = null
+                                var dragging = false
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull()
+                                        if (change == null) continue
+                                        if (change.pressed) {
+                                            val down = downPosition
+                                            if (down == null) {
+                                                downPosition = change.position
+                                            } else if (!dragging &&
+                                                (change.position - down).getDistance() >
+                                                viewConfiguration.touchSlop
+                                            ) {
+                                                dragging = true
+                                                onLyricsUserDragStart()
+                                            }
+                                        } else {
+                                            if (dragging) onLyricsUserDragEnd()
+                                            downPosition = null
+                                            dragging = false
+                                        }
+                                    }
+                                }
+                            }
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
