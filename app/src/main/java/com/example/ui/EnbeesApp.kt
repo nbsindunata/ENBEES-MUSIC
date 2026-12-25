@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -64,8 +65,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,6 +76,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -273,6 +278,47 @@ fun EnbeesApp(
             }
             var showNowPlaying by remember { mutableStateOf(AudioEngineBridge.lastWasNowPlayingVisible.value) }
             var showAodScreen by remember { mutableStateOf(false) }
+
+            // Screen behaviour in the player, tied to the AI power saver:
+            // saver OFF -> keep the screen awake while listening in the
+            // player; saver ON -> let it sleep on its own (no power-button
+            // press needed) and, when the in-app AOD is enabled, drift
+            // into AOD after 60s without a touch so long listening
+            // sessions sip battery on the dim AOD instead of the full
+            // player. Any touch resets the idle clock.
+            var lastPlayerTouchMs by remember {
+                mutableLongStateOf(System.currentTimeMillis())
+            }
+            val appContext = LocalContext.current
+            DisposableEffect(
+                showNowPlaying, showAodScreen,
+                preferences.powerDataSaverEnabled, playbackState.isPlaying
+            ) {
+                val window = (appContext as? Activity)?.window
+                if (!showAodScreen) {
+                    if (showNowPlaying && playbackState.isPlaying &&
+                        !preferences.powerDataSaverEnabled
+                    ) {
+                        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                onDispose { }
+            }
+            LaunchedEffect(
+                showNowPlaying, showAodScreen, lastPlayerTouchMs,
+                preferences.powerDataSaverEnabled, preferences.aodEnabled,
+                playbackState.isPlaying
+            ) {
+                if (showNowPlaying && !showAodScreen &&
+                    preferences.powerDataSaverEnabled && preferences.aodEnabled &&
+                    playbackState.isPlaying
+                ) {
+                    delay(60_000L)
+                    showAodScreen = true
+                }
+            }
             var initialLanguageDismissed by remember { mutableStateOf(false) }
             var tasteOnboardingDismissed by remember { mutableStateOf(false) }
             var showEditTasteDialog by remember { mutableStateOf(false) }
@@ -398,6 +444,16 @@ fun EnbeesApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .enbeesClassicBackdrop()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    lastPlayerTouchMs = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
             ) {
                 val useNavigationRail = maxWidth >= 600.dp
 

@@ -2492,7 +2492,7 @@ fun SpeakerConePlayerLayout(
     DisposableEffect(Unit) {
         onDispose { spectrumTap.release() }
     }
-    val pulse = 1f + 0.032f * excursion
+    val pulse = 1f + 0.055f * excursion
     val speakerContext = LocalContext.current
     var subwooferBitmap by remember {
         mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -2603,10 +2603,18 @@ fun SpeakerConePlayerLayout(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val c = center
                             val r = size.minDimension / 2f
+                            // Surround + outer rim flex outward with the
+                            // excursion, so the speaker edge itself
+                            // visibly enlarges on bass hits.
                             drawCircle(
-                                color = Color.White.copy(alpha = 0.10f * excursion),
-                                radius = r * 0.86f, center = c,
-                                style = Stroke(width = 3f + 8f * excursion)
+                                color = Color.White.copy(alpha = 0.16f * excursion),
+                                radius = r * (0.965f + 0.022f * excursion), center = c,
+                                style = Stroke(width = 2f + 7f * excursion)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.12f * excursion),
+                                radius = r * (0.86f + 0.030f * excursion), center = c,
+                                style = Stroke(width = 3f + 10f * excursion)
                             )
                             drawCircle(
                                 color = Color.White.copy(alpha = 0.07f * excursion),
@@ -2622,7 +2630,7 @@ fun SpeakerConePlayerLayout(
                         modifier = Modifier
                             .fillMaxSize(0.328f)
                             .graphicsLayer {
-                                val capScale = 1f + 0.045f * excursion
+                                val capScale = 1f + 0.075f * excursion
                                 scaleX = capScale
                                 scaleY = capScale
                             }
