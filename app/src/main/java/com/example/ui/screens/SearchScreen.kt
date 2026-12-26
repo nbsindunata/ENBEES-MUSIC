@@ -654,6 +654,37 @@ fun SearchScreen(
                 // then playlists and the full trending list below, where
                 // every existing action stays available.
                 if (showOnlineHome && tracks.isNotEmpty()) {
+                    item(key = "online_home_moods") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                listOf("Feel good", "Relax", "Energize", "Commute", "Chill", "Focus", "Party", "Romance"),
+                                key = { it }
+                            ) { mood ->
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            searchExpanded = true
+                                            onQueryChange(mood)
+                                            onSearch()
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(0.6.dp, accents.cardBorder)
+                                ) {
+                                    Text(
+                                        text = mood,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     item(key = "online_home_featured") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OnlineSectionTitle(title = strings.onlineFeaturedLabel)
@@ -707,6 +738,61 @@ fun SearchScreen(
                     }
                 }
 
+                    if (tracks.size >= 6) {
+                        item(key = "online_home_speed_dial") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OnlineSectionTitle(title = "Speed dial")
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(
+                                        tracks.distinctBy { it.stableId }.take(12).chunked(3),
+                                        key = { chunk -> "dial_${chunk.first().stableId}" }
+                                    ) { chunk ->
+                                        Column(
+                                            modifier = Modifier.width(112.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            chunk.forEach { track ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(112.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            runCatching { onPlayTrack(track, tracks) }
+                                                        }
+                                                ) {
+                                                    AlbumArtImage(
+                                                        track = track,
+                                                        modifier = Modifier.size(112.dp),
+                                                        cornerRadius = 14.dp,
+                                                        artSizePx = 360
+                                                    )
+                                                    Spacer(modifier = Modifier.height(5.dp))
+                                                    Text(
+                                                        text = track.displayTitle(),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = track.displayArtist(),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 if (playlists.isNotEmpty()) {
                     item(key = "online_playlists_section") {
                         Column(
