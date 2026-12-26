@@ -1148,7 +1148,7 @@ class OnlineStreamRepository(
         )).distinct().take(4)
         val cacheKey = if (personalized) {
             "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
-        } else "yt-home"
+        } else "yt-home-global2"
         val cached = searchCache[cacheKey]
         if (cached != null &&
             System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -1214,19 +1214,12 @@ class OnlineStreamRepository(
         val jobs = mutableListOf<kotlinx.coroutines.Job>()
         // Stage 1: official YouTube Music home first (original
         // songs), search queries only as fallback filler.
-        jobs += launch(Dispatchers.IO) {
-            val homeTracks = withTimeoutOrNull(7500L) {
-                runCatching { fetchYouTubeMusicHome() }.getOrDefault(emptyList())
-            }.orEmpty()
-            if (homeTracks.size >= 8) {
-                if (!ytGate.isCompleted) ytGate.complete(Unit)
-                offer(OnlineSearchResultBundle(homeTracks, emptyList()))
-            }
-        }
+        // YT Music home browse removed: it returns localized
+        // personalized junk (dangdut uploads) ahead of queries.
         queries.forEach { q ->
             jobs += launch(Dispatchers.IO) {
                 val b = withTimeoutOrNull(7500L) {
-                    val songs = runCatching { fetchYouTubeMusicSongs(q) }
+                    val songs = runCatching { fetchYouTubeMusicSongs(q, globalLocale = tasteQueries.isEmpty()) }
                         .getOrDefault(emptyList())
                     if (songs.isNotEmpty()) {
                         OnlineSearchResultBundle(songs, emptyList())
@@ -4417,8 +4410,8 @@ class OnlineStreamRepository(
                 put("client", JSONObject().apply {
                     put("clientName", "WEB_REMIX")
                     put("clientVersion", "1.20250101.01.00")
-                    put("hl", "id")
-                    put("gl", "ID")
+                    put("hl", if (globalLocale) "en" else "id")
+                    put("gl", if (globalLocale) "US" else "ID")
                     if (!vData.isNullOrBlank()) put("visitorData", vData)
                 })
             })
@@ -4442,7 +4435,7 @@ class OnlineStreamRepository(
     }
 
     /** YouTube Music song-filtered search: original songs only. */
-    private suspend fun fetchYouTubeMusicSongs(query: String): List<TrackEntity> {
+    private suspend fun fetchYouTubeMusicSongs(query: String, globalLocale: Boolean = false): List<TrackEntity> {
         val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
         val payload = JSONObject().apply {
             put("query", query)
