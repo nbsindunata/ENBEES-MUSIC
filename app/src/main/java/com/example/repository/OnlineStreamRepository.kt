@@ -1135,10 +1135,10 @@ class OnlineStreamRepository(
         // personalized genre queries returned dangdut/metal junk
         // uploads as Featured on device.
         val queries = listOf(
+            "popular songs top hits global",
+            "top hits international songs",
             "lagu pop indonesia hits terpopuler",
-            "top hits indonesia",
-            "lagu indonesia viral terpopuler",
-            "popular songs top hits"
+            "top hits indonesia"
         )
         val cacheKey = if (personalized) {
             "yt-personalized|" + queries.joinToString("|").lowercase()
