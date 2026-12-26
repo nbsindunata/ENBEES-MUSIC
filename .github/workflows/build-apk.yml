@@ -104,7 +104,7 @@ jobs:
             gh release create "$TAG" "$APK_PATH" \
               --title "Enbees Music (Pengembangan)" \
               --notes "$NOTES" \
-              --target "$GITHUB_SHA" \
+              --target "$GITHUB_SHA" 
           fi
 
       - name: Clean old workflow artifacts
