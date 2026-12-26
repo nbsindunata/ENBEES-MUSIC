@@ -297,6 +297,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var activeOnlineSearchIsTrending: Boolean = false
     private var lastQueueOfficialRadio: Boolean = false
+    private var onlineHomeVisible: Boolean = true
 
     private var autoPlaySimilarJob: Job? = null
     private var smartShuffleLookaheadJob: Job? = null
@@ -2108,6 +2109,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _onlineSearchSuggestions.value = emptyList()
         onlineSearchJob?.cancel()
         activeOnlineSearchIsTrending = query.isBlank()
+        onlineHomeVisible = query.isBlank()
         onlineSearchJob = viewModelScope.launch {
             _isSearchingOnline.value = true
             _onlineError.value = null
@@ -2260,7 +2262,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // radio, not the whole home list. Walking the home list made
         // Next drift from APT (K-pop) into Malay slow rock, covers
         // and compilations. Manual search keeps list order.
-        val isHomeDiscoveryClick = activeOnlineSearchIsTrending || _onlineQuery.value.isBlank()
+        val isHomeDiscoveryClick = onlineHomeVisible || activeOnlineSearchIsTrending
         lastQueueOfficialRadio = isHomeDiscoveryClick
         if (activeOnlineSearchIsTrending && onlineSearchJob?.isActive == true) {
             onlineSearchJob?.cancel()
