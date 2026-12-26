@@ -851,7 +851,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                if (playlists.isNotEmpty()) {
+                if (playlists.isNotEmpty() && !showOnlineHome) {
                     item(key = "online_playlists_section") {
                         Column(
                             modifier = Modifier
