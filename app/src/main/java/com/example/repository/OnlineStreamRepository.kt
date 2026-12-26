@@ -1131,17 +1131,19 @@ class OnlineStreamRepository(
         val cleanGenres = favoriteGenres.map { it.trim() }
             .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
         val personalized = cleanArtists.isNotEmpty() || cleanGenres.isNotEmpty()
-        // Home content is curated trending, not personalized search:
-        // personalized genre queries returned dangdut/metal junk
-        // uploads as Featured on device.
-        val queries = listOf(
+        // Home follows the user's Taste selection when set (artists
+        // first, then genres), filled out with curated trending.
+        // YT Music Songs search + junk filters keep uploads out.
+        val tasteQueries = (cleanArtists.take(2).map { "$it lagu" } +
+            cleanGenres.take(2).map { "$it hits terpopuler" })
+        val queries = (tasteQueries + listOf(
             "billboard hot 100 top songs",
             "global top 50 songs",
             "lagu pop indonesia hits terpopuler",
             "top hits indonesia"
-        )
+        )).distinct().take(4)
         val cacheKey = if (personalized) {
-            "yt-personalized|" + queries.joinToString("|").lowercase()
+            "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
         } else "yt-home"
         val cached = searchCache[cacheKey]
         if (cached != null &&
