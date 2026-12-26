@@ -1834,7 +1834,8 @@ fun FullPosterPlayerLayout(
                             Color.White.copy(alpha = 0.90f)
                         },
                         onClick = onCycleRepeat,
-                        modifier = Modifier.testTag("poster_repeat_button")
+                        modifier = Modifier.testTag("poster_repeat_button"),
+                        compact = maxHeight < 780.dp
                     )
                     // 2. Overflow menu (...)
                     PosterRailGlassButton(
@@ -1842,7 +1843,8 @@ fun FullPosterPlayerLayout(
                         contentDescription = "More options",
                         tint = Color.White.copy(alpha = 0.90f),
                         onClick = onOpenOutputOptions,
-                        modifier = Modifier.testTag("poster_more_options_button")
+                        modifier = Modifier.testTag("poster_more_options_button"),
+                        compact = maxHeight < 780.dp
                     )
                     // 3. Favorite (heart)
                     PosterRailGlassButton(
@@ -1850,14 +1852,16 @@ fun FullPosterPlayerLayout(
                         contentDescription = "Favorite",
                         tint = if (track.isFavorite) Color(0xFFFF6B8A) else Color.White.copy(alpha = 0.90f),
                         onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("now_playing_favorite_button")
+                        modifier = Modifier.testTag("now_playing_favorite_button"),
+                        compact = maxHeight < 780.dp
                     )
                     // 4. Previous
                     PosterRailGlassButton(
                         icon = EnbeesIcons.SkipPrevious,
                         contentDescription = "Previous track",
                         tint = Color.White.copy(alpha = 0.92f),
-                        onClick = onSkipPrevious
+                        onClick = onSkipPrevious,
+                        compact = maxHeight < 780.dp
                     )
                     // 5. Play / Pause
                     PosterRailGlassButton(
@@ -1867,14 +1871,16 @@ fun FullPosterPlayerLayout(
                         isBuffering = playbackState.isBuffering,
                         emphasized = true,
                         onClick = onTogglePlayPause,
-                        modifier = Modifier.testTag("now_playing_play_pause")
+                        modifier = Modifier.testTag("now_playing_play_pause"),
+                        compact = maxHeight < 780.dp
                     )
                     // 6. Next
                     PosterRailGlassButton(
                         icon = EnbeesIcons.SkipNext,
                         contentDescription = "Next track",
                         tint = Color.White.copy(alpha = 0.92f),
-                        onClick = onSkipNext
+                        onClick = onSkipNext,
+                        compact = maxHeight < 780.dp
                     )
                 }
             }
@@ -2081,17 +2087,17 @@ private fun PosterRailGlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isBuffering: Boolean = false,
-    emphasized: Boolean = false
+    emphasized: Boolean = false,
+    compact: Boolean = false
 ) {
     IconButton(
         onClick = onClick,
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(48.dp)
+            .size(if (compact) 40.dp else 48.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(if (compact) 34.dp else 40.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = if (emphasized) 0.22f else 0.12f))
                 .border(
