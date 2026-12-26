@@ -1131,10 +1131,15 @@ class OnlineStreamRepository(
         val cleanGenres = favoriteGenres.map { it.trim() }
             .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
         val personalized = cleanArtists.isNotEmpty() || cleanGenres.isNotEmpty()
-        val queries = if (!personalized) listOf("") else buildList {
-            cleanArtists.take(3).forEach { add("$it top hits official audio") }
-            cleanGenres.take(3).forEach { add("$it trending hits official audio") }
-        }.distinct().take(4)
+        // Home content is curated trending, not personalized search:
+        // personalized genre queries returned dangdut/metal junk
+        // uploads as Featured on device.
+        val queries = listOf(
+            "lagu pop indonesia hits terpopuler",
+            "top hits indonesia",
+            "lagu indonesia viral terpopuler",
+            "popular songs top hits"
+        )
         val cacheKey = if (personalized) {
             "yt-personalized|" + queries.joinToString("|").lowercase()
         } else "yt-home"
