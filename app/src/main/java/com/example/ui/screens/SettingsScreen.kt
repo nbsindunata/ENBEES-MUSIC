@@ -131,6 +131,7 @@ fun SettingsScreen(
     var showFullDedicationDialog by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableStateOf(0) }
+    var showUpdateNotes by remember { mutableStateOf(false) }
     val devChannelVisible = preferences.updateChannel == "dev" || versionTapCount >= 5
 
     LaunchedEffect(preferences.autoCheckUpdates) {
@@ -867,13 +868,22 @@ fun SettingsScreen(
                                     }
                                 }
                                 if (status.notes.isNotBlank()) {
-                                    Text(
-                                        text = status.notes,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    TextButton(
+                                        onClick = { showUpdateNotes = !showUpdateNotes },
+                                        modifier = Modifier.testTag("whats_new_button")
+                                    ) {
+                                        Text(
+                                            text = if (showUpdateNotes) "Tutup" else "Apa yang baru?",
+                                            color = accents.goldAccent
+                                        )
+                                    }
+                                    if (showUpdateNotes) {
+                                        Text(
+                                            text = status.notes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                                 Button(
                                     onClick = onDownloadUpdate,
