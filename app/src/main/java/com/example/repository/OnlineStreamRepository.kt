@@ -1136,8 +1136,8 @@ class OnlineStreamRepository(
             cleanGenres.take(3).forEach { add("$it trending hits official audio") }
         }.distinct().take(4)
         val cacheKey = if (personalized) {
-            "personalized|" + queries.joinToString("|").lowercase()
-        } else ""
+            "yt-personalized|" + queries.joinToString("|").lowercase()
+        } else "yt-home"
         val cached = searchCache[cacheKey]
         if (cached != null &&
             System.currentTimeMillis() - cached.timestampMs < 3 * 60_000L &&
@@ -1201,26 +1201,10 @@ class OnlineStreamRepository(
             delay(2500L)
             if (!ytGate.isCompleted) ytGate.complete(Unit)
         }
-        // Stage 2: other platforms join gradually.
-        queries.forEach { q ->
-            val others: List<suspend () -> OnlineSearchResultBundle?> = buildList {
-                add { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } }
-                add { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } }
-                add { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
-                if (!personalized) {
-                    add { withTimeoutOrNull(3600L) { runCatching { fetchArchive(q) }.getOrNull() } }
-                    add { withTimeoutOrNull(3400L) { runCatching { fetchBandcamp(q) }.getOrNull() } }
-                    add { withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(q) }.getOrNull() } }
-                    add { withTimeoutOrNull(3200L) { runCatching { fetchHearthis(q) }.getOrNull() } }
-                }
-            }
-            others.forEach { fetch ->
-                jobs += launch(Dispatchers.IO) {
-                    ytGate.await()
-                    offer(fetch())
-                }
-            }
-        }
+        // Home is full YouTube Music (user direction 2026-12-26):
+        // casual users get a fast, coherent home + official radio;
+        // multi-platform only appears in manual search, where
+        // audiophile users pick the highest-quality copy.
         jobs.joinAll()
 
         val finalBundle = lastEmitted
