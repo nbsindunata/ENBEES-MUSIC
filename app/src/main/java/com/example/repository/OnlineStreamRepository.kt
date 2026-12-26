@@ -4530,7 +4530,7 @@ class OnlineStreamRepository(
             ?.optJSONArray("thumbnails")
         val thumb = thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))
             ?.optString("url")?.takeIf { it.startsWith("http") }
-            ?.replace(Regex("=w\d+-h\d+"), "=w544-h544")
+            ?.replace(Regex("""=w\d+-h\d+"""), "=w544-h544")
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         return buildOnlineTrack(
             "enbees://youtube/$videoId", title, artist, "YouTube",
