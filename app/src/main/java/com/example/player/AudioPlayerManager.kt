@@ -203,7 +203,7 @@ object StreamHeadersRegistry {
 
 @UnstableApi
 private object AudioStreamCacheHolder {
-    private const val MAX_CACHE_BYTES = 96L * 1024L * 1024L
+    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
 
     @Volatile
     private var instance: SimpleCache? = null
@@ -1309,18 +1309,18 @@ class AudioPlayerManager(
 
     companion object {
         private const val TAG = "AudioPlayerManager"
-        const val STREAM_MIN_BUFFER_MS = 20_000
-        const val STREAM_MIN_BUFFER_LOW_RAM_MS = 15_000
-        const val STREAM_MAX_BUFFER_MS = 50_000
-        const val STREAM_MAX_BUFFER_LOW_RAM_MS = 35_000
+        const val STREAM_MIN_BUFFER_MS = 45_000
+        const val STREAM_MIN_BUFFER_LOW_RAM_MS = 30_000
+        const val STREAM_MAX_BUFFER_MS = 90_000
+        const val STREAM_MAX_BUFFER_LOW_RAM_MS = 60_000
         // Start fast: ~0.45s of media is enough to begin on a healthy
         // connection while the 20s minimum buffer keeps filling behind
         // playback. The old 1.5s/3s values added a full second of
         // silence to every cold click and every Next.
-        const val STREAM_PLAYBACK_BUFFER_MS = 450
-        const val STREAM_PLAYBACK_BUFFER_LOW_RAM_MS = 700
-        const val STREAM_REBUFFER_MS = 1_200
-        const val STREAM_REBUFFER_MS_LOW_RAM = 1_800
+        const val STREAM_PLAYBACK_BUFFER_MS = 250
+        const val STREAM_PLAYBACK_BUFFER_LOW_RAM_MS = 400
+        const val STREAM_REBUFFER_MS = 1_000
+        const val STREAM_REBUFFER_MS_LOW_RAM = 1_400
         private const val EXTRA_URI_STRING = "enbees_uri"
         private const val EXTRA_CANONICAL_URI = "enbees_canonical_uri"
         private const val EXTRA_MEDIA_STORE_ID = "enbees_ms_id"
@@ -1437,7 +1437,16 @@ class AudioPlayerManager(
                 .setMediaId(track.stableId)
                 .setUri(Uri.parse(track.uriString))
                 .apply {
-                    if (isHlsMediaSource(track.uriString, track.mimeType)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                    if (isHlsMediaSource(track.uriString, track.mimeType)) {
+                        setMimeType(MimeTypes.APPLICATION_M3U8)
+                    } else if (track.uriString.startsWith("enbees://", ignoreCase = true) ||
+                        track.uriString.startsWith("http", ignoreCase = true)
+                    ) {
+                        // Stable cache key: signed stream URLs change on
+                        // every resolve, so URL-keyed cache entries were
+                        // never hit on replay/Next. Key by track instead.
+                        setCustomCacheKey(track.stableId)
+                    }
                 }
                 .setMediaMetadata(metadata)
                 .build()
