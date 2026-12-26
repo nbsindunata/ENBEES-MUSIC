@@ -864,19 +864,6 @@ fun SearchScreen(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             if (showOnlineHome || query.isBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = accents.hiResGoldBg,
-                                    border = BorderStroke(0.6.dp, accents.goldAccent.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = "HI-RES",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accents.hiResGoldText,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
                             }
                         }
                     }
