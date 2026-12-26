@@ -2247,6 +2247,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val requestUri = track.uriString
         if (_resolvingOnlineTrackUri.value == requestUri && resolveOnlineTrackJob?.isActive == true) return
         val requestToken = playRequestToken.incrementAndGet()
+        // Home/discovery click: the queue must be seed + same-genre
+        // radio, not the whole home list. Walking the home list made
+        // Next drift from APT (K-pop) into Malay slow rock, covers
+        // and compilations. Manual search keeps list order.
+        val isHomeDiscoveryClick = activeOnlineSearchIsTrending
         if (activeOnlineSearchIsTrending && onlineSearchJob?.isActive == true) {
             onlineSearchJob?.cancel()
             activeOnlineSearchIsTrending = false
@@ -2265,11 +2270,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         resolveOnlineTrackJob = viewModelScope.launch(Dispatchers.Main) {
             try {
-                val dedupedQueue = withContext(Dispatchers.Default) {
-                    OnlineStreamRepository.deduplicateCrossPlatformForQueue(
-                        tracks = queue,
-                        preferredTrack = track
-                    ).ifEmpty { listOf(track) }
+                val dedupedQueue = if (isHomeDiscoveryClick) {
+                    listOf(track)
+                } else {
+                    withContext(Dispatchers.Default) {
+                        OnlineStreamRepository.deduplicateCrossPlatformForQueue(
+                            tracks = queue,
+                            preferredTrack = track
+                        ).ifEmpty { listOf(track) }
+                    }
                 }
                 setSmartShuffleSeedAnchor(track, dedupedQueue)
 
@@ -2299,7 +2308,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         anchor = track,
                         minAhead = 12,
                         targetTotalAhead = 20,
-                        delayMs = 1_500L
+                        delayMs = if (isHomeDiscoveryClick) 500L else 1_500L
                     )
                     preResolveQueueJob?.cancel()
                     preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
