@@ -403,7 +403,11 @@ class EqualizerManager(
 
         runCatching {
             loudnessEnhancer?.let { le ->
-                val baseMb = if (eqActive) (current.preAmpDb * 100f).roundToInt().coerceIn(0, 900) else 0
+                // DSP makeup gain: reviewers report DSP mode quieter than
+                // bit-perfect and other apps (80% vs 50% volume). +4 dB
+                // loudness compensation while DSP is active, never in
+                // bit-perfect/USB exclusive bypass.
+                val baseMb = if (eqActive) ((current.preAmpDb + 4f) * 100f).roundToInt().coerceIn(0, 900) else 0
                 val carBoostMb = if (!usbExclusiveBypass && current.carAudioBoostEnabled) CAR_AUDIO_BOOST_MB else 0
                 val targetMb = (baseMb + carBoostMb).coerceIn(0, 950)
                 le.enabled = targetMb > 0
