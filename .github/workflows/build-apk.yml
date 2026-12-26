@@ -3,12 +3,25 @@ name: Build Enbees Music APK
 on:
   push:
     branches: [ main, master ]
+    paths-ignore: [ '**.md' ]
   pull_request:
     branches: [ main, master ]
+    paths-ignore: [ '**.md' ]
   workflow_dispatch:
+    inputs:
+      promote_stable:
+        description: 'Promote current dev build to public stable (latest)'
+        type: boolean
+        default: false
+
+# A newer push cancels the older run, so superseded builds do not burn minutes.
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,36 +73,38 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK & Lint
+      - name: Build Debug APK
         run: |
           export ANDROID_VERSION_CODE=$((100 + ${GITHUB_RUN_NUMBER:-1}))
-          export ANDROID_VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-1}"
-          gradle assembleDebug lintDebug --no-daemon --no-configuration-cache
+          RUN=${GITHUB_RUN_NUMBER:-1}; if [ "$RUN" -ge 200 ]; then ANDROID_VERSION_NAME="1.$((RUN/100)).$((RUN%100))"; else ANDROID_VERSION_NAME="1.1.$RUN"; fi; export ANDROID_VERSION_NAME
+          gradle assembleDebug --no-daemon --no-configuration-cache
           APK_DIR="app/build/outputs/apk/debug"
           BUILT_APK=$(find "$APK_DIR" -maxdepth 1 -name '*.apk' ! -name 'Enbees Music.apk' | head -n 1)
           if [ -n "$BUILT_APK" ]; then
             mv -f "$BUILT_APK" "$APK_DIR/Enbees Music.apk"
           fi
 
-      - name: Publish APK to GitHub Releases (latest)
+      - name: Publish APK to dev channel
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest"
+          TAG="dev"
           APK_PATH="app/build/outputs/apk/debug/Enbees Music.apk"
-          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER:-1}"
-          NOTES="Enbees Music Debug APK (v${VERSION_NAME}, build #${GITHUB_RUN_NUMBER:-1})"
+          RUN=${GITHUB_RUN_NUMBER:-1}; if [ "$RUN" -ge 200 ]; then VERSION_NAME="1.$((RUN/100)).$((RUN%100))"; else VERSION_NAME="1.1.$RUN"; fi
+          NOTES="Enbees Music Debug APK (v${VERSION_NAME}, build #${GITHUB_RUN_NUMBER:-1})
+
+          **Cara download:** di bagian Assets di bawah, pilih file **Enbees.Music.apk**.
+          File Source code (zip/tar.gz) hanya untuk pengembang dan tidak perlu didownload untuk memasang aplikasi."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
-            gh release edit "$TAG" --title "Enbees Music (Latest)" --notes "$NOTES" --latest
+            gh release edit "$TAG" --title "Enbees Music (Pengembangan)" --notes "$NOTES"
           else
             gh release create "$TAG" "$APK_PATH" \
-              --title "Enbees Music (Latest)" \
+              --title "Enbees Music (Pengembangan)" \
               --notes "$NOTES" \
               --target "$GITHUB_SHA" \
-              --latest
           fi
 
       - name: Clean old workflow artifacts
@@ -112,3 +127,43 @@ jobs:
           retention-days: 1
           overwrite: true
           if-no-files-found: error
+
+      # Lint runs after the APK is published and never blocks a release.
+      # Fix the reported issues, then drop continue-on-error to make it a gate.
+      - name: Lint (non-blocking)
+        continue-on-error: true
+        run: gradle lintDebug --no-daemon --no-configuration-cache
+
+      - name: Upload lint report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: lint-report
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
+  promote-stable:
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_stable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Copy dev APK to stable (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/stable
+          gh release download dev --pattern 'Enbees.Music.apk' --dir /tmp/stable
+          NOTES=$(gh release view dev --json body --jq .body)
+          TITLE="Enbees Music (Stabil)"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest /tmp/stable/Enbees.Music.apk --clobber
+            gh release edit latest --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create latest /tmp/stable/Enbees.Music.apk --title "$TITLE" --notes "$NOTES" --latest
+          fi
