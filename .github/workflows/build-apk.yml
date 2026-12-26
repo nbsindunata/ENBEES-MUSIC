@@ -95,7 +95,8 @@ jobs:
           NOTES="Enbees Music Debug APK (v${VERSION_NAME}, build #${GITHUB_RUN_NUMBER:-1})
 
           **Cara download:** di bagian Assets di bawah, pilih file **Enbees.Music.apk**.
-          File Source code (zip/tar.gz) hanya untuk pengembang dan tidak perlu didownload untuk memasang aplikasi."
+          File Source code (zip/tar.gz) hanya untuk pengembang dan tidak perlu didownload untuk memasang aplikasi.
+          **Yang baru:** ${{ github.event.head_commit.message }}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
