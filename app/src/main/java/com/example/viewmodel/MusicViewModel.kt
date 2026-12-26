@@ -2123,8 +2123,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
                                 val firstPaint = !receivedAnyResult
                                 receivedAnyResult = true
-                                _rawOnlineTracks.value = bundle.tracks
-                                _onlinePlaylists.value = bundle.playlists
+                                // Freeze first-paint order: staged
+                                // platform arrivals append below and
+                                // refresh metadata in place, never
+                                // reshuffle songs under the user's
+                                // finger (misclick glitch).
+                                if (firstPaint) {
+                                    _rawOnlineTracks.value = bundle.tracks
+                                    _onlinePlaylists.value = bundle.playlists
+                                } else {
+                                    val incomingById = bundle.tracks.associateBy { it.stableId }
+                                    val existingIds = _rawOnlineTracks.value.map { it.stableId }.toSet()
+                                    _rawOnlineTracks.value =
+                                        _rawOnlineTracks.value.map { incomingById[it.stableId] ?: it } +
+                                            bundle.tracks.filterNot { it.stableId in existingIds }
+                                    val existingPlaylistIds =
+                                        _onlinePlaylists.value.map { it.id }.toSet()
+                                    _onlinePlaylists.value = _onlinePlaylists.value +
+                                        bundle.playlists.filterNot { it.id in existingPlaylistIds }
+                                }
                                 _onlineError.value = null
                                 _isSearchingOnline.value = false
                                 if (firstPaint && !prewarmLaunched) {
