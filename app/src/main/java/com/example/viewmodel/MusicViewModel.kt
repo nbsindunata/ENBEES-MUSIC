@@ -2280,13 +2280,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 // resolve before opening the player cost ~6s of
                 // "Menyiapkan stream" on device. Healing on playback
                 // error remains the safety net.
-                val optimistic = track.stableId.startsWith("enbees://youtube/", ignoreCase = true) ||
+                val cachedPlayable = onlineStreamRepository.cachedPlayableTrack(track)
+                val startTrack = cachedPlayable ?: track
+                val optimistic = cachedPlayable != null ||
+                    track.stableId.startsWith("enbees://youtube/", ignoreCase = true) ||
                     track.uriString.startsWith("http", ignoreCase = true)
                 if (optimistic) {
                     if (playRequestToken.get() != requestToken) return@launch
+                    _resolvingOnlineTrackUri.value = null
                     val favIds = favoriteStableIds.value
                     startControllerQueue(
-                        track.withSyncedFavorite(favIds),
+                        startTrack.withSyncedFavorite(favIds),
                         dedupedQueue.map { it.withSyncedFavorite(favIds) },
                         alreadyDeduped = true
                     )

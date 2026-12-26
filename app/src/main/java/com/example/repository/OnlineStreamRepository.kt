@@ -3392,6 +3392,15 @@ class OnlineStreamRepository(
         StreamHeadersRegistry.registerHeaders(url = url, userAgent = userAgent, referer = referer, origin = origin)
     }
 
+    /** Prewarmed/cached playable copy of a track, if a valid stream
+     *  URL is already known. Lets a click start instantly even for
+     *  platforms whose lazy URI the player cannot resolve itself. */
+    fun cachedPlayableTrack(track: TrackEntity): TrackEntity? {
+        val cached = getValidCachedStreamUrl(track.stableId) ?: return null
+        if (isStreamUrlFailed(cached)) return null
+        return trackWithCachedUrl(track, cached)
+    }
+
     private fun getValidCachedStreamUrl(key: String): String? {
         val cached = resolvedStreamUrlCache[key] ?: return null
         val expireSec = Regex("""[?&]expire=(\d+)""").find(cached)?.groupValues?.getOrNull(1)?.toLongOrNull()
