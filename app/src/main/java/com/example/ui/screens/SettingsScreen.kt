@@ -130,6 +130,8 @@ fun SettingsScreen(
     var showLanguagePickerDialog by remember { mutableStateOf(false) }
     var showFullDedicationDialog by remember { mutableStateOf(false) }
     var showChangelogDialog by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableStateOf(0) }
+    val devChannelVisible = preferences.updateChannel == "dev" || versionTapCount >= 5
 
     LaunchedEffect(preferences.autoCheckUpdates) {
         if (preferences.autoCheckUpdates && updateCheckStatus is UpdateCheckStatus.Idle) {
@@ -834,11 +836,12 @@ fun SettingsScreen(
                     Text(
                         text = "v$appVersionName",
                         style = MaterialTheme.typography.labelLarge,
-                        color = accents.goldSoft
+                        color = accents.goldSoft,
+                        modifier = Modifier.clickable { versionTapCount += 1 }
                     )
                 }
 
-                SettingsToggleRow(
+                if (devChannelVisible) SettingsToggleRow(
                     title = "Kanal Pengembangan",
                     subtitle = "Update versi dapur untuk penguji",
                     checked = preferences.updateChannel == "dev",
