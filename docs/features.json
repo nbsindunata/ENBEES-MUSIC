@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "note": "Sumber tunggal daftar fitur Enbees Music. Site mengambil file ini langsung dari repo aplikasi, jadi setiap upgrade fitur yang dicatat di sini otomatis tampil di site. Perbarui file ini dalam commit yang sama dengan fitur barunya.",
   "stats": [
     {
@@ -41,6 +41,17 @@
       ]
     },
     {
+      "icon": "🧭",
+      "title": "Dua Cara Mendengarkan: Santai atau Expert",
+      "desc": "Beranda Online full YouTube Music untuk yang mau langsung bunyi; pencarian manual multi-platform untuk audiophile yang berburu kualitas tertinggi.",
+      "points": [
+        "Santai: buka Beranda Online, klik lagu, radio resmi YouTube Music langsung mengisi antrean se-vibe",
+        "Expert: cari lagu lewat pencarian — tampil satu salinan kualitas terbaik per platform (YouTube Music, JioSaavn, SoundCloud, Audius, dan lainnya), pilih yang paling Hi-Res",
+        "Dari pencarian, rekomendasi berikutnya memakai mesin Enbees: segenre, seera, kualitas bagus, artwork original",
+        "Badge format di player menunjukkan kualitas stream yang sedang jalan, jadi pilihanmu terverifikasi"
+      ]
+    },
+    {
       "icon": "🌐",
       "title": "Streaming & Pencarian Lagu Ori",
       "desc": "Cari lagu spesifik dan yang tampil hanya versi originalnya — satu salinan kualitas terbaik per platform, tinggal pilih mau putar dari mana.",
@@ -53,7 +64,7 @@
     },
     {
       "icon": "✨",
-      "title": "Antrean Cerdas Seggenre",
+      "title": "Antrean Cerdas Segenre",
       "desc": "Satu lagu diputar, antrean panjang lagu-lagu segenre dari artis seangkatan langsung terisi di belakangnya.",
       "points": [
         "Rekomendasi online murni, tidak dicampur koleksi lokalmu",
