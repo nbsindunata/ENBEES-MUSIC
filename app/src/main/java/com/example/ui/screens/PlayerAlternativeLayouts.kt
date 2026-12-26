@@ -1369,6 +1369,7 @@ fun FullPosterPlayerLayout(
             .fillMaxSize()
             .background(meshPalette.baseColor)
     ) {
+        val posterCompactRail = maxHeight < 780.dp
         val density = LocalDensity.current
         val fullWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val fullHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
@@ -1835,7 +1836,7 @@ fun FullPosterPlayerLayout(
                         },
                         onClick = onCycleRepeat,
                         modifier = Modifier.testTag("poster_repeat_button"),
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                     // 2. Overflow menu (...)
                     PosterRailGlassButton(
@@ -1844,7 +1845,7 @@ fun FullPosterPlayerLayout(
                         tint = Color.White.copy(alpha = 0.90f),
                         onClick = onOpenOutputOptions,
                         modifier = Modifier.testTag("poster_more_options_button"),
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                     // 3. Favorite (heart)
                     PosterRailGlassButton(
@@ -1853,7 +1854,7 @@ fun FullPosterPlayerLayout(
                         tint = if (track.isFavorite) Color(0xFFFF6B8A) else Color.White.copy(alpha = 0.90f),
                         onClick = onToggleFavorite,
                         modifier = Modifier.testTag("now_playing_favorite_button"),
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                     // 4. Previous
                     PosterRailGlassButton(
@@ -1861,7 +1862,7 @@ fun FullPosterPlayerLayout(
                         contentDescription = "Previous track",
                         tint = Color.White.copy(alpha = 0.92f),
                         onClick = onSkipPrevious,
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                     // 5. Play / Pause
                     PosterRailGlassButton(
@@ -1872,7 +1873,7 @@ fun FullPosterPlayerLayout(
                         emphasized = true,
                         onClick = onTogglePlayPause,
                         modifier = Modifier.testTag("now_playing_play_pause"),
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                     // 6. Next
                     PosterRailGlassButton(
@@ -1880,7 +1881,7 @@ fun FullPosterPlayerLayout(
                         contentDescription = "Next track",
                         tint = Color.White.copy(alpha = 0.92f),
                         onClick = onSkipNext,
-                        compact = maxHeight < 780.dp
+                        compact = posterCompactRail
                     )
                 }
             }
