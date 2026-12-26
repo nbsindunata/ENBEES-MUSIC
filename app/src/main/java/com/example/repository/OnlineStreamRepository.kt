@@ -1374,13 +1374,15 @@ class OnlineStreamRepository(
                             // Identity revision rides along so a featured
                             // tap opens with official title/artwork, not
                             // a thumbnail that swaps mid-player.
-                            val reviseJob = async {
+                            // Identity revision must not block the
+                            // resolve batch: a click joining this
+                            // warm-up waits for sound, not metadata.
+                            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                                 withTimeoutOrNull(7_000L) { reviseOnlineTrackIdentity(track) }
                             }
                             if (getValidCachedStreamUrl(track.stableId) == null) {
                                 withTimeoutOrNull(6_000L) { resolveSingleTrack(track) }
                             }
-                            reviseJob.await()
                         }
                     }.awaitAll()
                 }

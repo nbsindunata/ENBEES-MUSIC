@@ -2256,6 +2256,57 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 setSmartShuffleSeedAnchor(track, dedupedQueue)
 
+                // Optimistic start (Vivi lesson): a YouTube lazy item
+                // or direct-HTTP track goes to the player NOW and the
+                // resolving data source resolves during prepare, while
+                // the player UI is already open. Waiting for a full
+                // resolve before opening the player cost ~6s of
+                // "Menyiapkan stream" on device. Healing on playback
+                // error remains the safety net.
+                val optimistic = track.stableId.startsWith("enbees://youtube/", ignoreCase = true) ||
+                    track.uriString.startsWith("http", ignoreCase = true)
+                if (optimistic) {
+                    if (playRequestToken.get() != requestToken) return@launch
+                    val favIds = favoriteStableIds.value
+                    startControllerQueue(
+                        track.withSyncedFavorite(favIds),
+                        dedupedQueue.map { it.withSyncedFavorite(favIds) },
+                        alreadyDeduped = true
+                    )
+                    onReadyToPlay()
+                    ensureLongSameGenreQueueAhead(
+                        anchor = track,
+                        minAhead = 12,
+                        targetTotalAhead = 20,
+                        delayMs = 1_500L
+                    )
+                    preResolveQueueJob?.cancel()
+                    preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            if (playRequestToken.get() != requestToken) return@launch
+                            onlineStreamRepository.preResolveUpcomingTracks(
+                                selectedTrack = track,
+                                queue = dedupedQueue,
+                                maxCount = 6
+                            ) { nextResolved ->
+                                if (playRequestToken.get() != requestToken) return@preResolveUpcomingTracks
+                                withContext(Dispatchers.Main) {
+                                    if (playRequestToken.get() == requestToken) {
+                                        audioPlayerManager.appendResolvedTrackIfMissing(
+                                            nextResolved.withSyncedFavorite(favoriteStableIds.value)
+                                        )
+                                    }
+                                }
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Pre-resolve upcoming failed: ${e.message}")
+                        }
+                    }
+                    return@launch
+                }
+
                 val result = withContext(Dispatchers.IO) {
                     try {
                         onlineStreamRepository.resolvePlayableQueue(track, dedupedQueue)
