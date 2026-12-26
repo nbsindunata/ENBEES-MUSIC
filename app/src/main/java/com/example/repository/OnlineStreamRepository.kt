@@ -2336,6 +2336,19 @@ class OnlineStreamRepository(
             // Home clicks use official YT Music radio ONLY: no peer
             // searches, no AI plan. Thin radio refills later.
             if (officialRadioOnly) {
+                if (resolvedTotal == 0) {
+                    // Never leave the queue empty: fall back to
+                    // YT Music song search for the same artist.
+                    val songs = runCatching {
+                        fetchYouTubeMusicSongs("$cleanArtist lagu")
+                    }.getOrDefault(emptyList())
+                    runCatching {
+                        emitFiltered(
+                            songs, "yt-music-songs", preserveOrder = true,
+                            bypassGenreFilter = true, emitGoal = goal
+                        )
+                    }
+                }
                 aiPlanDeferred.cancel()
                 return@withContext resolvedTotal
             }
