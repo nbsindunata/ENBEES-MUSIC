@@ -1135,8 +1135,8 @@ class OnlineStreamRepository(
         // personalized genre queries returned dangdut/metal junk
         // uploads as Featured on device.
         val queries = listOf(
-            "popular songs top hits global",
-            "top hits international songs",
+            "billboard hot 100 top songs",
+            "global top 50 songs",
             "lagu pop indonesia hits terpopuler",
             "top hits indonesia"
         )
