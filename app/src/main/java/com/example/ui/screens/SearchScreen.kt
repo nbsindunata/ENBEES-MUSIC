@@ -793,6 +793,64 @@ fun SearchScreen(
                             }
                         }
                     }
+                    if (showOnlineHome && tracks.size > 12) {
+                        val shelfTitles = listOf(
+                            "Today's Indonesian Hits",
+                            "Pop Indonesia Terpopuler",
+                            "Global Top Hits",
+                            "Lagu Viral Saat Ini",
+                            "Chill & Relax",
+                            "Energize"
+                        )
+                        val shelfChunks = tracks.distinctBy { it.stableId }
+                            .drop(12).chunked(10)
+                        items(shelfChunks.indices.toList(), key = { "home_shelf_$it" }) { shelfIndex ->
+                            val shelfTracks = shelfChunks[shelfIndex]
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OnlineSectionTitle(
+                                    title = shelfTitles.getOrElse(shelfIndex) { "More for you" }
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(shelfTracks, key = { "shelf_${shelfIndex}_${it.stableId}" }) { track ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(132.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    runCatching { onPlayTrack(track, tracks) }
+                                                }
+                                        ) {
+                                            AlbumArtImage(
+                                                track = track,
+                                                modifier = Modifier.size(132.dp),
+                                                cornerRadius = 14.dp,
+                                                artSizePx = 420
+                                            )
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            Text(
+                                                text = track.displayTitle(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.displayArtist(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 if (playlists.isNotEmpty()) {
                     item(key = "online_playlists_section") {
                         Column(
