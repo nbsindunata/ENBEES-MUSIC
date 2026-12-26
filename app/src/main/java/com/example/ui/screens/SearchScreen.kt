@@ -642,7 +642,7 @@ fun SearchScreen(
                 .ifEmpty { tracks }
                 .take(5)
             val featuredIds = featuredTracks.map { it.stableId }.toSet()
-            val quickPickTracks = tracks.distinctBy { it.stableId }.filterNot { it.stableId in featuredIds }
+            val quickPickTracks = tracks.distinctBy { it.stableId }
             LazyColumn(
                 state = onlineListState,
                 modifier = Modifier.weight(1f),
@@ -685,7 +685,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    item(key = "online_home_featured") {
+                    if (!showOnlineHome) item(key = "online_home_featured") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OnlineSectionTitle(title = strings.onlineFeaturedLabel)
                             LazyRow(
@@ -847,7 +847,7 @@ fun SearchScreen(
                     }
                 }
 
-                if (tracks.isNotEmpty()) {
+                if (tracks.isNotEmpty() && !showOnlineHome) {
                     item(key = "online_tracks_header") {
                         Row(
                             modifier = Modifier
@@ -868,7 +868,7 @@ fun SearchScreen(
                         }
                     }
 
-                    items(tracks.distinctBy { it.stableId }, key = { it.stableId }) { track ->
+                    if (!showOnlineHome) items(tracks.distinctBy { it.stableId }, key = { it.stableId }) { track ->
                         Box(modifier = Modifier.padding(horizontal = 20.dp)) {
                             TrackRowItem(
                                 track = track,
