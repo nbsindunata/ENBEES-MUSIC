@@ -2258,7 +2258,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // radio, not the whole home list. Walking the home list made
         // Next drift from APT (K-pop) into Malay slow rock, covers
         // and compilations. Manual search keeps list order.
-        val isHomeDiscoveryClick = activeOnlineSearchIsTrending
+        val isHomeDiscoveryClick = activeOnlineSearchIsTrending || _onlineQuery.value.isBlank()
         if (activeOnlineSearchIsTrending && onlineSearchJob?.isActive == true) {
             onlineSearchJob?.cancel()
             activeOnlineSearchIsTrending = false

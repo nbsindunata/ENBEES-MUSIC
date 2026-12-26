@@ -2327,6 +2327,13 @@ class OnlineStreamRepository(
                     )
                 }
 
+            // Home clicks use official YT Music radio ONLY: no peer
+            // searches, no AI plan. Thin radio refills later.
+            if (officialRadioOnly) {
+                aiPlanDeferred.cancel()
+                return@withContext resolvedTotal
+            }
+
             // 2) Peer-artist searches only if radio came back thin, two at
             //    a time on the patient client, emitting as each lands.
             if (resolvedTotal < 8) {
