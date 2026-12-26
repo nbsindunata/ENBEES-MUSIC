@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -683,7 +685,7 @@ fun SettingsScreen(
                         .testTag("settings_ai_optimize_power_button")
                 ) {
                     if (isOptimizingPowerAi) {
-                        CircularProgressIndicator(
+                        EnbeesLoadingIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary
@@ -1021,7 +1023,7 @@ fun SettingsScreen(
                             .testTag("check_updates_button")
                     ) {
                         if (updateCheckStatus is UpdateCheckStatus.Checking) {
-                            CircularProgressIndicator(
+                            EnbeesLoadingIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary

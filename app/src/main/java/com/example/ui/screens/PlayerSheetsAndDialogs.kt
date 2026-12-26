@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -238,7 +240,7 @@ fun LyricsToolsBottomSheet(
                             .testTag("lyrics_ai_resync_button")
                     ) {
                         if (isAiSyncingLyrics) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            EnbeesLoadingIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                         }

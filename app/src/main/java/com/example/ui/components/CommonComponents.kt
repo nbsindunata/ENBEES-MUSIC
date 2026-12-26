@@ -1,7 +1,19 @@
 package com.example.ui.components
 
 import android.content.Context
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -111,6 +123,53 @@ interface TrackArtworkLoader {
 val LocalTrackArtworkLoader = staticCompositionLocalOf<TrackArtworkLoader?> { null }
 
 private val EnbeesEmblemBackdrop = Color(0xFF050506)
+
+
+/**
+ * Pixel-style loading: a morphing rounded shape that rotates and
+ * breathes between circle and soft polygon, Material 3 Expressive
+ * style, in Enbees gold by default.
+ */
+@Composable
+fun EnbeesLoadingIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = Color(0xFFC08A52),
+    strokeWidth: Dp = 3.dp
+) {
+    val transition = rememberInfiniteTransition(label = "enbeesLoading")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
+        label = "rotation"
+    )
+    val morph by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(700, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "morph"
+    )
+    Canvas(modifier = modifier.size(40.dp)) {
+        val center = this.center
+        val baseRadius = size.minDimension / 2f * 0.78f
+        val lobes = 5
+        val amplitude = 0.16f * morph
+        val path = Path()
+        val steps = 90
+        for (i in 0..steps) {
+            val angle = (i.toFloat() / steps) * 2f * PI.toFloat()
+            val r = baseRadius * (1f + amplitude * sin(lobes * angle + rotation * PI.toFloat() / 180f))
+            val x = center.x + r * cos(angle + rotation * PI.toFloat() / 180f)
+            val y = center.y + r * sin(angle + rotation * PI.toFloat() / 180f)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        drawPath(path, color = color, style = Stroke(width = strokeWidth.toPx()))
+    }
+}
 
 @Composable
 fun EnbeesBrandLogo(
@@ -527,7 +586,7 @@ fun TrackRowItem(
                             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
+                        EnbeesLoadingIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.dp,
                             color = accents.goldAccent
@@ -648,7 +707,7 @@ fun TrackRowItem(
                     )
                 }
             } else if (downloadProgress != null) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     modifier = Modifier
                         .padding(horizontal = 6.dp)
                         .size(16.dp),

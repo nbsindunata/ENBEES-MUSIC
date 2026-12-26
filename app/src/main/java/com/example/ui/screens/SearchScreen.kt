@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -533,7 +535,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(
+                    EnbeesLoadingIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
                         color = accents.goldAccent
@@ -560,7 +562,7 @@ fun SearchScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CircularProgressIndicator(color = accents.goldAccent)
+                    EnbeesLoadingIndicator(color = accents.goldAccent)
                     Text(
                         text = if (showOnlineHome) "Menyiapkan beranda online..." else "Mencari lagu lintas platform...",
                         style = MaterialTheme.typography.bodySmall,
@@ -1420,7 +1422,7 @@ private fun OnlinePlaylistBottomSheetContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = accents.goldAccent
@@ -1440,7 +1442,7 @@ private fun OnlinePlaylistBottomSheetContent(
                     .height(180.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = accents.goldAccent)
+                EnbeesLoadingIndicator(color = accents.goldAccent)
             }
         } else if (tracks.isEmpty()) {
             Box(

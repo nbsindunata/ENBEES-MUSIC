@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -1587,7 +1589,7 @@ private fun RetroTransportBar(
             contentAlignment = Alignment.Center
         ) {
             if (playbackState.isBuffering) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.4.dp, color = palette.bottomBg)
+                EnbeesLoadingIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.4.dp, color = palette.bottomBg)
             } else {
                 Icon(
                     imageVector = if (playbackState.isPlaying) EnbeesIcons.Pause else EnbeesIcons.Play,

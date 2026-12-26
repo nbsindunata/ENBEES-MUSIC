@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import android.os.Build
 import com.example.player.PowerDataSaverConfig
 import androidx.compose.animation.AnimatedVisibility
@@ -416,7 +418,7 @@ fun KaraokeLyricsView(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator(color = palette.accentSoft)
+                            EnbeesLoadingIndicator(color = palette.accentSoft)
                             Text(
                                 text = if (isAutoFetchingLyrics && lyricsStatus !is LyricsUiStatus.Loading) {
                                     strings.autoFetchingLyricsHint
@@ -794,7 +796,7 @@ fun KaraokeLyricsView(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isTranslatingLyrics) {
-                        CircularProgressIndicator(
+                        EnbeesLoadingIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = if (showTranslatedLyrics) palette.bottomBg else palette.accentSoft

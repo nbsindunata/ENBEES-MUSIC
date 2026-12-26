@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -1167,7 +1169,7 @@ private fun LyricsPlayerLayout(
                             .testTag("now_playing_play_pause")
                     ) {
                         if (playbackState.isBuffering) {
-                            CircularProgressIndicator(
+                            EnbeesLoadingIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.2.dp,
                                 color = palette.accentSoft
@@ -1556,7 +1558,7 @@ private fun RailPlayPauseButton(
             contentAlignment = Alignment.Center
         ) {
             if (isBuffering) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     modifier = Modifier.size(20.dp),
                     strokeWidth = 2.2.dp,
                     color = palette.accentSoft

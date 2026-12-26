@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Spring
@@ -2084,7 +2086,7 @@ private fun PosterRailGlassButton(
             contentAlignment = Alignment.Center
         ) {
             if (isBuffering) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
                     color = tint
@@ -2201,7 +2203,7 @@ private fun ClassicTransportRow(
             contentAlignment = Alignment.Center
         ) {
             if (playbackState.isBuffering) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     modifier = Modifier.size(26.dp),
                     strokeWidth = 2.6.dp,
                     color = palette.bottomBg

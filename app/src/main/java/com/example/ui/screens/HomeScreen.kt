@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.EnbeesLoadingIndicator
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -272,7 +274,7 @@ fun HomeScreen(
                         .testTag("sync_library_button")
                 ) {
                     if (isSyncing) {
-                        CircularProgressIndicator(
+                        EnbeesLoadingIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
                             color = accents.goldAccent
@@ -831,7 +833,7 @@ fun HomeScreen(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
+                EnbeesLoadingIndicator(
                     color = accents.goldAccent,
                     strokeWidth = 2.5.dp,
                     modifier = Modifier
