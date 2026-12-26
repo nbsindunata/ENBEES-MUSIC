@@ -296,6 +296,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var rapidSkipJob: Job? = null
     @Volatile
     private var activeOnlineSearchIsTrending: Boolean = false
+    private var lastQueueOfficialRadio: Boolean = false
 
     private var autoPlaySimilarJob: Job? = null
     private var smartShuffleLookaheadJob: Job? = null
@@ -1203,8 +1204,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         minAhead: Int = 12,
         targetTotalAhead: Int = 20,
         delayMs: Long = 0L,
-        officialRadioOnly: Boolean = false
+        officialRadioOnly: Boolean? = null
     ) {
+        val officialRadioOnly = officialRadioOnly ?: lastQueueOfficialRadio
         // Local seeds get the same long same-genre radio as online seeds
         // when Smart Shuffle is on; previously a local song only ever got
         // one recommendation appended, so Next ran out immediately.
@@ -2259,6 +2261,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // Next drift from APT (K-pop) into Malay slow rock, covers
         // and compilations. Manual search keeps list order.
         val isHomeDiscoveryClick = activeOnlineSearchIsTrending || _onlineQuery.value.isBlank()
+        lastQueueOfficialRadio = isHomeDiscoveryClick
         if (activeOnlineSearchIsTrending && onlineSearchJob?.isActive == true) {
             onlineSearchJob?.cancel()
             activeOnlineSearchIsTrending = false
@@ -2386,7 +2389,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 anchor = track,
                                 minAhead = 12,
                                 targetTotalAhead = 20,
-                                delayMs = 4_000L
+                                delayMs = 4_000L,
+                                officialRadioOnly = isHomeDiscoveryClick
                             )
                             preResolveQueueJob?.cancel()
                             preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
