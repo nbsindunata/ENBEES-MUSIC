@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.os.Build
+import com.example.player.PowerDataSaverConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -396,6 +397,19 @@ fun KaraokeLyricsView(
                 .onSizeChanged { viewportHeightPx = it.height }
         ) {
             when {
+                !hasContent && PowerDataSaverConfig.isPowerDataSaverEnabled &&
+                    lyricsStatus !is LyricsUiStatus.Loading && !isAutoFetchingLyrics -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Mode Hemat Daya aktif — lirik tidak diambil otomatis. Matikan di Pengaturan untuk menampilkan lirik.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.onSurfaceMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp)
+                        )
+                    }
+                }
+
                 lyricsStatus is LyricsUiStatus.Loading || (isAutoFetchingLyrics && !hasContent) -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(

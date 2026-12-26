@@ -620,7 +620,11 @@ fun SearchScreen(
                         modifier = Modifier.size(44.dp)
                     )
                     Text(
-                        text = if (hasUnfilteredResults) strings.noFilteredResultsHint else strings.onlineEmptyHint,
+                        text = when {
+                            hasUnfilteredResults -> strings.noFilteredResultsHint
+                            powerDataSaverEnabled -> "Mode Hemat Daya aktif — beranda tidak dimuat otomatis. Ketuk tombol di bawah untuk memuat, atau matikan di Pengaturan."
+                            else -> strings.onlineEmptyHint
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
