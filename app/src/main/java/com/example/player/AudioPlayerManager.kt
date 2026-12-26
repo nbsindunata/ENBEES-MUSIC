@@ -1378,6 +1378,7 @@ class AudioPlayerManager(
             return tracks.subList(start, endExclusive) to (safeTarget - start)
         }
 
+        @OptIn(UnstableApi::class)
         fun buildMediaItemForTrack(
             track: TrackEntity,
             isSmartRecommendation: Boolean = false,

@@ -21,7 +21,6 @@ import kotlin.math.sqrt
  * When the USB bit-perfect path bypasses the default sink, the tap
  * simply hears nothing and the UI labels itself SIM, honestly.
  */
-@UnstableApi
 object PcmTapBus {
     @Volatile var enabled: Boolean = false
     @Volatile var audible: Boolean = false
