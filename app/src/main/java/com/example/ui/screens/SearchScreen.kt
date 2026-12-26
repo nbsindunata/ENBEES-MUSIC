@@ -697,7 +697,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (!showOnlineHome) item(key = "online_home_featured") {
+                    item(key = "online_home_featured") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OnlineSectionTitle(title = strings.onlineFeaturedLabel)
                             LazyRow(
@@ -809,7 +809,7 @@ fun SearchScreen(
                         val shelfTitles = listOf(
                             "Today's Indonesian Hits",
                             "Pop Indonesia Terpopuler",
-                            "Global Top Hits",
+                            "Top Trending Global",
                             "Lagu Viral Saat Ini",
                             "Chill & Relax",
                             "Energize"
