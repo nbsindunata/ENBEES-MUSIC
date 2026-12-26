@@ -1,10 +1,11 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -24,8 +27,6 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,51 +35,149 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
+import java.net.URL
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private val CURATED_GENRES = listOf(
-    "Pop",
-    "Alternative R&B",
-    "R&B / Soul",
-    "Indie / Alt",
-    "Rock",
-    "Hip-Hop / Rap",
-    "Indonesian Pop",
-    "J-Pop / City Pop",
-    "K-Pop",
-    "Jazz / Acoustic",
-    "Electronic / EDM",
-    "Lo-Fi Chill"
+    "Pop", "Indonesian Pop", "Alternative R&B", "R&B / Soul",
+    "Indie / Alt", "Rock", "Metal", "Hip-Hop / Rap",
+    "J-Pop / City Pop", "K-Pop", "Jazz / Acoustic", "Blues",
+    "Electronic / EDM", "Lo-Fi Chill", "Dangdut", "Koplo",
+    "Malay Pop", "Slow Rock", "Folk", "Country",
+    "Classical", "Reggae", "Latin", "Anime / OST"
 )
 
 private val CURATED_ARTISTS = listOf(
-    "The Weeknd",
-    "Frank Ocean",
-    "SZA",
-    "Bruno Mars",
-    "Tulus",
-    "NIKI",
-    "Hindia",
-    "Bernadya",
-    "Lana Del Rey",
-    "Billie Eilish",
-    "Coldplay",
-    "YOASOBI"
+    "The Weeknd", "Bruno Mars", "Billie Eilish", "Coldplay",
+    "Ed Sheeran", "Taylor Swift", "Ariana Grande", "Dua Lipa",
+    "Justin Bieber", "Shawn Mendes", "One Direction", "Imagine Dragons",
+    "Tulus", "NIKI", "Hindia", "Bernadya",
+    "Sal Priadi", "Raim Laode", "Denny Caknan", "Judika",
+    "YOASOBI", "Ado", "BTS", "BLACKPINK"
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+private val GENRE_GRADIENTS = listOf(
+    listOf(Color(0xFF8A5A2B), Color(0xFF3E2A17)),
+    listOf(Color(0xFF5B4A8A), Color(0xFF241B3E)),
+    listOf(Color(0xFF2B6E6A), Color(0xFF12312E)),
+    listOf(Color(0xFF8A2B4A), Color(0xFF3E1222)),
+    listOf(Color(0xFF2B4A8A), Color(0xFF12203E)),
+    listOf(Color(0xFF6E8A2B), Color(0xFF2E3E12))
+)
+
+private val artistImageCache = mutableMapOf<String, String?>()
+
+private suspend fun fetchArtistImage(name: String): String? {
+    if (artistImageCache.containsKey(name)) return artistImageCache[name]
+    val url = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = URLEncoder.encode(name, "UTF-8")
+            val text = URL(
+                "https://itunes.apple.com/search?term=$q&entity=song&limit=1"
+            ).readText()
+            JSONObject(text).optJSONArray("results")
+                ?.optJSONObject(0)?.optString("artworkUrl100")
+                ?.replace("100x100", "300x300")
+        }.getOrNull()
+    }
+    artistImageCache[name] = url
+    return url
+}
+
+@Composable
+private fun TasteCircle(
+    label: String,
+    selected: Boolean,
+    imageUrl: String?,
+    gradient: List<Color>,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick)
+            .padding(vertical = 4.dp).testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(72.dp).clip(CircleShape)
+                .background(Brush.linearGradient(gradient))
+                .border(
+                    width = if (selected) 3.dp else 1.dp,
+                    color = if (selected) accents.goldAccent else accents.cardBorder,
+                    shape = CircleShape
+                )
+        ) {
+            if (!imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(72.dp).clip(CircleShape)
+                )
+            } else {
+                Text(
+                    text = label.take(1).uppercase(),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+            if (selected) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.align(Alignment.BottomEnd).size(24.dp)
+                        .clip(CircleShape).background(accents.goldAccent)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) accents.goldSoft
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.heightIn(min = 28.dp)
+        )
+    }
+}
+
 @Composable
 fun TasteSelectionDialog(
     initialGenres: List<String>,
@@ -89,7 +188,6 @@ fun TasteSelectionDialog(
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
-
     var selectedGenres by remember(initialGenres) {
         mutableStateOf(initialGenres.map { it.trim() }.filter { it.isNotBlank() }.toSet())
     }
@@ -97,11 +195,17 @@ fun TasteSelectionDialog(
         mutableStateOf(initialArtists.map { it.trim() }.filter { it.isNotBlank() }.toSet())
     }
     var customArtistInput by remember { mutableStateOf("") }
-
+    val artistImages = remember { mutableStateMapOf<String, String?>() }
     val allArtistOptions = remember(selectedArtists) {
         (CURATED_ARTISTS + selectedArtists.toList()).distinctBy { it.lowercase() }
     }
-
+    LaunchedEffect(allArtistOptions) {
+        allArtistOptions.forEach { artist ->
+            if (!artistImages.containsKey(artist)) {
+                artistImages[artist] = fetchArtistImage(artist)
+            }
+        }
+    }
     fun addCustomArtist() {
         val clean = customArtistInput.trim()
         if (clean.isNotBlank()) {
@@ -109,7 +213,6 @@ fun TasteSelectionDialog(
             customArtistInput = ""
         }
     }
-
     AlertDialog(
         onDismissRequest = { if (!isOnboarding) onSkipOrDismiss() },
         properties = DialogProperties(
@@ -134,73 +237,51 @@ fun TasteSelectionDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = strings.tasteOnboardingSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-
                 Text(
                     text = strings.tasteGenresLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = accents.goldAccent
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxWidth().height(210.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CURATED_GENRES.forEach { genre ->
+                    items(CURATED_GENRES) { genre ->
                         val isSelected = selectedGenres.any { it.equals(genre, ignoreCase = true) }
-                        FilterChip(
+                        TasteCircle(
+                            label = genre,
                             selected = isSelected,
+                            imageUrl = null,
+                            gradient = GENRE_GRADIENTS[
+                                (genre.hashCode() and Int.MAX_VALUE) % GENRE_GRADIENTS.size
+                            ],
+                            testTag = "taste_genre_${genre.lowercase().replace(" ", "_")}",
                             onClick = {
                                 selectedGenres = if (isSelected) {
-                                    selectedGenres.filterNot { it.equals(genre, ignoreCase = true) }.toSet()
-                                } else {
-                                    selectedGenres + genre
-                                }
-                            },
-                            label = { Text(genre) },
-                            leadingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            } else null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accents.hiResGoldBg,
-                                selectedLabelColor = accents.goldSoft,
-                                selectedLeadingIconColor = accents.goldAccent
-                            ),
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (isSelected) accents.goldAccent else accents.cardBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("taste_genre_${genre.lowercase().replace(" ", "_")}")
+                                    selectedGenres.filterNot {
+                                        it.equals(genre, ignoreCase = true)
+                                    }.toSet()
+                                } else selectedGenres + genre
+                            }
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = strings.tasteArtistsLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = accents.goldAccent
                 )
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -213,63 +294,45 @@ fun TasteSelectionDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { addCustomArtist() }),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("taste_custom_artist_input"),
+                        modifier = Modifier.weight(1f).testTag("taste_custom_artist_input"),
                         shape = RoundedCornerShape(14.dp)
                     )
                     IconButton(
                         onClick = { addCustomArtist() },
                         enabled = customArtistInput.isNotBlank(),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                        modifier = Modifier.minimumInteractiveComponentSize()
                             .testTag("taste_add_custom_artist_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = strings.tasteArtistsLabel,
-                            tint = if (customArtistInput.isNotBlank()) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (customArtistInput.isNotBlank()) accents.goldAccent
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxWidth().height(210.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    allArtistOptions.forEach { artist ->
+                    items(allArtistOptions) { artist ->
                         val isSelected = selectedArtists.any { it.equals(artist, ignoreCase = true) }
-                        FilterChip(
+                        TasteCircle(
+                            label = artist,
                             selected = isSelected,
+                            imageUrl = artistImages[artist],
+                            gradient = GENRE_GRADIENTS[
+                                (artist.hashCode() and Int.MAX_VALUE) % GENRE_GRADIENTS.size
+                            ],
+                            testTag = "taste_artist_${artist.lowercase().replace(" ", "_")}",
                             onClick = {
                                 selectedArtists = if (isSelected) {
-                                    selectedArtists.filterNot { it.equals(artist, ignoreCase = true) }.toSet()
-                                } else {
-                                    selectedArtists + artist
-                                }
-                            },
-                            label = { Text(artist) },
-                            leadingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            } else null,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = accents.hiResGoldBg,
-                                selectedLabelColor = accents.goldSoft,
-                                selectedLeadingIconColor = accents.goldAccent
-                            ),
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (isSelected) accents.goldAccent else accents.cardBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("taste_artist_${artist.lowercase().replace(" ", "_")}")
+                                    selectedArtists.filterNot {
+                                        it.equals(artist, ignoreCase = true)
+                                    }.toSet()
+                                } else selectedArtists + artist
+                            }
                         )
                     }
                 }
@@ -280,18 +343,14 @@ fun TasteSelectionDialog(
                 onClick = {
                     val finalArtists = if (customArtistInput.isNotBlank()) {
                         (selectedArtists + customArtistInput.trim()).toList()
-                    } else {
-                        selectedArtists.toList()
-                    }
+                    } else selectedArtists.toList()
                     onSave(selectedGenres.toList(), finalArtists)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accents.goldAccent,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("taste_save_button")
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("taste_save_button")
             ) {
                 Text(strings.tasteSaveAction, fontWeight = FontWeight.SemiBold)
             }
@@ -299,9 +358,7 @@ fun TasteSelectionDialog(
         dismissButton = {
             TextButton(
                 onClick = onSkipOrDismiss,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("taste_skip_button")
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("taste_skip_button")
             ) {
                 Text(
                     text = if (isOnboarding) strings.tasteSkipAction else strings.cancel,

@@ -1136,11 +1136,15 @@ class OnlineStreamRepository(
         // YT Music Songs search + junk filters keep uploads out.
         val tasteQueries = (cleanArtists.take(2).map { "$it lagu" } +
             cleanGenres.take(2).map { "$it hits terpopuler" })
-        val queries = (tasteQueries + listOf(
+        // Default (no Taste set): top global only.
+        val queries = if (tasteQueries.isEmpty()) listOf(
             "billboard hot 100 top songs",
             "global top 50 songs",
-            "lagu pop indonesia hits terpopuler",
-            "top hits indonesia"
+            "top global songs chart",
+            "worldwide top hits songs"
+        ) else (tasteQueries + listOf(
+            "billboard hot 100 top songs",
+            "global top 50 songs"
         )).distinct().take(4)
         val cacheKey = if (personalized) {
             "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
