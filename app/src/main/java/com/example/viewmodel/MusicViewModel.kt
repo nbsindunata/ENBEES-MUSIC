@@ -2305,18 +2305,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
                         try {
                             if (playRequestToken.get() != requestToken) return@launch
+                            val preCacheCandidates = mutableListOf<TrackEntity>()
                             onlineStreamRepository.preResolveUpcomingTracks(
                                 selectedTrack = track,
                                 queue = dedupedQueue,
                                 maxCount = 6
                             ) { nextResolved ->
                                 if (playRequestToken.get() != requestToken) return@preResolveUpcomingTracks
+                                synchronized(preCacheCandidates) {
+                                    if (preCacheCandidates.size < 2) preCacheCandidates += nextResolved
+                                }
                                 withContext(Dispatchers.Main) {
                                     if (playRequestToken.get() == requestToken) {
                                         audioPlayerManager.appendResolvedTrackIfMissing(
                                             nextResolved.withSyncedFavorite(favoriteStableIds.value)
                                         )
                                     }
+                                }
+                            }
+                            // Let the clicked song establish first,
+                            // then pull bytes for the next two.
+                            delay(1_500L)
+                            if (playRequestToken.get() == requestToken &&
+                                !PowerDataSaverConfig.isPowerDataSaverEnabled
+                            ) {
+                                val snapshot = synchronized(preCacheCandidates) {
+                                    preCacheCandidates.toList()
+                                }
+                                if (snapshot.isNotEmpty()) {
+                                    audioPlayerManager.preCacheTrackBytes(snapshot)
                                 }
                             }
                         } catch (ce: CancellationException) {

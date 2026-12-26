@@ -24,6 +24,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -1077,6 +1078,50 @@ class AudioPlayerManager(
     fun appendResolvedTrackIfMissing(resolved: TrackEntity) {
         if (!resolved.uriString.startsWith("http", ignoreCase = true)) return
         appendSmartShuffleTrackIfMissing(resolved)
+    }
+
+    /**
+     * Forward byte pre-cache (Vivi/Metrolist lesson): download the
+     * first 512KB of the next tracks into the stream cache under
+     * their stable cache key, so Next starts from disk instead of
+     * the network. Blocking; call from IO. Failures are silent.
+     */
+    @OptIn(UnstableApi::class)
+    fun preCacheTrackBytes(tracks: List<TrackEntity>, bytesPerTrack: Long = 512L * 1024L) {
+        val candidates = tracks.filter {
+            it.uriString.startsWith("http", ignoreCase = true) &&
+                !isHlsMediaSource(it.uriString, it.mimeType)
+        }.take(2)
+        if (candidates.isEmpty()) return
+        val appContext = context.applicationContext
+        val streamCache = runCatching { AudioStreamCacheHolder.getOrCreate(appContext) }
+            .getOrNull() ?: return
+        val upstream = ChunkedDataSource.Factory(
+            okHttpClient = SharedYouTubeHttpClient.instance,
+            streamResolver = StreamResolver.getInstance(appContext)
+        )
+        val factory = CacheDataSource.Factory()
+            .setCache(streamCache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheWriteDataSinkFactory(
+                CacheDataSink.Factory()
+                    .setCache(streamCache)
+                    .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        for (track in candidates) {
+            runCatching {
+                if (streamCache.isCached(track.stableId, 0L, bytesPerTrack)) return@runCatching
+                val spec = DataSpec.Builder()
+                    .setUri(Uri.parse(track.uriString))
+                    .setKey(track.stableId)
+                    .setPosition(0L)
+                    .setLength(bytesPerTrack)
+                    .build()
+                CacheWriter(factory.createDataSource(), spec, null, null).cache()
+                Log.i(TAG, "Pre-cached ${bytesPerTrack / 1024}KB for ${track.title}")
+            }.onFailure { Log.w(TAG, "Pre-cache failed for ${track.title}: ${it.message}") }
+        }
     }
 
     fun appendSmartShuffleTrackIfMissing(track: TrackEntity, isSmartRecommendation: Boolean = false): Boolean {
