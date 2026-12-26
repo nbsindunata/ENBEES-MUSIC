@@ -1201,7 +1201,17 @@ class OnlineStreamRepository(
         }
 
         val jobs = mutableListOf<kotlinx.coroutines.Job>()
-        // Stage 1: YouTube Music only — first paint.
+        // Stage 1: official YouTube Music home first (original
+        // songs), search queries only as fallback filler.
+        jobs += launch(Dispatchers.IO) {
+            val homeTracks = withTimeoutOrNull(7500L) {
+                runCatching { fetchYouTubeMusicHome() }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (homeTracks.size >= 8) {
+                if (!ytGate.isCompleted) ytGate.complete(Unit)
+                offer(OnlineSearchResultBundle(homeTracks, emptyList()))
+            }
+        }
         queries.forEach { q ->
             jobs += launch(Dispatchers.IO) {
                 val b = withTimeoutOrNull(7500L) {
@@ -4356,6 +4366,116 @@ class OnlineStreamRepository(
      * one-track queue; a single radio request gets the full bandwidth.
      * Local seeds first resolve to a videoId with one search.
      */
+    /**
+     * Official YouTube Music home (browse FEmusic_home): original
+     * songs curated by YT Music, like Vivi/Metrolist show. Search
+     * results are full of junk uploads, so home must not come from
+     * search queries.
+     */
+    private suspend fun fetchYouTubeMusicHome(): List<TrackEntity> {
+        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        val payload = JSONObject().apply {
+            put("browseId", "FEmusic_home")
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20250101.01.00")
+                    put("hl", "id")
+                    put("gl", "ID")
+                    if (!vData.isNullOrBlank()) put("visitorData", vData)
+                })
+            })
+        }
+        val headers = buildMap {
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", "1.20250101.01.00")
+            put("Origin", "https://music.youtube.com")
+            put("Referer", "https://music.youtube.com/")
+            if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
+        }
+        val body = httpPostJson(
+            url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            jsonBody = payload.toString(),
+            headers = headers,
+            fast = false
+        ) ?: return emptyList()
+        val tracks = mutableListOf<TrackEntity>()
+        runCatching { collectMusicHomeItems(JSONObject(body), tracks) }
+        return tracks.distinctBy { it.uriString }.take(40)
+    }
+
+    private fun collectMusicHomeItems(node: Any?, tracks: MutableList<TrackEntity>) {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("musicResponsiveListItemRenderer")
+                    ?.let { parseMusicHomeItem(it)?.let(tracks::add) }
+                node.optJSONObject("musicTwoRowItemRenderer")
+                    ?.let { parseMusicHomeItem(it)?.let(tracks::add) }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k == "musicResponsiveListItemRenderer" ||
+                        k == "musicTwoRowItemRenderer"
+                    ) continue
+                    collectMusicHomeItems(node.opt(k), tracks)
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                collectMusicHomeItems(node.opt(i), tracks)
+            }
+        }
+    }
+
+    private fun parseMusicHomeItem(item: JSONObject): TrackEntity? {
+        // videoId lives in the play overlay or navigation endpoint.
+        var videoId = item.optJSONObject("overlay")
+            ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+            ?.optString("videoId").orEmpty()
+        if (videoId.isBlank()) {
+            videoId = item.optJSONObject("navigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optString("videoId").orEmpty()
+        }
+        if (videoId.isBlank()) return null
+        val flex = item.optJSONArray("flexColumns")
+        val title = if (flex != null && flex.length() > 0) {
+            extractInnerTubeText(
+                flex.optJSONObject(0)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")
+            )
+        } else {
+            extractInnerTubeText(item.optJSONObject("title"))
+        }.trim()
+        if (title.isBlank()) return null
+        val subtitle = if (flex != null && flex.length() > 1) {
+            extractInnerTubeText(
+                flex.optJSONObject(1)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")
+            )
+        } else {
+            extractInnerTubeText(item.optJSONObject("subtitle"))
+        }
+        val artist = subtitle.substringBefore(" •").trim()
+            .ifBlank { "Artis Online" }
+        val thumbs = item.optJSONObject("thumbnail")
+            ?.optJSONObject("musicThumbnailRenderer")
+            ?.optJSONObject("thumbnail")
+            ?.optJSONArray("thumbnails")
+        val thumb = thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))
+            ?.optString("url")?.takeIf { it.startsWith("http") }
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        return buildOnlineTrack(
+            "enbees://youtube/$videoId", title, artist, "YouTube",
+            0L, thumb, OnlinePlatform.YOUTUBE, "audio/mp4", "AAC", 44100, 16, 128
+        )
+    }
+
     private suspend fun fetchYouTubeRadioQueue(
         seedTrack: TrackEntity,
         cleanArtist: String,
