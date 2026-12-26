@@ -65,6 +65,7 @@ fun indonesianStrings(): AppStrings = AppStrings().apply {
     onlineHomeTitle = "Beranda Online"
     onlineHomeSubtitle = "Unggulan, lagu populer, dan playlist — ketuk pencarian untuk menemukan apa pun"
     onlineFeaturedLabel = "Unggulan"
+    onlineExpertHint = "Berburu kualitas Hi-Res? Cari lagu di sini untuk membandingkan salinan terbaik di semua platform."
     onlineQuickPicksLabel = "Pilihan Cepat"
     onlinePlayAll = "Putar Semua"
     onlinePlaylistEmpty = "Belum ada lagu yang dapat diputar di playlist ini."
@@ -175,11 +176,7 @@ fun indonesianStrings(): AppStrings = AppStrings().apply {
     supportTrakteerDesc = "Enbees Music gratis dan dikembangkan mandiri — traktir kopi kecil membantunya terus hidup dan bertumbuh, tanpa kewajiban apa pun."
     supportTrakteerButton = "☕ Traktir Kopi di Trakteer"
     changelogTitle = "Fitur Unggulan Enbees Music"
-    changelogBody = """## Dua Cara Mendengarkan
-Santai: Beranda Online full YouTube Music. Klik lagu, radio resmi YouTube Music mengisi antrean se-vibe — langsung bunyi, tanpa mikir.
-Expert: pakai pencarian. Lagu yang sama dicarikan ke {platforms} platform dan tampil satu salinan kualitas terbaik per platform — pilih yang paling Hi-Res. Rekomendasi berikutnya memakai mesin Enbees: segenre, seera, artwork original. Badge format di player menunjukkan kualitas stream yang sedang jalan.
-
-## Putar dari Mana Saja
+    changelogBody = """## Putar dari Mana Saja
 Lokal: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. Pustaka dikelompokkan per Lagu, Hi-Res, Album, Artis, Genre, dan Folder.
 Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Kualitas mengikuti sumbernya masing-masing.
 Pencarian lagu menampilkan satu salinan terbaik per platform, dengan metadata dan artwork resmi bila ditemukan.
@@ -454,11 +451,7 @@ fun englishStrings(): AppStrings = AppStrings().apply {
     supportTrakteerDesc = "Enbees Music is free and built independently — a small coffee helps it keep growing, never an obligation."
     supportTrakteerButton = "☕ Buy a Coffee on Trakteer"
     changelogTitle = "Enbees Music Key Features"
-    changelogBody = """## Two Ways to Listen
-Casual: the Online Home is full YouTube Music. Tap a song and the official YouTube Music radio fills the queue with the same vibe — instant, no thinking.
-Expert: use search. The same song is looked up across {platforms} platforms and shown as one best-quality copy per platform — pick the most Hi-Res one. Next-up recommendations use the Enbees engine: same genre, same era, original artwork. The format badge in the player shows the quality actually playing.
-
-## Play From Anywhere
+    changelogBody = """## Play From Anywhere
 Local: FLAC, WAV, ALAC, AIFF, DSD, MP3, AAC, Opus. The library groups by Songs, Hi-Res, Albums, Artists, Genres, and Folders.
 Online ({platforms} platform): YouTube, JioSaavn, SoundCloud, Bandcamp, Audius, Hearthis, ccMixter, Internet Archive. Quality depends on each source.
 Song search shows one best copy per platform, with official metadata and artwork when found.

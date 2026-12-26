@@ -255,6 +255,7 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var onlineHomeTitle: String = "Online Home"
     var onlineHomeSubtitle: String = "Featured, trending and playlists — tap search to find anything"
     var onlineFeaturedLabel: String = "Featured"
+    var onlineExpertHint: String = "Hunting Hi-Res quality? Search a song to compare the best copy on every platform."
     var onlineQuickPicksLabel: String = "Quick picks"
     // Power & Data Saver + AI Optimizer
     var powerDataSectionTitle: String = "Battery & Data Optimization"

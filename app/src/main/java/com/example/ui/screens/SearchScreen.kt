@@ -492,6 +492,19 @@ fun SearchScreen(
             }
         }
 
+        if (showOnlineHome) {
+            Text(
+                text = strings.onlineExpertHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 10.dp)
+                    .testTag("online_expert_hint")
+            )
+        }
+
         AnimatedVisibility(visible = resolvingTrackUri != null) {
             Surface(
                 modifier = Modifier
