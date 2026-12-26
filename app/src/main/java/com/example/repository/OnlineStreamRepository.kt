@@ -1145,7 +1145,7 @@ class OnlineStreamRepository(
         } else "yt-home"
         val cached = searchCache[cacheKey]
         if (cached != null &&
-            System.currentTimeMillis() - cached.timestampMs < 3 * 60_000L &&
+            System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
             cached.bundle.tracks.isNotEmpty()
         ) {
             send(Result.success(
