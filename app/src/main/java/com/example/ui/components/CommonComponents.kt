@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import coil.request.ImageRequest
@@ -464,6 +468,10 @@ fun TrackRowItem(
     val strings = LocalAppStrings.current
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
     var menuExpanded by remember { mutableStateOf(false) }
+    // Small screens / large system font: title must stay readable, so
+    // inline actions move into the three-dot menu and text shrinks.
+    val fontScale = LocalDensity.current.fontScale
+    val compactRow = fontScale > 1.12f || LocalConfiguration.current.screenWidthDp < 380
     val onlinePlatform = remember(track.folderName) {
         if (isOnlineStream) OnlineSourceBrand.fromFolderName(track.folderName) else null
     }
@@ -504,10 +512,10 @@ fun TrackRowItem(
                 .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(if (compactRow) 44.dp else 52.dp), contentAlignment = Alignment.Center) {
                 AlbumArtImage(
                     track = track,
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.size(if (compactRow) 44.dp else 52.dp),
                     cornerRadius = material.artworkRadius
                 )
                 if (isResolvingStream) {
@@ -556,9 +564,13 @@ fun TrackRowItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.displayTitle(),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (compactRow) {
+                        MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 19.sp)
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
                     color = if (isCurrentTrack) accents.goldSoft else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = if (compactRow) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -608,7 +620,7 @@ fun TrackRowItem(
                 }
             }
 
-            if (!isOnlineStream) {
+            if (!isOnlineStream && !compactRow) {
                 IconButton(
                     onClick = onToggleFavorite,
                     modifier = Modifier
@@ -670,7 +682,7 @@ fun TrackRowItem(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false }
                 ) {
-                    if (isOnlineStream) {
+                    if (isOnlineStream || compactRow) {
                         DropdownMenuItem(
                             text = {
                                 Text(
