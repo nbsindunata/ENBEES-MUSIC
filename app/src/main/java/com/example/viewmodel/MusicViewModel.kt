@@ -2116,7 +2116,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         favoriteGenres = parseCsvList(prefs.favoriteGenresCsv),
                         favoriteArtists = parseCsvList(prefs.favoriteArtistsCsv),
                         dislikedIds = dislikedIds,
-                        dislikedIdentityKeys = dislikedIdentityKeys
+                        dislikedIdentityKeys = dislikedKeys
                     ).collect { res ->
                         res.onSuccess { bundle ->
                             if (_onlineQuery.value.trim().isNotBlank()) return@onSuccess

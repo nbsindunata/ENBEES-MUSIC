@@ -475,7 +475,7 @@ fun KaraokeLyricsView(
                             top = 24.dp,
                             bottom = 24.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(26.dp)
                     ) {
                         itemsIndexed(parsedSynced, key = { idx, line -> "${line.timeMs}_$idx" }) { idx, line ->
                             val isActive = idx == activeIndex
@@ -522,14 +522,14 @@ fun KaraokeLyricsView(
                             ) {
                                 val textStyle = if (isActive) {
                                     MaterialTheme.typography.headlineMedium.copy(
-                                        fontSize = 27.sp,
-                                        lineHeight = 33.sp,
+                                        fontSize = 36.sp,
+                                        lineHeight = 43.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 } else {
                                     MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = 23.sp,
-                                        lineHeight = 29.sp,
+                                        fontSize = 30.sp,
+                                        lineHeight = 37.sp,
                                         fontWeight = FontWeight.Bold,
                                         shadow = lyricShadow
                                     )
@@ -560,7 +560,7 @@ fun KaraokeLyricsView(
                                     Text(
                                         text = translated,
                                         style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = if (isActive) 14.5.sp else 13.5.sp,
+                                            fontSize = if (isActive) 16.5.sp else 15.sp,
                                             lineHeight = 19.sp,
                                             shadow = lyricShadow
                                         ),
@@ -627,8 +627,8 @@ fun KaraokeLyricsView(
                             Text(
                                 text = line,
                                 style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 22.sp,
-                                    lineHeight = 29.sp,
+                                    fontSize = 28.sp,
+                                    lineHeight = 36.sp,
                                     fontWeight = FontWeight.Bold,
                                     shadow = lyricShadow
                                 ),
