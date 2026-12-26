@@ -2195,7 +2195,7 @@ class OnlineStreamRepository(
         // 2000s for Ipang) through the same genre guard, emitted lazily.
         // The queue reaches a long runway in seconds instead of waiting
         // on AI classification plus per-track stream resolution.
-        if (genreEraProfile.searchKeywords.isNotEmpty() && resolvedTotal < goal) {
+        if ((officialRadioOnly || genreEraProfile.searchKeywords.isNotEmpty()) && resolvedTotal < goal) {
             // Peer-artist queries first: generic genre searches mostly
             // return long compilations/covers that the genre guard rightly
             // rejects, leaving the queue at one track. Searching famous
