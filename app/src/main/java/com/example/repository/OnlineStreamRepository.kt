@@ -2028,6 +2028,7 @@ class OnlineStreamRepository(
         targetCount: Int = 12,
         preferredUserGenres: List<String> = emptyList(),
         preferredUserArtists: List<String> = emptyList(),
+        officialRadioOnly: Boolean = false,
         onTrackReady: suspend (SmartShuffleSelectionResult) -> Boolean
     ): Int = withContext(Dispatchers.IO) {
         val goal = targetCount.coerceIn(1, 24)
@@ -2222,11 +2223,17 @@ class OnlineStreamRepository(
             suspend fun emitFiltered(
                 hits: List<TrackEntity>,
                 sourceLabel: String,
-                preserveOrder: Boolean = false
+                preserveOrder: Boolean = false,
+                bypassGenreFilter: Boolean = false,
+                emitGoal: Int = quickGoal
             ): Int {
                 if (hits.isEmpty()) return 0
                 setRadioDiagnostic("$sourceLabel: ${hits.size} hasil, menyaring genre…")
-                val filteredRaw = try {
+                val filteredRaw = if (bypassGenreFilter) {
+                    // Official YouTube Music radio, taken as-is for
+                    // home clicks: YouTube already sequenced it.
+                    hits.filter { it.durationMs == 0L || it.durationMs in 60_000L..600_000L }
+                } else try {
                     filterSameGenreAndLanguageCandidates(
                     candidates = hits,
                     finishedTrack = anchorTrack,
@@ -2255,7 +2262,7 @@ class OnlineStreamRepository(
                 var emittedHere = 0
                 emitMutex.withLock {
                     for (cand in filtered) {
-                        if (resolvedTotal >= quickGoal) break
+                        if (resolvedTotal >= emitGoal) break
                         if (tryEnqueueCandidate(
                                 cand,
                                 expectedBaseLang.displayName,
@@ -2295,7 +2302,13 @@ class OnlineStreamRepository(
             val radioHits = runCatching {
                 fetchYouTubeRadioQueue(anchorTrack, cleanArtist, cleanTitle)
             }.getOrDefault(emptyList())
-            runCatching { emitFiltered(radioHits, "youtube-radio", preserveOrder = true) }
+            runCatching {
+                emitFiltered(
+                    radioHits, "youtube-radio", preserveOrder = true,
+                    bypassGenreFilter = officialRadioOnly,
+                    emitGoal = if (officialRadioOnly) goal else quickGoal
+                )
+            }
                 .onFailure {
                     setRadioDiagnostic(
                         "youtube-radio gagal ${it.javaClass.simpleName}: ${it.message}"

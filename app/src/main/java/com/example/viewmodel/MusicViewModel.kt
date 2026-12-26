@@ -1201,7 +1201,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         anchor: TrackEntity,
         minAhead: Int = 12,
         targetTotalAhead: Int = 20,
-        delayMs: Long = 0L
+        delayMs: Long = 0L,
+        officialRadioOnly: Boolean = false
     ) {
         // Local seeds get the same long same-genre radio as online seeds
         // when Smart Shuffle is on; previously a local song only ever got
@@ -1275,7 +1276,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     rejectedGenres = feedback.rejectedGenres,
                     targetCount = desiredNow,
                     preferredUserGenres = userGenres,
-                    preferredUserArtists = userArtists
+                    preferredUserArtists = userArtists,
+                    officialRadioOnly = officialRadioOnly
                 ) { sel ->
                     val currentNow = playbackState.value
                     val anchorMismatchNow = smartShuffleAnchorTrack?.stableId
@@ -2308,7 +2310,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         anchor = track,
                         minAhead = 12,
                         targetTotalAhead = 20,
-                        delayMs = if (isHomeDiscoveryClick) 500L else 1_500L
+                        delayMs = if (isHomeDiscoveryClick) 500L else 1_500L,
+                        officialRadioOnly = isHomeDiscoveryClick
                     )
                     preResolveQueueJob?.cancel()
                     preResolveQueueJob = viewModelScope.launch(Dispatchers.IO) {
