@@ -40,6 +40,7 @@ import com.example.data.online.GoogleAccountState
 import com.example.data.online.GoogleAuthManager
 import com.example.data.online.OnlineTrackDownloader
 import com.example.data.online.PowerDataOptimizerAiService
+import com.example.data.online.PowerDataOptimizationResult
 import com.example.data.online.PowerDataUsageSnapshot
 import com.example.data.scanner.AlbumArtResolver
 import com.example.data.scanner.MusicLibraryScanner
@@ -3217,9 +3218,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     appLanguageCode = prefs.appLanguageCode
                 )
                 val strings = stringsFor(AppLanguage.fromCode(prefs.appLanguageCode))
-                val res = withContext(Dispatchers.IO) {
-                    powerDataOptimizerAiService.optimizePowerAndData(snapshot)
-                }
+                // Local rules instead of Firebase AI (not configured in
+                // the public build): same three switches, instant and
+                // offline. Saver on when metered or battery <= 50%
+                // and not charging.
+                val saver = snapshot.isMeteredNetwork ||
+                    (snapshot.batteryLevelPercent <= 50 && !snapshot.isCharging)
+                val idLang = snapshot.appLanguageCode.equals("id", ignoreCase = true)
+                val res = Result.success(
+                    PowerDataOptimizationResult(
+                        recommendedPowerDataSaver = saver,
+                        recommendedAutoLyrics = !saver,
+                        recommendedAutoUpdateCheck = !saver,
+                        summary = if (idLang) {
+                            if (saver) "Mode hemat dinyalakan: baterai ${snapshot.batteryLevelPercent}%${if (snapshot.isMeteredNetwork) ", data seluler terdeteksi" else ""}. Lirik dan cek update otomatis dimatikan."
+                            else "Kondisi aman: baterai ${snapshot.batteryLevelPercent}% dan jaringan tidak terbatas. Semua fitur otomatis tetap menyala."
+                        } else {
+                            if (saver) "Saver on: battery ${snapshot.batteryLevelPercent}%${if (snapshot.isMeteredNetwork) ", metered data detected" else ""}. Auto lyrics and update checks off."
+                            else "All good: battery ${snapshot.batteryLevelPercent}% on unmetered network. Automatic features stay on."
+                        },
+                        tips = emptyList()
+                    )
+                )
                 res.onSuccess { opt ->
                     PowerDataSaverConfig.isPowerDataSaverEnabled = opt.recommendedPowerDataSaver
                     val fullSummary = buildString {

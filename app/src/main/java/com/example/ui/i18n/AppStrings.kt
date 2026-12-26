@@ -261,7 +261,7 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var powerDataSectionTitle: String = "Battery & Data Optimization"
     var powerDataSaverTitle: String = "Power & Data Saver"
     var powerDataSaverDesc: String = "Only use mobile data during search, streaming & downloads. Stop idle background work."
-    var optimizeWithAiButton: String = "Optimize with AI"
+    var optimizeWithAiButton: String = "Auto Optimize"
     var optimizingWithAiLabel: String = "Analyzing battery & data usage..."
     var aiOptimizationDoneBanner: String = "AI power & data profile applied"
     // AI Lyrics Timing Re-Sync
