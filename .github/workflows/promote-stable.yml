@@ -1,0 +1,28 @@
+name: Promote Stable
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ '.github/promote-stable' ]
+
+jobs:
+  promote-stable:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Copy dev APK to stable (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/stable
+          gh release download dev --pattern 'Enbees.Music.apk' --dir /tmp/stable
+          NOTES=$(gh release view dev --json body --jq .body)
+          TITLE="Enbees Music (Stabil)"
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest /tmp/stable/Enbees.Music.apk --clobber
+            gh release edit latest --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create latest /tmp/stable/Enbees.Music.apk --title "$TITLE" --notes "$NOTES" --latest
+          fi
