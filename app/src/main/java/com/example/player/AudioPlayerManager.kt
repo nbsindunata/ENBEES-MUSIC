@@ -1715,6 +1715,15 @@ class AudioPlayerManager(
                     }
                 }
 
+                // DAC silent on some songs: the user-space driver stayed
+                // locked at the previous track's sample rate. Reopen it
+                // whenever the new track's rate differs.
+                if (userSpace != null && userSpace.isOpen &&
+                    userSpace.activeSampleRateHz != trackRate
+                ) {
+                    runCatching { userSpace.close() }
+                    lastUsbLockSignature = null
+                }
                 if (userSpace != null && userSpace.isOpen) {
                     lastUsbLockSignature = targetSignature
                     AudioEngineBridge.updateUsbBitPerfectState(
