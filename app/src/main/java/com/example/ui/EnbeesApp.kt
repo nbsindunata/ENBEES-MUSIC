@@ -1031,24 +1031,8 @@ private fun EnbeesIntroSplash(
             .testTag("enbees_intro_splash"),
         contentAlignment = Alignment.Center
     ) {
-        // Logo only: one full turn while growing into place, no rings,
-        // no words. A soft gold halo breathes behind it.
+        // Logo only: one full turn while growing into place.
         Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier
-                    .size(220.dp)
-                    .graphicsLayer {
-                        alpha = 0.55f * p
-                        scaleX = 0.7f + 0.3f * p
-                        scaleY = 0.7f + 0.3f * p
-                    }
-                    .background(
-                        Brush.radialGradient(
-                            listOf(accents.goldAccent.copy(alpha = 0.28f), Color.Transparent)
-                        ),
-                        CircleShape
-                    )
-            )
             EnbeesBrandLogo(
                 modifier = Modifier
                     .size(148.dp)
@@ -1060,7 +1044,7 @@ private fun EnbeesIntroSplash(
                         alpha = (p * 2.2f).coerceAtMost(1f)
                     },
                 cornerRadius = 74.dp,
-                borderAlpha = 0.8f
+                borderAlpha = 0f
             )
         }
     }
