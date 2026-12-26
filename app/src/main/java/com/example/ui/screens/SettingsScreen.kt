@@ -832,7 +832,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "v$appVersionName (Build $appVersionCode)",
+                        text = "v$appVersionName",
                         style = MaterialTheme.typography.labelLarge,
                         color = accents.goldSoft
                     )
