@@ -1500,31 +1500,6 @@ fun FullPosterPlayerLayout(
             val p1 = Offset(size.width * 0.52f, p1Full.y - bandTopPx)
             val p2 = Offset(size.width, p2Full.y - bandTopPx)
 
-            // Read-only rim visualizer offset 6.5dp below seekbar curve
-            if (playbackState.isPlaying && uiForeground) {
-                val barCount = spectrumBars.size
-                val maxBarPx = 14.dp.toPx()
-                for (i in 0 until barCount) {
-                    val frac = (i + 0.5f) / barCount.toFloat()
-                    val energy = spectrumBars[i].coerceIn(0f, 1f)
-                    if (energy <= 0.02f) continue
-                    val pt = evalQuadBezier(p0, p1, p2, frac)
-                    val tangentRad = quadBezierTangentDeg(p0, p1, p2, frac) * (PI.toFloat() / 180f)
-                    val nx = -sin(tangentRad)
-                    val ny = kotlin.math.cos(tangentRad)
-                    val barStart = Offset(pt.x + nx * visualizerOffsetPx, pt.y + ny * visualizerOffsetPx)
-                    val barLen = (energy * maxBarPx).coerceAtLeast(2.dp.toPx())
-                    val barEnd = Offset(barStart.x + nx * barLen, barStart.y + ny * barLen)
-                    drawLine(
-                        color = Color.White.copy(alpha = (0.28f + energy * 0.42f).coerceIn(0f, 0.72f)),
-                        start = barStart,
-                        end = barEnd,
-                        strokeWidth = 2.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-
             // Unplayed curved track (translucent white)
             val fullPath = Path().apply {
                 moveTo(p0.x, p0.y)
