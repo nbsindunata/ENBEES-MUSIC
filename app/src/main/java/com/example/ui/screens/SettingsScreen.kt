@@ -839,6 +839,13 @@ fun SettingsScreen(
                 }
 
                 SettingsToggleRow(
+                    title = "Kanal Pengembangan",
+                    subtitle = "Update versi dapur untuk penguji",
+                    checked = preferences.updateChannel == "dev",
+                    onCheckedChange = { onSelectUpdateChannel(if (it) "dev" else "stable") }
+                )
+
+                SettingsToggleRow(
                     title = strings.autoCheckUpdatesTitle,
                     subtitle = strings.autoCheckUpdatesDesc,
                     checked = preferences.autoCheckUpdates,

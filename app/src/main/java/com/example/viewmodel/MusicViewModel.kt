@@ -3403,6 +3403,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * only publicly reachable releases can be used.
      */
     private fun fetchLatestRemoteUpdate(): RemoteUpdate? {
+        val channelTag = if (preferences.value.updateChannel == "dev") "dev" else "latest"
         val sources = listOf(
             "nbsindunata/ENBEES-MUSIC",
             "nbsindunata/enbees-music-site"
@@ -3415,8 +3416,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             // github.com still answers. Any failure here - HTTP error or a
             // connect/read timeout - falls through to the API, then to the
             // mirror repo, instead of failing the whole check.
-            fetchReleasePageUpdate(repo)?.let { return it }
-            val connection = (URL("https://api.github.com/repos/$repo/releases/tags/latest")
+            fetchReleasePageUpdate(repo, channelTag)?.let { return it }
+            val connection = (URL("https://api.github.com/repos/$repo/releases/tags/$channelTag")
                 .openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 20_000
@@ -3457,8 +3458,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * download at the stable latest-asset URL. Size is probed with HEAD so
      * the download card can still show progress against a known total.
      */
-    private fun fetchReleasePageUpdate(repo: String): RemoteUpdate? {
-        val pageConnection = (URL("https://github.com/$repo/releases/tag/latest")
+    private fun fetchReleasePageUpdate(repo: String, channelTag: String): RemoteUpdate? {
+        val pageConnection = (URL("https://github.com/$repo/releases/tag/$channelTag")
             .openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -3478,7 +3479,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         ).find(html) ?: return null
         val buildNumber = match.groupValues[2].toIntOrNull() ?: return null
         val versionName = displayVersionName(match.groupValues[1], buildNumber)
-        val apkUrl = "https://github.com/$repo/releases/download/latest/Enbees.Music.apk"
+        val apkUrl = "https://github.com/$repo/releases/download/$channelTag/Enbees.Music.apk"
         val apkSizeBytes = runCatching {
             val head = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "HEAD"
