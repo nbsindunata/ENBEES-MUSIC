@@ -52,17 +52,6 @@
       ]
     },
     {
-      "icon": "🌐",
-      "title": "Streaming & Pencarian Lagu Ori",
-      "desc": "Cari lagu spesifik dan yang tampil hanya versi originalnya — satu salinan kualitas terbaik per platform, tinggal pilih mau putar dari mana.",
-      "points": [
-        "Judul, artis, album, dan artwork resmi ditempel otomatis, termasuk upload dengan metadata tertukar",
-        "Lagu Unggulan disiapkan di latar, sekali klik langsung bunyi",
-        "Cover dari penyanyi lain tidak pernah disamarkan jadi versi asli",
-        "Pengenalan lagu tiga lapis: pola metadata mencurigakan memicu cek katalog resmi, dan AI hanya memilih kandidat katalog saat hasilnya ambigu"
-      ]
-    },
-    {
       "icon": "✨",
       "title": "Antrean Cerdas Segenre",
       "desc": "Satu lagu diputar, antrean panjang lagu-lagu segenre dari artis seangkatan langsung terisi di belakangnya.",
