@@ -1160,11 +1160,15 @@ class OnlineStreamRepository(
                 "acoustic version", "sped up", "slowed", "nightcore",
                 "compilation", "full album", "nonstop", "1 hour",
                 "top hits", "best songs", "playlist", "lyrics video",
-                "status wa", "story wa"
+                "status wa", "story wa", "terbaru", "lagu galau",
+                "lagu romantis", "lagu populer", "lagu sedih",
+                "slow rock indonesia", "pop rock indonesia",
+                "lagu indonesia", "official video", "music video"
             )
             val merged = rawMerged.copy(tracks = rawMerged.tracks.filter { track ->
                 val text = "${track.title} ${track.artist}".lowercase()
-                junkMarkers.none { text.contains(it) } &&
+                !track.title.contains("|") &&
+                    junkMarkers.none { text.contains(it) } &&
                     (track.durationMs == 0L || track.durationMs in 60_000L..600_000L)
             })
             if (!personalized) return merged

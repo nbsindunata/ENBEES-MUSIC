@@ -357,6 +357,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun showErrorWithToast(message: String) {
+        if (message.contains("Firebase", ignoreCase = true)) return
         _statusBanner.value = message
         Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
     }
