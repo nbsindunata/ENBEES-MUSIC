@@ -1215,7 +1215,13 @@ class OnlineStreamRepository(
         queries.forEach { q ->
             jobs += launch(Dispatchers.IO) {
                 val b = withTimeoutOrNull(7500L) {
-                    runCatching { fetchYouTube(q) }.getOrNull()
+                    val songs = runCatching { fetchYouTubeMusicSongs(q) }
+                        .getOrDefault(emptyList())
+                    if (songs.isNotEmpty()) {
+                        OnlineSearchResultBundle(songs, emptyList())
+                    } else {
+                        runCatching { fetchYouTube(q) }.getOrNull()
+                    }
                 }
                 if (b != null && b.tracks.isNotEmpty() && !ytGate.isCompleted) {
                     ytGate.complete(Unit)
@@ -4411,6 +4417,41 @@ class OnlineStreamRepository(
         return tracks.distinctBy { it.uriString }.take(40)
     }
 
+    /** YouTube Music song-filtered search: original songs only. */
+    private suspend fun fetchYouTubeMusicSongs(query: String): List<TrackEntity> {
+        val vData = visitorDataProvider.visitorData?.takeIf { it.isNotBlank() }
+        val payload = JSONObject().apply {
+            put("query", query)
+            // Songs filter params for WEB_REMIX search.
+            put("params", "EgWKAQIIAWoMEAMQBBAJEA4QChAF")
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20250101.01.00")
+                    put("hl", "id")
+                    put("gl", "ID")
+                    if (!vData.isNullOrBlank()) put("visitorData", vData)
+                })
+            })
+        }
+        val headers = buildMap {
+            put("X-YouTube-Client-Name", "67")
+            put("X-YouTube-Client-Version", "1.20250101.01.00")
+            put("Origin", "https://music.youtube.com")
+            put("Referer", "https://music.youtube.com/")
+            if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
+        }
+        val body = httpPostJson(
+            url = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
+            jsonBody = payload.toString(),
+            headers = headers,
+            fast = false
+        ) ?: return emptyList()
+        val tracks = mutableListOf<TrackEntity>()
+        runCatching { collectMusicHomeItems(JSONObject(body), tracks) }
+        return tracks.distinctBy { it.uriString }.take(25)
+    }
+
     private fun collectMusicHomeItems(node: Any?, tracks: MutableList<TrackEntity>) {
         when (node) {
             is JSONObject -> {
@@ -4476,6 +4517,7 @@ class OnlineStreamRepository(
             ?.optJSONArray("thumbnails")
         val thumb = thumbs?.optJSONObject((thumbs.length() - 1).coerceAtLeast(0))
             ?.optString("url")?.takeIf { it.startsWith("http") }
+            ?.replace(Regex("=w\d+-h\d+"), "=w544-h544")
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         return buildOnlineTrack(
             "enbees://youtube/$videoId", title, artist, "YouTube",
