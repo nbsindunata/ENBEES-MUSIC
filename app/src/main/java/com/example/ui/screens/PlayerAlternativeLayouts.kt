@@ -2492,7 +2492,7 @@ fun SpeakerConePlayerLayout(
     DisposableEffect(Unit) {
         onDispose { spectrumTap.release() }
     }
-    val pulse = 1f + 0.055f * excursion
+    val conePulse = 1f + 0.045f * excursion
     val speakerContext = LocalContext.current
     var subwooferBitmap by remember {
         mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -2524,7 +2524,6 @@ fun SpeakerConePlayerLayout(
                     modifier = Modifier
                         .requiredSize(diameter)
                         .offset(x = centerX - diameter / 2, y = centerY - diameter / 2)
-                        .graphicsLayer { scaleX = pulse; scaleY = pulse }
                         .pointerInput(durationMs) {
                             // Rim seek system (from the reference video):
                             // the progress arc runs along the right rim
@@ -2591,30 +2590,55 @@ fun SpeakerConePlayerLayout(
                 ) {
                     val subwoofer = subwooferBitmap
                     if (subwoofer != null) {
+                        // Static base: rim, screws and outer edge are
+                        // bolted fixed and never scale.
                         Image(
                             bitmap = subwoofer,
                             contentDescription = null,
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize()
                         )
+                        // Moving cone: centre crop of the same image,
+                        // clipped inside the surround, pumping with the
+                        // bass while the rim stays paten.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize(0.87f)
+                                .graphicsLayer {
+                                    scaleX = conePulse
+                                    scaleY = conePulse
+                                }
+                                .clip(CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = subwoofer,
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.requiredSize(diameter)
+                            )
+                        }
+                        // Static seam ring where cone meets surround
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                color = Color.Black.copy(alpha = 0.35f),
+                                radius = size.minDimension / 2f * 0.87f,
+                                center = center,
+                                style = Stroke(width = 3f)
+                            )
+                        }
                     }
                     // Bass pressure sheen over the surround, no shadow
                     if (excursion > 0.03f) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val c = center
                             val r = size.minDimension / 2f
-                            // Surround + outer rim flex outward with the
-                            // excursion, so the speaker edge itself
-                            // visibly enlarges on bass hits.
+                            // Pressure sheen inside the surround only;
+                            // the rim edge itself stays fixed.
                             drawCircle(
-                                color = Color.White.copy(alpha = 0.16f * excursion),
-                                radius = r * (0.965f + 0.022f * excursion), center = c,
-                                style = Stroke(width = 2f + 7f * excursion)
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.12f * excursion),
-                                radius = r * (0.86f + 0.030f * excursion), center = c,
-                                style = Stroke(width = 3f + 10f * excursion)
+                                color = Color.White.copy(alpha = 0.10f * excursion),
+                                radius = r * (0.80f + 0.02f * excursion), center = c,
+                                style = Stroke(width = 3f + 8f * excursion)
                             )
                             drawCircle(
                                 color = Color.White.copy(alpha = 0.07f * excursion),
@@ -2630,7 +2654,7 @@ fun SpeakerConePlayerLayout(
                         modifier = Modifier
                             .fillMaxSize(0.328f)
                             .graphicsLayer {
-                                val capScale = 1f + 0.075f * excursion
+                                val capScale = 1f + 0.060f * excursion
                                 scaleX = capScale
                                 scaleY = capScale
                             }
