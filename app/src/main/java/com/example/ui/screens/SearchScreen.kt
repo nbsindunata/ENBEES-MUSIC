@@ -63,6 +63,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -172,12 +174,20 @@ fun SearchScreen(
         }
     }
     val onlineListState = rememberLazyListState()
+    val homeBarVisible by remember {
+        derivedStateOf {
+            onlineListState.firstVisibleItemIndex == 0 &&
+                onlineListState.firstVisibleItemScrollOffset < 60
+        }
+    }
     LaunchedEffect(searchExpanded) {
         runCatching { onlineListState.scrollToItem(0) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (showOnlineHome) {
+          AnimatedVisibility(visible = homeBarVisible) {
+           Column {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,6 +276,8 @@ fun SearchScreen(
                     }
                 }
             }
+           }
+          }
         } else {
             Row(
                 modifier = Modifier
