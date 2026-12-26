@@ -2109,49 +2109,53 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val prefs = preferences.value
                     val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
                     val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
-                    val res = onlineStreamRepository.searchPersonalizedDiscovery(
+                    // Online Home staged: cache/YouTube first paint,
+                    // other platforms merge in gradually. Spinner ends
+                    // at first emission, not after every platform.
+                    onlineStreamRepository.searchDiscoveryStreaming(
                         favoriteGenres = parseCsvList(prefs.favoriteGenresCsv),
                         favoriteArtists = parseCsvList(prefs.favoriteArtistsCsv),
                         dislikedIds = dislikedIds,
-                        dislikedIdentityKeys = dislikedKeys
-                    )
-                    res.onSuccess { bundle ->
-                        if (_onlineQuery.value.trim().isNotBlank()) return@onSuccess
-                        if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
-                            receivedAnyResult = true
-                            _rawOnlineTracks.value = bundle.tracks
-                            _onlinePlaylists.value = bundle.playlists
-                            _onlineError.value = null
-                            _isSearchingOnline.value = false
-                            viewModelScope.launch {
-                                // Warm exactly the featured five the home
-                                // carousel shows (same selection as UI),
-                                // plus the first quick picks behind them.
-                                val featured = bundle.tracks
-                                    .distinctBy { it.stableId }
-                                    .filter {
-                                        it.filePath.startsWith("http", ignoreCase = true) &&
-                                            !it.filePath.contains("waveform", ignoreCase = true)
+                        dislikedIdentityKeys = dislikedIdentityKeys
+                    ).collect { res ->
+                        res.onSuccess { bundle ->
+                            if (_onlineQuery.value.trim().isNotBlank()) return@onSuccess
+                            if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
+                                val firstPaint = !receivedAnyResult
+                                receivedAnyResult = true
+                                _rawOnlineTracks.value = bundle.tracks
+                                _onlinePlaylists.value = bundle.playlists
+                                _onlineError.value = null
+                                _isSearchingOnline.value = false
+                                if (firstPaint && !prewarmLaunched) {
+                                    prewarmLaunched = true
+                                    viewModelScope.launch {
+                                        val featured = bundle.tracks
+                                            .distinctBy { it.stableId }
+                                            .filter {
+                                                it.filePath.startsWith("http", ignoreCase = true) &&
+                                                    !it.filePath.contains("waveform", ignoreCase = true)
+                                            }
+                                            .ifEmpty { bundle.tracks }
+                                            .take(5)
+                                        val featuredIds = featured.map { it.stableId }.toSet()
+                                        val quickPicks = bundle.tracks
+                                            .distinctBy { it.stableId }
+                                            .filterNot { it.stableId in featuredIds }
+                                            .take(3)
+                                        onlineStreamRepository.prewarmFeaturedTracks(
+                                            featured + quickPicks,
+                                            maxCount = 8
+                                        )
                                     }
-                                    .ifEmpty { bundle.tracks }
-                                    .take(5)
-                                val featuredIds = featured.map { it.stableId }.toSet()
-                                val quickPicks = bundle.tracks
-                                    .distinctBy { it.stableId }
-                                    .filterNot { it.stableId in featuredIds }
-                                    .take(3)
-                                onlineStreamRepository.prewarmFeaturedTracks(
-                                    featured + quickPicks,
-                                    maxCount = 8
-                                )
+                                }
                             }
-                        } else {
-                            _rawOnlineTracks.value = emptyList()
-                            _onlinePlaylists.value = emptyList()
+                        }.onFailure { err ->
+                            if (!receivedAnyResult) {
+                                _onlineError.value = err.localizedMessage
+                                    ?: "Failed to load online music. Check your connection."
+                            }
                         }
-                    }.onFailure { err ->
-                        _onlineError.value = err.localizedMessage
-                            ?: "Failed to load online music. Check your connection."
                     }
                 } else {
                     onlineStreamRepository.searchUnifiedStreaming(query).collect { res ->

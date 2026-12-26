@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
@@ -1106,6 +1107,142 @@ class OnlineStreamRepository(
                 }
             }
             Result.success(resultBundle)
+        }
+    }
+
+    /**
+     * Online Home, YouTube-Music-first staged loading (user direction
+     * 2026-12-26, Vivi lesson): the home must look ready immediately,
+     * not spin while eight platforms race. Cached bundle emits first
+     * when present; then YouTube results emit as soon as they land;
+     * the other platforms join gradually afterwards and each arrival
+     * re-emits the merged bundle. Manual search stays all-platform
+     * (searchUnifiedStreaming). Artwork enrichment runs last so it
+     * never delays first paint.
+     */
+    fun searchDiscoveryStreaming(
+        favoriteGenres: List<String>,
+        favoriteArtists: List<String>,
+        dislikedIds: Set<String> = emptySet(),
+        dislikedIdentityKeys: Set<String> = emptySet()
+    ): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
+        val cleanArtists = favoriteArtists.map { it.trim() }
+            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+        val cleanGenres = favoriteGenres.map { it.trim() }
+            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+        val personalized = cleanArtists.isNotEmpty() || cleanGenres.isNotEmpty()
+        val queries = if (!personalized) listOf("") else buildList {
+            cleanArtists.take(3).forEach { add("$it top hits official audio") }
+            cleanGenres.take(3).forEach { add("$it trending hits official audio") }
+        }.distinct().take(4)
+        val cacheKey = if (personalized) {
+            "personalized|" + queries.joinToString("|").lowercase()
+        } else ""
+        val cached = searchCache[cacheKey]
+        if (cached != null &&
+            System.currentTimeMillis() - cached.timestampMs < 3 * 60_000L &&
+            cached.bundle.tracks.isNotEmpty()
+        ) {
+            send(Result.success(
+                filterOutDislikedBundle(cached.bundle, dislikedIds, dislikedIdentityKeys)
+            ))
+        }
+
+        val normArtists = cleanArtists.map { MetadataParser.normalize(it) }
+            .filter { it.isNotBlank() }.toSet()
+        val normGenres = cleanGenres.map { it.lowercase() }
+        fun present(bundles: List<OnlineSearchResultBundle>): OnlineSearchResultBundle {
+            val merged = buildMergedSearchBundle(bundles, "")
+            if (!personalized) return merged
+            val reranked = merged.tracks.sortedByDescending { track ->
+                val parsed = MetadataParser.parse(track)
+                val artistNorm = MetadataParser.normalize(parsed.trueArtist)
+                val lowerText = "${track.title} ${track.artist} ${track.album}".lowercase()
+                val artistMatch = if (artistNorm.isNotBlank() && artistNorm in normArtists) 3.0 else 0.0
+                val genreMatch = if (normGenres.any { g -> lowerText.contains(g) }) 1.4 else 0.0
+                artistMatch + genreMatch + computeHypeQualityScore(track)
+            }
+            return merged.copy(tracks = reranked)
+        }
+
+        val mutex = Mutex()
+        val collected = mutableListOf<OnlineSearchResultBundle>()
+        var lastEmitted: OnlineSearchResultBundle? = null
+        val ytGate = CompletableDeferred<Unit>()
+        suspend fun offer(bundle: OnlineSearchResultBundle?) {
+            if (bundle == null) return
+            val merged = mutex.withLock {
+                collected.add(bundle)
+                present(collected.toList()).also { lastEmitted = it }
+            }
+            if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) {
+                send(Result.success(
+                    filterOutDislikedBundle(merged, dislikedIds, dislikedIdentityKeys)
+                ))
+            }
+        }
+
+        val jobs = mutableListOf<kotlinx.coroutines.Job>()
+        // Stage 1: YouTube Music only — first paint.
+        queries.forEach { q ->
+            jobs += launch(Dispatchers.IO) {
+                val b = withTimeoutOrNull(7500L) {
+                    runCatching { fetchYouTube(q) }.getOrNull()
+                }
+                if (b != null && b.tracks.isNotEmpty() && !ytGate.isCompleted) {
+                    ytGate.complete(Unit)
+                }
+                offer(b)
+            }
+        }
+        // Gate opens on first YouTube bundle, or after 2.5s so a slow
+        // YouTube never blocks the rest forever.
+        launch(Dispatchers.IO) {
+            delay(2500L)
+            if (!ytGate.isCompleted) ytGate.complete(Unit)
+        }
+        // Stage 2: other platforms join gradually.
+        queries.forEach { q ->
+            val others: List<suspend () -> OnlineSearchResultBundle?> = buildList {
+                add { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } }
+                add { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } }
+                add { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
+                if (!personalized) {
+                    add { withTimeoutOrNull(3600L) { runCatching { fetchArchive(q) }.getOrNull() } }
+                    add { withTimeoutOrNull(3400L) { runCatching { fetchBandcamp(q) }.getOrNull() } }
+                    add { withTimeoutOrNull(3200L) { runCatching { fetchCcMixter(q) }.getOrNull() } }
+                    add { withTimeoutOrNull(3200L) { runCatching { fetchHearthis(q) }.getOrNull() } }
+                }
+            }
+            others.forEach { fetch ->
+                jobs += launch(Dispatchers.IO) {
+                    ytGate.await()
+                    offer(fetch())
+                }
+            }
+        }
+        jobs.joinAll()
+
+        val finalBundle = lastEmitted
+        if (finalBundle == null || finalBundle.tracks.isEmpty()) {
+            if (cached == null) {
+                send(Result.failure(IllegalStateException(
+                    "Tidak dapat terhubung ke layanan musik online. Periksa koneksi internet Anda."
+                )))
+            }
+            return@channelFlow
+        }
+        // Stage 3: official artwork enrichment, after the home is live.
+        val enriched = runCatching {
+            enrichDiscoveryArtwork(finalBundle, resortTrending = !personalized)
+        }.getOrDefault(finalBundle)
+        if (enriched.tracks.isNotEmpty()) {
+            searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), enriched)
+        }
+        if (enriched != finalBundle) {
+            send(Result.success(
+                filterOutDislikedBundle(enriched, dislikedIds, dislikedIdentityKeys)
+            ))
         }
     }
 

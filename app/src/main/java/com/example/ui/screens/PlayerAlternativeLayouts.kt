@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.audiofx.Visualizer
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -787,7 +786,7 @@ enum class LyricsStyle(private val baseSpec: LyricsStyleSpec) {
 }
 
 /**
- * Read-only FFT spectrum tap attached to Android's Visualizer session strictly when the Poster UI
+ * Read-only FFT spectrum tap fed by the in-pipeline PCM tap (no microphone permission), active strictly when the Poster UI
  * is in the foreground (or auto-sync explicitly needs audio energy). Never modifies audio samples,
  * keeping DSP bypass and Bit-Perfect USB output completely untouched.
  */
@@ -795,101 +794,55 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
     @Volatile var active: Boolean = false
     @Volatile var uiForeground: Boolean = false
     @Volatile var autoSyncActive: Boolean = false
-    @Volatile var audible: Boolean = false
 
     val observing: Boolean
         get() = (active && uiForeground) || autoSyncActive
 
-    private val lock = Any()
-    private var spectrum = FloatArray(binCount)
-    private var waveformData = FloatArray(0)
-    private var visualizer: Visualizer? = null
-    private var attachedSessionId: Int = -1
+    /** True only when the PCM tap is really hearing samples. */
+    val audible: Boolean
+        get() = observing && com.example.player.PcmTapBus.isHearing() &&
+            com.example.player.PcmTapBus.audible
 
     fun attachIfObserving(audioSessionId: Int) {
-        if (!observing || audioSessionId <= 0) {
-            release()
-            return
-        }
-        synchronized(lock) {
-            if (visualizer != null && attachedSessionId == audioSessionId) {
-                runCatching { visualizer?.enabled = true }
-                return
-            }
-            releaseLocked()
-            runCatching {
-                val viz = Visualizer(audioSessionId).apply {
-                    captureSize = Visualizer.getCaptureSizeRange()[1].coerceIn(256, 1024)
-                    setDataCaptureListener(
-                        object : Visualizer.OnDataCaptureListener {
-                            override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
-                                if (!observing || waveform == null || waveform.isEmpty()) return
-                                val out = FloatArray(waveform.size)
-                                var peak = 0f
-                                for (i in waveform.indices) {
-                                    val vNorm = ((waveform[i].toInt() and 0xFF) - 128) / 128f
-                                    out[i] = vNorm
-                                    val a = kotlin.math.abs(vNorm)
-                                    if (a > peak) peak = a
-                                }
-                                waveformData = out
-                                if (peak > 0.03f) audible = true
-                            }
-                            override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                                if (!observing || fft == null || fft.size < 4) return
-                                val out = FloatArray(binCount)
-                                val halfBins = (fft.size / 2).coerceAtLeast(1)
-                                for (i in 0 until binCount) {
-                                    val src = ((i + 1) * halfBins / (binCount + 1)).coerceIn(1, halfBins - 1)
-                                    val re = fft[src * 2].toFloat()
-                                    val im = fft[src * 2 + 1].toFloat()
-                                    val mag = sqrt(re * re + im * im) / 96f
-                                    out[i] = mag.coerceIn(0f, 1f)
-                                }
-                                spectrum = out
-                                audible = out.any { it > 0.03f }
-                            }
-                        },
-                        (Visualizer.getMaxCaptureRate() / 2).coerceAtLeast(10000),
-                        true,
-                        true
-                    )
-                    enabled = true
-                }
-                visualizer = viz
-                attachedSessionId = audioSessionId
-            }
-        }
+        // PCM tap inside our own pipeline: no Visualizer, no
+        // RECORD_AUDIO permission. Session id no longer needed.
+        com.example.player.PcmTapBus.enabled = observing
     }
 
     fun read(): FloatArray {
         if (!observing) return FloatArray(binCount)
-        return spectrum.copyOf()
+        return com.example.player.PcmTapBus.readSpectrum(binCount)
     }
 
-    /** Real PCM waveform of the mono mix (L+R summed by Android's
-     *  Visualizer; it cannot separate stereo channels). Empty when the
-     *  tap cannot hear (e.g. USB bit-perfect bypass). */
+    /** Real PCM waveform, mono mix. Empty when the tap cannot hear
+     *  (e.g. USB bit-perfect bypassing the default sink). */
     fun readWaveform(): FloatArray {
-        if (!observing) return FloatArray(0)
-        return waveformData.copyOf()
+        if (!observing || !com.example.player.PcmTapBus.isHearing()) return FloatArray(0)
+        return com.example.player.PcmTapBus.readWaveform()
+    }
+
+    fun readLeftWaveform(): FloatArray {
+        if (!observing || !com.example.player.PcmTapBus.isHearing()) return FloatArray(0)
+        return com.example.player.PcmTapBus.readLeftWaveform()
+    }
+
+    fun readRightWaveform(): FloatArray {
+        if (!observing || !com.example.player.PcmTapBus.isHearing()) return FloatArray(0)
+        return com.example.player.PcmTapBus.readRightWaveform()
     }
 
     fun readBass(): Float {
         if (!observing) return 0f
-        val snap = spectrum
+        val snap = read()
         var sum = 0f
         val end = minOf(4, snap.lastIndex)
         for (i in 0..end) sum += snap[i]
         return if (end >= 0) (sum / (end + 1)).coerceIn(0f, 1f) else 0f
     }
 
-    /**
-     * Energy across FFT bands 5..16 (~300 Hz–3.4 kHz vocal presence range).
-     */
     fun readVocalEnergy(): Float {
         if (!observing) return 0f
-        val snap = spectrum
+        val snap = read()
         if (snap.size <= 5) return 0f
         val end = minOf(16, snap.lastIndex)
         var sum = 0f
@@ -902,19 +855,7 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
     }
 
     fun release() {
-        synchronized(lock) { releaseLocked() }
-    }
-
-    private fun releaseLocked() {
-        runCatching {
-            visualizer?.enabled = false
-            visualizer?.release()
-        }
-        visualizer = null
-        attachedSessionId = -1
-        audible = false
-        spectrum = FloatArray(binCount)
-        waveformData = FloatArray(0)
+        com.example.player.PcmTapBus.enabled = false
     }
 }
 
@@ -2660,11 +2601,12 @@ fun SpeakerConePlayerLayout(
                             }
                             .clip(CircleShape)
                     )
-                    // Progress arc along the right rim semicircle with
-                    // a draggable dot (seek), like the reference.
+                    // Progress arc in the black groove between the bolted
+                    // frame (screws stay uncovered) and the rubber
+                    // surround, right semicircle, draggable dot.
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val c = center
-                        val arcR = size.minDimension / 2f * 0.935f
+                        val arcR = size.minDimension / 2f * 0.885f
                         val arcTopLeft = Offset(c.x - arcR, c.y - arcR)
                         val arcSize = Size(arcR * 2f, arcR * 2f)
                         drawArc(
@@ -2688,19 +2630,19 @@ fun SpeakerConePlayerLayout(
                         )
                         drawCircle(
                             color = Color.Black.copy(alpha = 0.55f),
-                            radius = if (rimSeeking) 10.dp.toPx() else 7.5.dp.toPx(),
+                            radius = if (rimSeeking) 9.dp.toPx() else 6.5.dp.toPx(),
                             center = dotCenter
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = if (rimSeeking) 8.5.dp.toPx() else 6.dp.toPx(),
+                            radius = if (rimSeeking) 7.5.dp.toPx() else 5.dp.toPx(),
                             center = dotCenter
                         )
                     }
                     if (rimSeeking) {
                         val dotAng = (-90f + 180f *
                             seekSliderValue.coerceIn(0f, 1f)) * (PI / 180.0)
-                        val arcRDp = diameter / 2f * 0.935f
+                        val arcRDp = diameter / 2f * 0.885f
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -3315,8 +3257,9 @@ fun GununganPlayerLayout(
                         modifier = Modifier
                             .requiredSize(kelirD * 1.14f)
                             .graphicsLayer {
+                                // Halo stays planted; only the kayon
+                                // sways, the kelir circle never moves.
                                 alpha = 0.30f + 0.18f * glowPulse
-                                translationX = -swayDeg * 2.4f
                             }
                             .clip(CircleShape)
                             .blur(72.dp)
@@ -3333,14 +3276,9 @@ fun GununganPlayerLayout(
                             bitmap = kelir,
                             contentDescription = null,
                             contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .requiredSize(kelirD)
-                                .graphicsLayer {
-                                    translationX = -swayDeg * 1.6f
-                                    val breathe = 1f + 0.008f * glowPulse
-                                    scaleX = breathe
-                                    scaleY = breathe
-                                }
+                            // Kelir circle is the fixed stage frame:
+                            // no sway, no breathing scale (user request).
+                            modifier = Modifier.requiredSize(kelirD)
                         )
                     }
                     // Ground shadow stays planted while the kayon waves
@@ -3531,15 +3469,15 @@ fun OscilloscopePlayerLayout(
 ) {
     val beatTime = rememberBeatTime(playbackState.isPlaying, playbackState.isBuffering)
     val amplitude = if (playbackState.isPlaying && !playbackState.isBuffering) 1f else 0.14f
-    // Real waveform from the same read-only tap as Poster/Woofer.
-    // Android's Visualizer delivers the mono mix (L+R summed), so the
-    // trace is the true combined waveform — a stereo track's channels
-    // cannot be separated here. When the tap hears nothing (USB
+    // Real stereo waveform from the in-pipeline PCM tap (same tap as
+    // Poster/Woofer, no microphone permission): gold = left channel,
+    // green = right channel. When the tap hears nothing (USB
     // bit-perfect), a simulated trace keeps the lab alive, labelled SIM.
     val scopeSessionId by AudioEngineBridge.audioSessionId.collectAsState()
     val scopeTap = remember { PosterSpectrumTap(binCount = 24) }
     val scopeBitPerfect = LocalPlayerBitPerfectActive.current
     var liveWave by remember { mutableStateOf(FloatArray(0)) }
+    var liveWaveR by remember { mutableStateOf(FloatArray(0)) }
     LaunchedEffect(
         playbackState.isPlaying, playbackState.isBuffering,
         scopeSessionId, scopeBitPerfect
@@ -3551,7 +3489,8 @@ fun OscilloscopePlayerLayout(
         else scopeTap.release()
         while (true) {
             androidx.compose.runtime.withFrameNanos {
-                liveWave = scopeTap.readWaveform()
+                liveWave = scopeTap.readLeftWaveform()
+                liveWaveR = scopeTap.readRightWaveform()
             }
         }
     }
@@ -3613,7 +3552,7 @@ fun OscilloscopePlayerLayout(
                             Text(
                                 when {
                                     !playbackState.isPlaying -> "HOLD"
-                                    traceIsLive -> "LIVE • MONO MIX"
+                                    traceIsLive -> "LIVE • STEREO L/R"
                                     else -> "SIM"
                                 },
                                 fontSize = 9.sp, fontFamily = FontFamily.Monospace,
@@ -3686,6 +3625,28 @@ fun OscilloscopePlayerLayout(
                                     else path.lineTo(x, y)
                                 }
                                 return path
+                            }
+                            // Right channel (green) under left (gold)
+                            if (liveWaveR.size > 16) {
+                                val pathR = Path()
+                                val nR = liveWaveR.size
+                                var smoothR = 0f
+                                for (i in 0..220) {
+                                    val fx = i / 220f
+                                    val idx = (fx * (nR - 1)).toInt()
+                                        .coerceIn(0, nR - 1)
+                                    smoothR += (liveWaveR[idx] - smoothR) * 0.55f
+                                    val x = fx * size.width
+                                    val y = size.height / 2f -
+                                        smoothR * gain * size.height * 0.42f
+                                    if (i == 0) pathR.moveTo(x, y)
+                                    else pathR.lineTo(x, y)
+                                }
+                                drawPath(
+                                    pathR,
+                                    Color(0xFF4ADE80).copy(alpha = 0.55f),
+                                    style = Stroke(2f, cap = StrokeCap.Round)
+                                )
                             }
                             drawPath(
                                 wavePath(0f),
