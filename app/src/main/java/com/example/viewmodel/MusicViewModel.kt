@@ -1290,11 +1290,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     onlineStreamRepository.smartShuffleAiService.currentSessionGenreBadge()
                         ?.takeIf { it.isNotBlank() }
                         ?.let { _activeRadioGenreLabel.value = it }
-                    smartShuffleTrackLabels[readyTrack.stableId] = buildSmartShuffleDisplayLabel(
-                        track = readyTrack,
-                        detectedLanguage = sel.detectedLanguage,
-                        detectedGenre = sel.detectedGenre
-                    )
+                    smartShuffleTrackLabels[readyTrack.stableId] = if (officialRadioOnly) {
+                        "Radio YT Music"
+                    } else {
+                        buildSmartShuffleDisplayLabel(
+                            track = readyTrack,
+                            detectedLanguage = sel.detectedLanguage,
+                            detectedGenre = sel.detectedGenre
+                        )
+                    }
                     withContext(Dispatchers.Main) {
                         val anchorStillMatches = smartShuffleAnchorTrack?.stableId
                             ?.let { it == anchor.stableId } ?: true

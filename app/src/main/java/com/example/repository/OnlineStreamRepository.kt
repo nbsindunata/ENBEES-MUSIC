@@ -2251,7 +2251,7 @@ class OnlineStreamRepository(
                                 cand,
                                 expectedBaseLang.displayName,
                                 genreEraProfile.genreLabel,
-                                maxPerArtist = 2
+                                maxPerArtist = if (bypassGenreFilter) 99 else 2
                             )
                         ) {
                             if (emitCandidate(
