@@ -1152,7 +1152,21 @@ class OnlineStreamRepository(
             .filter { it.isNotBlank() }.toSet()
         val normGenres = cleanGenres.map { it.lowercase() }
         fun present(bundles: List<OnlineSearchResultBundle>): OnlineSearchResultBundle {
-            val merged = buildMergedSearchBundle(bundles, "")
+            val rawMerged = buildMergedSearchBundle(bundles, "")
+            // Home shows original songs only: no covers, live,
+            // remix, karaoke, compilations or junk uploads.
+            val junkMarkers = listOf(
+                "cover", "live", "remix", "karaoke", "instrumental",
+                "acoustic version", "sped up", "slowed", "nightcore",
+                "compilation", "full album", "nonstop", "1 hour",
+                "top hits", "best songs", "playlist", "lyrics video",
+                "status wa", "story wa"
+            )
+            val merged = rawMerged.copy(tracks = rawMerged.tracks.filter { track ->
+                val text = "${track.title} ${track.artist}".lowercase()
+                junkMarkers.none { text.contains(it) } &&
+                    (track.durationMs == 0L || track.durationMs in 60_000L..600_000L)
+            })
             if (!personalized) return merged
             val reranked = merged.tracks.sortedByDescending { track ->
                 val parsed = MetadataParser.parse(track)

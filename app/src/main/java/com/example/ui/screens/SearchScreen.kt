@@ -815,7 +815,8 @@ fun SearchScreen(
                                 downloadProgress = downloadingTrackProgress[track.stableId],
                                 isDownloaded = track.stableId in downloadedTrackIds,
                                 onDownloadClick = { onDownloadTrack(track) },
-                                onNotInterested = { onNotInterestedTrack(track) }
+                                onNotInterested = { onNotInterestedTrack(track) },
+                                showPlatformBadge = !showOnlineHome
                             )
                         }
                     }
@@ -1105,14 +1106,6 @@ private fun OnlinePlaylistSuggestionCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                PlatformAppIconBadge(
-                    platform = playlist.platform,
-                    size = 24.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(7.dp)
-                )
-
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1220,10 +1213,6 @@ private fun OnlinePlaylistBottomSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    PlatformAppIconBadge(
-                        platform = playlist.platform,
-                        size = 20.dp
-                    )
                     Text(
                         text = playlist.creator,
                         style = MaterialTheme.typography.bodySmall,

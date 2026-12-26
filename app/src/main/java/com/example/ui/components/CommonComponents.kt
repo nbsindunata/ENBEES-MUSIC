@@ -461,7 +461,8 @@ fun TrackRowItem(
     downloadProgress: Int? = null,
     isDownloaded: Boolean = false,
     onDownloadClick: (() -> Unit)? = null,
-    onNotInterested: (() -> Unit)? = null
+    onNotInterested: (() -> Unit)? = null,
+    showPlatformBadge: Boolean = true
 ) {
     val accents = LocalEnbeesAccents.current
     val material = materialForTheme(LocalAppThemeOption.current)
@@ -548,7 +549,7 @@ fun TrackRowItem(
                         )
                     }
                 }
-                if (onlinePlatform != null && !isResolvingStream) {
+                if (showPlatformBadge && onlinePlatform != null && !isResolvingStream) {
                     PlatformAppIconBadge(
                         platform = onlinePlatform,
                         size = 20.dp,
