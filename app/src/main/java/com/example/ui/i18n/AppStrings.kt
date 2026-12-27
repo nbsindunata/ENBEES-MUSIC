@@ -396,9 +396,9 @@ fun themeDisplayInfo(
             subtitle = if (isEn) "Pure black, white text & one amber accent" else "Hitam pekat, teks putih & satu aksen amber",
             isDarkLabel = darkTag
         )
-        com.example.ui.theme.AppThemeOption.PASTEL_SAGE -> ThemeDisplayInfo(
-            title = "Pastel Sage",
-            subtitle = if (isEn) "Soft cream-sage with gentle arches" else "Krem-sage lembut dengan lengkung halus",
+        com.example.ui.theme.AppThemeOption.TOKYO_SIGNAL -> ThemeDisplayInfo(
+            title = "Tokyo Signal",
+            subtitle = if (isEn) "Japanese editorial: cream paper, black ink, signal green & mono labels" else "Editorial jejepangan: kertas krem, tinta hitam, hijau signal & label mono",
             isDarkLabel = lightTag
         )
         com.example.ui.theme.AppThemeOption.BIRU_ABU_LEMBUT -> ThemeDisplayInfo(

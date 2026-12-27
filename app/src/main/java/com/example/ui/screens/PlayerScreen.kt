@@ -619,6 +619,33 @@ fun PlayerScreen(
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true }
                     )
+                    PlayerLayoutStyle.RODA_KLASIK -> RodaKlasikPlayerLayout(
+                        track = track,
+                        playbackState = playbackState,
+                        isOnlineTrack = isOnlineTrack,
+                        parsedSynced = parsedSynced,
+                        positionMs = effectivePositionMs,
+                        durationMs = duration,
+                        seekSliderValue = seekSliderValue,
+                        audioSpecLine = audioSpecLine,
+                        palette = palette,
+                        audioOutputState = audioOutputState,
+                        fallbackLyricHint = strings.lyricsEmptyTitle,
+                        onClose = onClose,
+                        onOpenLyrics = { showLyricsMode = true },
+                        onOpenPipeline = openPipelineHandler,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleFavorite = { onToggleFavorite(track) },
+                        onTopActionClick = topAction,
+                        onSeekDrag = seekDragHandler,
+                        onSeekFinish = seekFinishHandler,
+                        onVolumeChange = onSetMediaVolumeFraction,
+                        onOpenOutputOptions = { showOutputOptionsSheet = true },
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenLayoutPicker = { showLayoutPickerSheet = true }
+                    )
                     PlayerLayoutStyle.FULL_POSTER -> FullPosterPlayerLayout(
                         track = track,
                         playbackState = playbackState,

@@ -51,8 +51,8 @@ import com.example.ui.theme.LocalEnbeesAccents
 import java.util.Locale
 
 /**
- * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 10
- * Enbees Music player layouts (Signature, Turntable, Cassette, Radio, MiniDisc, Poster, Woofer, Reel, Gunungan, Oscilloscope).
+ * Visual Layout Picker sheet displaying crisp miniature artwork previews of all 11
+ * Enbees Music player layouts (Signature, Turntable, Cassette, Radio, MiniDisc, Poster, Woofer, Reel, Gunungan, Oscilloscope, Roda Klasik).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -365,6 +365,24 @@ fun PlayerLayoutMiniPreview(
                 drawPath(wave, Color(0xFFFFD98A), style = Stroke(3f, cap = StrokeCap.Round))
                 drawLine(accentSoft, Offset(w * 0.16f, h * 0.76f), Offset(w * 0.62f, h * 0.76f), strokeWidth = 5f, cap = StrokeCap.Round)
                 drawCircle(accentSoft, radius = 9f, center = Offset(w * 0.50f, h * 0.90f))
+            }
+
+            PlayerLayoutStyle.RODA_KLASIK -> {
+                // White classic body, small screen, click wheel below.
+                drawRoundRect(Color(0xFFF7F7F4), Offset(w * 0.10f, h * 0.10f), Size(w * 0.80f, h * 0.84f), CornerRadius(18f, 18f))
+                drawRoundRect(Color(0xFFEFF2EC), Offset(w * 0.18f, h * 0.16f), Size(w * 0.64f, h * 0.30f), CornerRadius(8f, 8f))
+                drawRoundRect(accent.copy(alpha = 0.85f), Offset(w * 0.22f, h * 0.20f), Size(w * 0.20f, w * 0.20f), CornerRadius(5f, 5f))
+                drawLine(Color(0xFF6E6E66), Offset(w * 0.47f, h * 0.24f), Offset(w * 0.76f, h * 0.24f), strokeWidth = 4f, cap = StrokeCap.Round)
+                drawLine(Color(0xFFB9B9B0), Offset(w * 0.47f, h * 0.30f), Offset(w * 0.68f, h * 0.30f), strokeWidth = 3f, cap = StrokeCap.Round)
+                val wheelCenter = Offset(w * 0.50f, h * 0.71f)
+                drawCircle(Color(0xFFE3E3DD), radius = w * 0.27f, center = wheelCenter)
+                drawCircle(Color(0xFFC9C9C0), radius = w * 0.27f, center = wheelCenter, style = Stroke(2f))
+                drawCircle(Color.White, radius = w * 0.115f, center = wheelCenter)
+                drawCircle(Color(0xFFC9C9C0), radius = w * 0.115f, center = wheelCenter, style = Stroke(1.6f))
+                drawCircle(Color(0xFF6E6E66), radius = 3.5f, center = Offset(w * 0.50f, h * 0.51f))
+                drawCircle(Color(0xFF6E6E66), radius = 3.5f, center = Offset(w * 0.28f, h * 0.71f))
+                drawCircle(Color(0xFF6E6E66), radius = 3.5f, center = Offset(w * 0.72f, h * 0.71f))
+                drawCircle(accentSoft, radius = 4.5f, center = wheelCenter)
             }
 
             PlayerLayoutStyle.FULL_POSTER -> {

@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,9 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -26,11 +29,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The visual character of a theme beyond its palette: one backdrop motif per theme. */
 enum class ThemePersonality {
@@ -42,7 +52,7 @@ enum class ThemePersonality {
     WALKMAN_STRIPES,
     CLEAN_MINIMAL,
     OLED_MINIMAL,
-    PASTEL_ARCHES,
+    SIGNAL_GRID,
     CALM_LINES,
     MONO_BARS,
     NIGHT_ROAD,
@@ -110,11 +120,11 @@ enum class AppThemeOption(
         previewPrimary = Color(0xFFF5B544),
         previewSecondary = Color(0xFFFFFFFF)
     ),
-    PASTEL_SAGE(
+    TOKYO_SIGNAL(
         isDark = false,
-        previewBg = Color(0xFFF2F5EC),
-        previewPrimary = Color(0xFF7A9B76),
-        previewSecondary = Color(0xFFD9A7B0)
+        previewBg = Color(0xFFF4F1E6),
+        previewPrimary = Color(0xFF0E6B4F),
+        previewSecondary = Color(0xFF171713)
     ),
     BIRU_ABU_LEMBUT(
         isDark = false,
@@ -193,7 +203,7 @@ enum class AppThemeOption(
             KASET_WALKMAN -> ThemePersonality.WALKMAN_STRIPES
             PUTIH_BERSIH -> ThemePersonality.CLEAN_MINIMAL
             HITAM_OLED -> ThemePersonality.OLED_MINIMAL
-            PASTEL_SAGE -> ThemePersonality.PASTEL_ARCHES
+            TOKYO_SIGNAL -> ThemePersonality.SIGNAL_GRID
             BIRU_ABU_LEMBUT -> ThemePersonality.CALM_LINES
             MONOKROM -> ThemePersonality.MONO_BARS
             NIGHT_DRIVE -> ThemePersonality.NIGHT_ROAD
@@ -207,6 +217,34 @@ enum class AppThemeOption(
             TOKO_VINYL -> ThemePersonality.VINYL_SHELVES
         }
 
+    /**
+     * Blurred mood artwork for the backdrop (assets/theme_bg/*.b64, base64
+     * JPEG like the other layout assets so it ships through the text-only
+     * push path). Signature/Royal keep their plain gradient identity.
+     */
+    val backgroundAsset: String?
+        get() = when (this) {
+            ENBEES_SIGNATURE, ROYAL_MANUSCRIPT -> null
+            CYBERPUNK_NEON -> "theme_bg/cyberpunk_neon.b64"
+            PREAMP_RACK -> "theme_bg/preamp_rack.b64"
+            SYNTHWAVE -> "theme_bg/synthwave.b64"
+            KASET_WALKMAN -> "theme_bg/kaset_walkman.b64"
+            PUTIH_BERSIH -> "theme_bg/putih_bersih.b64"
+            HITAM_OLED -> "theme_bg/hitam_oled.b64"
+            TOKYO_SIGNAL -> "theme_bg/tokyo_signal.b64"
+            BIRU_ABU_LEMBUT -> "theme_bg/biru_abu_lembut.b64"
+            MONOKROM -> "theme_bg/monokrom.b64"
+            NIGHT_DRIVE -> "theme_bg/night_drive.b64"
+            SENJA_GURUN -> "theme_bg/senja_gurun.b64"
+            SAKURA_KYOTO -> "theme_bg/sakura_kyoto.b64"
+            DEEP_SPACE -> "theme_bg/deep_space.b64"
+            TAMAN_BOTANI -> "theme_bg/taman_botani.b64"
+            CHRONOGRAPH -> "theme_bg/chronograph.b64"
+            LACQUER_GIOK -> "theme_bg/lacquer_giok.b64"
+            KEDAI_KOPI -> "theme_bg/kedai_kopi.b64"
+            TOKO_VINYL -> "theme_bg/toko_vinyl.b64"
+        }
+
     fun toggledCounterpart(): AppThemeOption = when (this) {
         ENBEES_SIGNATURE -> ROYAL_MANUSCRIPT
         ROYAL_MANUSCRIPT -> ENBEES_SIGNATURE
@@ -218,8 +256,8 @@ enum class AppThemeOption(
         SAKURA_KYOTO -> SYNTHWAVE
         HITAM_OLED -> MONOKROM
         MONOKROM -> HITAM_OLED
-        PASTEL_SAGE -> LACQUER_GIOK
-        LACQUER_GIOK -> PASTEL_SAGE
+        TOKYO_SIGNAL -> LACQUER_GIOK
+        LACQUER_GIOK -> TOKYO_SIGNAL
         BIRU_ABU_LEMBUT -> NIGHT_DRIVE
         NIGHT_DRIVE -> BIRU_ABU_LEMBUT
         SENJA_GURUN -> KEDAI_KOPI
@@ -242,7 +280,8 @@ enum class AppThemeOption(
             "MIDNIGHT_SAPPHIRE" to DEEP_SPACE,
             "CRIMSON_ONYX" to CYBERPUNK_NEON,
             "CHRONOGRAPH_OLIVE" to CHRONOGRAPH,
-            "PEARL_SAGE" to PASTEL_SAGE,
+            "PEARL_SAGE" to TOKYO_SIGNAL,
+            "PASTEL_SAGE" to TOKYO_SIGNAL,
             "IMPERIAL_JADE" to LACQUER_GIOK,
             "OBSIDIAN_GOLD" to HITAM_OLED,
             "AMETHYST_NOIR" to CYBERPUNK_NEON,
@@ -455,23 +494,26 @@ private val HitamOledSpec = makeSpec(
     Color(0xFFF5B544)
 )
 
-private val PastelSageSpec = makeSpec(
+private val TokyoSignalSpec = makeSpec(
+    // Japanese editorial-technical: cream paper, black ink, signal green,
+    // mono labels (label styles are already mono) and near-square corners.
     dark = false,
-    Color(0xFF4E7A52),
+    Color(0xFF0E6B4F),
     Color(0xFFFFFFFF),
-    Color(0xFFDCE9D8),
-    Color(0xFF21391F),
-    Color(0xFFB0768A),
-    Color(0xFF8FAE8B),
-    Color(0xFFF2F5EC),
-    Color(0xFFFAFCF6),
-    Color(0xFFE6EDDC),
-    Color(0xFF26301F),
-    Color(0xFF5A6B52),
-    Color(0xFFBFCDB4),
-    Color(0xFFF7FAF1),
-    Color(0xFFE4EDD8),
-    Color(0xFF7A9B76)
+    Color(0xFFDCE8DD),
+    Color(0xFF0B3D2D),
+    Color(0xFF171713),
+    Color(0xFF2B9EB7),
+    Color(0xFFF4F1E6),
+    Color(0xFFFBF8EF),
+    Color(0xFFE9E4D4),
+    Color(0xFF171713),
+    Color(0xFF5A574C),
+    Color(0xFFB9B2A0),
+    Color(0xFFF7F3E8),
+    Color(0xFFEDE7D6),
+    Color(0xFF0E6B4F)
+)
 )
 
 private val BiruAbuLembutSpec = makeSpec(
@@ -785,7 +827,7 @@ private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
     AppThemeOption.KASET_WALKMAN -> KasetWalkmanSpec
     AppThemeOption.PUTIH_BERSIH -> PutihBersihSpec
     AppThemeOption.HITAM_OLED -> HitamOledSpec
-    AppThemeOption.PASTEL_SAGE -> PastelSageSpec
+    AppThemeOption.TOKYO_SIGNAL -> TokyoSignalSpec
     AppThemeOption.BIRU_ABU_LEMBUT -> BiruAbuLembutSpec
     AppThemeOption.MONOKROM -> MonokromSpec
     AppThemeOption.NIGHT_DRIVE -> NightDriveSpec
@@ -834,9 +876,23 @@ val LocalAppThemeOption = staticCompositionLocalOf {
 fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
     val accents = LocalEnbeesAccents.current
     val themeOption = LocalAppThemeOption.current
+    val context = LocalContext.current
     val isDark = accents.bgGradientBottom.luminance() < 0.45f
-    val topGlowAlpha = if (isDark) 0.11f else 0.13f
-    val bottomGlowAlpha = if (isDark) 0.05f else 0.06f
+    // Mood artwork instead of thin vector ornaments (user direction
+    // 2026-12-27): the mockup-derived images are pre-blurred, so what
+    // shows is each theme's atmosphere and colour field, never fake UI.
+    // Decoded off the main thread; the gradient paints first meanwhile.
+    val backdropBitmap by produceState<ImageBitmap?>(null, themeOption) {
+        value = themeOption.backgroundAsset?.let { asset ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val b64 = context.assets.open(asset).bufferedReader().use { it.readText() }
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
     drawWithCache {
         val linear = Brush.linearGradient(
             colorStops = arrayOf(
@@ -847,41 +903,47 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
             start = Offset(0f, 0f),
             end = Offset(size.width * 0.25f, size.height)
         )
+        // Readability scrim over the artwork: stronger at the bottom
+        // where lists and the nav bar sit.
+        val scrim = Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to accents.bgGradientTop.copy(alpha = if (isDark) 0.34f else 0.42f),
+                0.55f to accents.bgGradientMid.copy(alpha = if (isDark) 0.48f else 0.56f),
+                1.0f to accents.bgGradientBottom.copy(alpha = if (isDark) 0.66f else 0.72f)
+            )
+        )
         val topAmbient = Brush.radialGradient(
             colors = listOf(
-                accents.bgAmbientGlow.copy(alpha = topGlowAlpha),
-                accents.bgAmbientGlow.copy(alpha = topGlowAlpha * 0.25f),
+                accents.bgAmbientGlow.copy(alpha = if (isDark) 0.11f else 0.13f),
                 Color.Transparent
             ),
             center = Offset(size.width * 0.85f, size.height * 0.06f),
             radius = size.maxDimension * 0.62f
         )
-        val lowerAmbient = Brush.radialGradient(
-            colors = listOf(
-                accents.bgAmbientGlow.copy(alpha = bottomGlowAlpha),
-                Color.Transparent
-            ),
-            center = Offset(size.width * 0.12f, size.height * 0.88f),
-            radius = size.maxDimension * 0.50f
-        )
         onDrawBehind {
             drawRect(brush = linear)
+            val bitmap = backdropBitmap
+            if (bitmap != null && size.width > 0f && size.height > 0f) {
+                // Centre-crop fill.
+                val scale = maxOf(size.width / bitmap.width, size.height / bitmap.height)
+                val dstW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                val dstH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                drawImage(
+                    image = bitmap,
+                    dstOffset = IntOffset(
+                        ((size.width - dstW) / 2f).toInt(),
+                        ((size.height - dstH) / 2f).toInt()
+                    ),
+                    dstSize = IntSize(dstW, dstH)
+                )
+                drawRect(brush = scrim)
+            }
             drawRect(brush = topAmbient)
-            drawRect(brush = lowerAmbient)
-            drawThemeOrnament(
-                personality = themeOption.personality,
-                color = accents.goldAccent,
-                alpha = if (isDark) 0.24f else 0.30f
-            )
         }
     }
 }
 
 
-/**
- * Backdrop motif per theme: exactly one personality per theme, drawn only
- * behind content at low alpha. Cards stay clean (see enbeesCardTexture).
- */
 private fun DrawScope.drawOrnamentDiamond(center: Offset, radius: Float, color: Color, filled: Boolean = false) {
     val path = androidx.compose.ui.graphics.Path().apply {
         moveTo(center.x, center.y - radius)
@@ -893,337 +955,9 @@ private fun DrawScope.drawOrnamentDiamond(center: Offset, radius: Float, color: 
     if (filled) drawPath(path, color) else drawPath(path, color, style = Stroke(width = 1.4f))
 }
 
-private fun DrawScope.drawThemeOrnament(
-    personality: ThemePersonality,
-    color: Color,
-    alpha: Float
-) {
-    val w = size.width
-    val h = size.height
-    val minDim = size.minDimension
-    val line = color.copy(alpha = alpha)
-    val faint = color.copy(alpha = alpha * 0.55f)
-    when (personality) {
-        ThemePersonality.SIGNATURE_RINGS -> {
-            val center = Offset(w * 0.92f, h * 0.05f)
-            listOf(0.30f, 0.44f, 0.58f, 0.72f).forEachIndexed { index, fraction ->
-                drawCircle(if (index % 2 == 0) line else faint, minDim * fraction, center, style = Stroke(width = 1.4f))
-            }
-            drawCircle(line, minDim * 0.035f, center)
-            val lower = Offset(w * 0.02f, h * 0.96f)
-            listOf(0.16f, 0.26f, 0.36f).forEach { fraction ->
-                drawCircle(faint, minDim * fraction, lower, style = Stroke(width = 1.2f))
-            }
-            repeat(18) { index ->
-                val angle = Math.toRadians(105.0 + index * 7.0)
-                val r = minDim * 0.65f
-                drawCircle(line, 2.2f, Offset(center.x + (r * kotlin.math.cos(angle)).toFloat(), center.y + (r * kotlin.math.sin(angle)).toFloat()))
-            }
-        }
-        ThemePersonality.ROYAL_FRAME -> {
-            val outer = 14.dp.toPx()
-            val inner = 21.dp.toPx()
-            drawRect(line, Offset(outer, outer), Size(w - outer * 2, h - outer * 2), style = Stroke(width = 1.6f))
-            drawRect(faint, Offset(inner, inner), Size(w - inner * 2, h - inner * 2), style = Stroke(width = 1f))
-            val corner = 34.dp.toPx()
-            listOf(
-                Offset(outer, outer) to Offset(1f, 1f),
-                Offset(w - outer, outer) to Offset(-1f, 1f),
-                Offset(outer, h - outer) to Offset(1f, -1f),
-                Offset(w - outer, h - outer) to Offset(-1f, -1f)
-            ).forEach { (origin, dir) ->
-                drawLine(line, origin, Offset(origin.x + corner * dir.x, origin.y), strokeWidth = 3f)
-                drawLine(line, origin, Offset(origin.x, origin.y + corner * dir.y), strokeWidth = 3f)
-                drawCircle(line, 3.2f, Offset(origin.x + 10.dp.toPx() * dir.x, origin.y + 10.dp.toPx() * dir.y))
-            }
-            var latticeY = outer + 56.dp.toPx()
-            while (latticeY < h - outer - 40.dp.toPx()) {
-                drawOrnamentDiamond(Offset(outer, latticeY), 5.dp.toPx(), line)
-                drawOrnamentDiamond(Offset(w - outer, latticeY), 5.dp.toPx(), line)
-                latticeY += 64.dp.toPx()
-            }
-            listOf(outer, h - outer).forEach { cy ->
-                drawCircle(line, 11.dp.toPx(), Offset(w / 2f, cy), style = Stroke(width = 1.6f))
-                drawOrnamentDiamond(Offset(w / 2f, cy), 6.dp.toPx(), line, filled = true)
-            }
-        }
-        ThemePersonality.CYBERPUNK_GRID -> {
-            // Perspective grid floor + scanlines + cut-corner ticks.
-            val horizonY = h * 0.72f
-            repeat(9) { index ->
-                val x = w * index / 8f
-                drawLine(faint, Offset(w / 2f + (x - w / 2f) * 0.25f, horizonY), Offset(x, h), strokeWidth = 1.2f)
-            }
-            repeat(5) { index ->
-                val y = horizonY + (h - horizonY) * index * index / 16f
-                drawLine(if (index % 2 == 0) line else faint, Offset(0f, y), Offset(w, y), strokeWidth = 1.2f)
-            }
-            repeat(6) { index ->
-                val y = h * (0.06f + index * 0.035f)
-                drawLine(faint, Offset(w * 0.55f, y), Offset(w * 0.98f, y), strokeWidth = 2f)
-            }
-            drawLine(line, Offset(0f, h * 0.18f), Offset(w * 0.30f, h * 0.18f), strokeWidth = 3f)
-            drawLine(line, Offset(w * 0.30f, h * 0.18f), Offset(w * 0.38f, h * 0.24f), strokeWidth = 3f)
-        }
-        ThemePersonality.PREAMP_PANEL -> {
-            // Rack panel: corner screws, VU-meter arc, vent slots.
-            listOf(Offset(18.dp.toPx(), 18.dp.toPx()), Offset(w - 18.dp.toPx(), 18.dp.toPx()),
-                Offset(18.dp.toPx(), h - 18.dp.toPx()), Offset(w - 18.dp.toPx(), h - 18.dp.toPx())).forEach { screw ->
-                drawCircle(line, 5.dp.toPx(), screw, style = Stroke(width = 1.6f))
-                drawLine(line, Offset(screw.x - 3.dp.toPx(), screw.y), Offset(screw.x + 3.dp.toPx(), screw.y), strokeWidth = 1.6f)
-            }
-            val vuCenter = Offset(w * 0.82f, h * 0.16f)
-            val vuR = minDim * 0.20f
-            drawArc(line, 180f, 180f, false, Offset(vuCenter.x - vuR, vuCenter.y - vuR), Size(vuR * 2, vuR * 2), style = Stroke(width = 1.6f))
-            repeat(7) { index ->
-                val angle = Math.toRadians(180.0 + index * 30.0)
-                drawLine(faint,
-                    Offset(vuCenter.x + (vuR * 0.82f * kotlin.math.cos(angle)).toFloat(), vuCenter.y + (vuR * 0.82f * kotlin.math.sin(angle)).toFloat()),
-                    Offset(vuCenter.x + (vuR * kotlin.math.cos(angle)).toFloat(), vuCenter.y + (vuR * kotlin.math.sin(angle)).toFloat()),
-                    strokeWidth = 1.4f)
-            }
-            drawLine(line, vuCenter, Offset(vuCenter.x + vuR * 0.55f, vuCenter.y - vuR * 0.65f), strokeWidth = 2.2f)
-            repeat(6) { index ->
-                val y = h * (0.80f + index * 0.028f)
-                drawLine(faint, Offset(w * 0.06f, y), Offset(w * 0.42f, y), strokeWidth = 3f)
-            }
-        }
-        ThemePersonality.SYNTHWAVE_SUN -> {
-            // Striped retro sun over a horizon grid.
-            val sunCenter = Offset(w * 0.78f, h * 0.20f)
-            val sunR = minDim * 0.26f
-            drawCircle(line, sunR, sunCenter, style = Stroke(width = 1.8f))
-            repeat(5) { index ->
-                val y = sunCenter.y + sunR * (0.15f + index * 0.20f)
-                val half = kotlin.math.sqrt((sunR * sunR - (y - sunCenter.y) * (y - sunCenter.y)).coerceAtLeast(0f))
-                drawLine(line, Offset(sunCenter.x - half, y), Offset(sunCenter.x + half, y), strokeWidth = 2.4f)
-            }
-            val horizonY = h * 0.84f
-            drawLine(line, Offset(0f, horizonY), Offset(w, horizonY), strokeWidth = 1.6f)
-            repeat(7) { index ->
-                val x = w * index / 6f
-                drawLine(faint, Offset(w / 2f + (x - w / 2f) * 0.3f, horizonY), Offset(x, h), strokeWidth = 1.1f)
-            }
-        }
-        ThemePersonality.WALKMAN_STRIPES -> {
-            // Cassette label stripes + two reel circles.
-            repeat(3) { index ->
-                val y = h * (0.08f + index * 0.035f)
-                drawLine(if (index == 1) line else faint, Offset(0f, y), Offset(w, y), strokeWidth = if (index == 1) 5f else 2.5f)
-            }
-            listOf(w * 0.22f, w * 0.78f).forEach { cx ->
-                val center = Offset(cx, h * 0.90f)
-                drawCircle(line, minDim * 0.09f, center, style = Stroke(width = 1.6f))
-                drawCircle(faint, minDim * 0.045f, center, style = Stroke(width = 1.3f))
-                repeat(6) { spoke ->
-                    val angle = Math.toRadians(spoke * 60.0)
-                    drawLine(faint, center, Offset(center.x + (minDim * 0.09f * kotlin.math.cos(angle)).toFloat(), center.y + (minDim * 0.09f * kotlin.math.sin(angle)).toFloat()), strokeWidth = 1.2f)
-                }
-            }
-            drawLine(faint, Offset(w * 0.22f, h * 0.90f), Offset(w * 0.78f, h * 0.90f), strokeWidth = 1.2f)
-        }
-        ThemePersonality.CLEAN_MINIMAL -> {
-            // Almost nothing: one fine ring, one dot. Whitespace is the ornament.
-            drawCircle(faint, minDim * 0.30f, Offset(w * 0.94f, h * 0.04f), style = Stroke(width = 1f))
-            drawCircle(line, 3f, Offset(w * 0.08f, h * 0.94f))
-        }
-        ThemePersonality.OLED_MINIMAL -> {
-            // Pure black: a single hairline amber ring, nothing else.
-            drawCircle(line, minDim * 0.34f, Offset(w * 0.95f, h * 0.03f), style = Stroke(width = 1f))
-        }
-        ThemePersonality.PASTEL_ARCHES -> {
-            // Soft overlapping arches, like rounded doorways.
-            repeat(3) { index ->
-                val radius = minDim * (0.28f + index * 0.14f)
-                drawArc(if (index % 2 == 0) line else faint, 180f, 180f, false,
-                    Offset(w * 0.88f - radius, h * 0.30f - radius), Size(radius * 2, radius * 2), style = Stroke(width = 1.5f))
-                drawLine(faint, Offset(w * 0.88f - radius, h * 0.30f), Offset(w * 0.88f - radius, h * 0.52f), strokeWidth = 1.3f)
-                drawLine(faint, Offset(w * 0.88f + radius, h * 0.30f), Offset(w * 0.88f + radius, h * 0.52f), strokeWidth = 1.3f)
-            }
-            drawCircle(faint, minDim * 0.10f, Offset(w * 0.10f, h * 0.90f), style = Stroke(width = 1.3f))
-        }
-        ThemePersonality.CALM_LINES -> {
-            // Quiet horizontal rules of varying length, left-aligned.
-            repeat(7) { index ->
-                val y = h * (0.10f + index * 0.045f)
-                val endX = w * (0.34f + (index % 3) * 0.10f)
-                drawLine(if (index % 2 == 0) line else faint, Offset(w * 0.06f, y), Offset(endX, y), strokeWidth = 1.6f)
-            }
-            repeat(4) { index ->
-                val y = h * (0.82f + index * 0.04f)
-                drawLine(faint, Offset(w * 0.62f, y), Offset(w * 0.94f, y), strokeWidth = 1.4f)
-            }
-        }
-        ThemePersonality.MONO_BARS -> {
-            // Bold black bars: thick rule top, barcode-like ticks bottom.
-            drawLine(line, Offset(0f, h * 0.07f), Offset(w * 0.55f, h * 0.07f), strokeWidth = 7f)
-            var x = w * 0.06f
-            var index = 0
-            while (x < w * 0.60f) {
-                val barW = if (index % 3 == 0) 5f else 2f
-                drawLine(line, Offset(x, h * 0.90f), Offset(x, h * 0.96f), strokeWidth = barW)
-                x += 11f
-                index++
-            }
-            drawOrnamentDiamond(Offset(w * 0.90f, h * 0.12f), 8.dp.toPx(), line, filled = true)
-        }
-        ThemePersonality.NIGHT_ROAD -> {
-            // Dashboard night: road centre dashes converging, small stars.
-            val vanish = Offset(w * 0.72f, h * 0.62f)
-            drawLine(faint, Offset(w * 0.30f, h), vanish, strokeWidth = 1.5f)
-            drawLine(faint, Offset(w, h), vanish, strokeWidth = 1.5f)
-            repeat(5) { index ->
-                val t = index / 5f
-                val y = h - (h - vanish.y) * t * t
-                val cx = w * 0.65f + (vanish.x - w * 0.65f) * t
-                drawLine(line, Offset(cx, y), Offset(cx, y - (1f - t) * 26f - 4f), strokeWidth = 3f)
-            }
-            repeat(14) { index ->
-                val sx = w * ((index * 37 % 100) / 100f)
-                val sy = h * (0.04f + (index * 23 % 40) / 100f)
-                drawCircle(if (index % 3 == 0) line else faint, 1.8f, Offset(sx, sy))
-            }
-        }
-        ThemePersonality.DESERT_HORIZON -> {
-            // Big low sun, layered horizon stripes.
-            drawCircle(line, minDim * 0.16f, Offset(w * 0.80f, h * 0.78f), style = Stroke(width = 1.7f))
-            drawCircle(faint, minDim * 0.10f, Offset(w * 0.80f, h * 0.78f))
-            repeat(4) { index ->
-                val y = h * (0.86f + index * 0.035f)
-                drawLine(if (index % 2 == 0) line else faint, Offset(0f, y), Offset(w, y), strokeWidth = 1.6f)
-            }
-            repeat(3) { index ->
-                val y = h * (0.10f + index * 0.04f)
-                drawLine(faint, Offset(w * 0.06f, y), Offset(w * (0.30f - index * 0.05f), y), strokeWidth = 1.4f)
-            }
-        }
-        ThemePersonality.SAKURA_PETALS -> {
-            // Falling petals: small rotated ellipses drifting down one side.
-            repeat(12) { index ->
-                val cx = w * (0.62f + (index * 29 % 36) / 100f)
-                val cy = h * (0.05f + index * 0.075f)
-                val r = minDim * (0.020f + (index % 3) * 0.006f)
-                drawArc(if (index % 2 == 0) line else faint, 20f, 300f, false,
-                    Offset(cx - r, cy - r * 1.5f), Size(r * 2, r * 3), style = Stroke(width = 1.3f))
-            }
-            drawLine(faint, Offset(w * 0.55f, 0f), Offset(w * 0.78f, h * 0.22f), strokeWidth = 1.6f)
-        }
-        ThemePersonality.DEEP_SPACE_ORBIT -> {
-            // Stars + tilted orbit rings around a small planet.
-            repeat(22) { index ->
-                val sx = w * ((index * 41 % 100) / 100f)
-                val sy = h * ((index * 31 % 90) / 100f)
-                drawCircle(if (index % 4 == 0) line else faint, if (index % 4 == 0) 2.2f else 1.4f, Offset(sx, sy))
-            }
-            val planet = Offset(w * 0.84f, h * 0.14f)
-            drawCircle(line, minDim * 0.045f, planet, style = Stroke(width = 1.6f))
-            repeat(2) { index ->
-                val rx = minDim * (0.16f + index * 0.07f)
-                drawArc(if (index == 0) line else faint, 0f, 360f, false,
-                    Offset(planet.x - rx, planet.y - rx * 0.32f), Size(rx * 2, rx * 0.64f), style = Stroke(width = 1.3f))
-            }
-        }
-        ThemePersonality.BOTANICAL_STEMS -> {
-            // Curving stems with leaf pairs rising from the lower corners.
-            repeat(3) { index ->
-                val radius = minDim * (0.35f + index * 0.16f)
-                drawArc(faint, 270f, 90f, false, Offset(-radius * 0.4f, h - radius * 1.4f), Size(radius * 2, radius * 2), style = Stroke(width = 1.3f))
-                drawArc(faint, 180f, 90f, false, Offset(w - radius * 1.6f, -radius * 0.6f), Size(radius * 2, radius * 2), style = Stroke(width = 1.3f))
-            }
-            listOf(Offset(w * 0.12f, h * 0.86f), Offset(w * 0.88f, h * 0.14f)).forEach { center ->
-                repeat(5) { petal ->
-                    val angle = Math.toRadians(petal * 72.0 - 90.0)
-                    val petalCenter = Offset(
-                        center.x + (minDim * 0.07f * kotlin.math.cos(angle)).toFloat(),
-                        center.y + (minDim * 0.07f * kotlin.math.sin(angle)).toFloat()
-                    )
-                    drawCircle(faint, minDim * 0.045f, petalCenter, style = Stroke(width = 1.3f))
-                }
-                drawCircle(line, 3f, center)
-            }
-        }
-        ThemePersonality.CHRONOGRAPH_TICKS -> {
-            val center = Offset(w * 0.88f, h * 0.10f)
-            val radius = minDim * 0.34f
-            repeat(24) { index ->
-                val angle = Math.toRadians(index * 15.0)
-                val long = index % 6 == 0
-                val innerR = radius * if (long) 0.86f else 0.93f
-                drawLine(if (long) line else faint,
-                    Offset(center.x + (innerR * kotlin.math.cos(angle)).toFloat(), center.y + (innerR * kotlin.math.sin(angle)).toFloat()),
-                    Offset(center.x + (radius * kotlin.math.cos(angle)).toFloat(), center.y + (radius * kotlin.math.sin(angle)).toFloat()),
-                    strokeWidth = if (long) 2.2f else 1.2f)
-            }
-            drawCircle(faint, radius, center, style = Stroke(width = 1.2f))
-            drawCircle(faint, radius * 0.72f, center, style = Stroke(width = 1f))
-            drawLine(line, center, Offset(center.x, center.y - radius * 0.62f), strokeWidth = 2.4f)
-            drawLine(line, center, Offset(center.x + radius * 0.45f, center.y + radius * 0.20f), strokeWidth = 2f)
-            drawCircle(line, 4f, center)
-            val small = Offset(w * 0.10f, h * 0.92f)
-            val smallR = minDim * 0.16f
-            drawCircle(faint, smallR, small, style = Stroke(width = 1.2f))
-            repeat(12) { index ->
-                val angle = Math.toRadians(index * 30.0)
-                drawLine(faint,
-                    Offset(small.x + (smallR * 0.85f * kotlin.math.cos(angle)).toFloat(), small.y + (smallR * 0.85f * kotlin.math.sin(angle)).toFloat()),
-                    Offset(small.x + (smallR * kotlin.math.cos(angle)).toFloat(), small.y + (smallR * kotlin.math.sin(angle)).toFloat()),
-                    strokeWidth = 1.2f)
-            }
-        }
-        ThemePersonality.JADE_BAMBOO -> {
-            // Bamboo stalks with node rings + cloud arcs, gold on lacquer green.
-            listOf(0.08f, 0.16f, 0.92f).forEachIndexed { stalk, xFraction ->
-                val x = w * xFraction
-                drawLine(if (stalk == 1) faint else line, Offset(x, 0f), Offset(x, h), strokeWidth = 2f)
-                var y = h * 0.12f
-                while (y < h) {
-                    drawLine(line, Offset(x - 7f, y), Offset(x + 7f, y), strokeWidth = 1.6f)
-                    y += h * 0.16f
-                }
-            }
-            repeat(3) { index ->
-                val radius = minDim * (0.10f + index * 0.05f)
-                drawArc(faint, 180f, 180f, false, Offset(w * 0.78f - radius, h * 0.16f - radius), Size(radius * 2, radius * 2), style = Stroke(width = 1.4f))
-            }
-        }
-        ThemePersonality.COFFEE_STEAM -> {
-            // Steam curls rising on one side + saucer arc.
-            repeat(3) { index ->
-                val baseX = w * (0.74f + index * 0.09f)
-                var prev = Offset(baseX, h * 0.30f)
-                repeat(6) { step ->
-                    val next = Offset(baseX + (kotlin.math.sin(step * 1.4 + index) * 12.0).toFloat(), h * 0.30f - (step + 1) * h * 0.035f)
-                    drawLine(if (index == 1) line else faint, prev, next, strokeWidth = 1.8f)
-                    prev = next
-                }
-            }
-            drawArc(line, 20f, 140f, false, Offset(w * 0.66f, h * 0.26f), Size(minDim * 0.34f, minDim * 0.20f), style = Stroke(width = 1.8f))
-            drawLine(faint, Offset(w * 0.06f, h * 0.92f), Offset(w * 0.40f, h * 0.92f), strokeWidth = 1.4f)
-        }
-        ThemePersonality.VINYL_SHELVES -> {
-            // Record-store shelves: horizontal boards, record spines, one disc.
-            repeat(3) { shelf ->
-                val y = h * (0.78f + shelf * 0.07f)
-                drawLine(line, Offset(w * 0.05f, y), Offset(w * 0.95f, y), strokeWidth = 2f)
-                var x = w * 0.08f
-                var index = 0
-                while (x < w * 0.90f) {
-                    drawLine(if (index % 3 == 0) line else faint, Offset(x, y - h * 0.045f), Offset(x, y), strokeWidth = 2f)
-                    x += 13f
-                    index++
-                }
-            }
-            val disc = Offset(w * 0.86f, h * 0.12f)
-            drawCircle(line, minDim * 0.13f, disc, style = Stroke(width = 1.6f))
-            drawCircle(faint, minDim * 0.08f, disc, style = Stroke(width = 1.2f))
-            drawCircle(line, 3f, disc)
-        }
-    }
-}
-
 /**
  * Ornamental divider under screen headers, in the active theme's language.
- * Motifs echo the backdrop; counts/shapes differ per personality.
+ * Counts/shapes differ per personality; the backdrop itself is mood artwork.
  */
 @Composable
 fun EnbeesThemeOrnamentDivider(modifier: Modifier = Modifier) {
@@ -1258,7 +992,7 @@ fun EnbeesThemeOrnamentDivider(modifier: Modifier = Modifier) {
                 }
                 drawCircle(line, 2f, Offset(w / 2f, cy))
             }
-            ThemePersonality.CHRONOGRAPH_TICKS, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS -> {
+            ThemePersonality.CHRONOGRAPH_TICKS, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS, ThemePersonality.SIGNAL_GRID -> {
                 val count = 28
                 repeat(count) { index ->
                     val x = w * index / (count - 1)
@@ -1269,7 +1003,7 @@ fun EnbeesThemeOrnamentDivider(modifier: Modifier = Modifier) {
                         strokeWidth = if (long) 2f else 1.2f)
                 }
             }
-            ThemePersonality.PASTEL_ARCHES, ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS -> {
+            ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS -> {
                 repeat(7) { index ->
                     val cx = w * (0.08f + index * 0.14f)
                     drawArc(if (index % 2 == 0) line else faint, 180f, 180f, false,
@@ -1323,7 +1057,7 @@ fun materialForTheme(option: AppThemeOption): ThemeMaterial = when (option.perso
     // A page from a royal manuscript: near-square corners, double gilded border.
     ThemePersonality.ROYAL_FRAME -> ThemeMaterial(8.dp, 4.dp, 1.2.dp, true, CardTexture.NONE, 3.dp, 14.dp)
     // Angular technical panels: cyberpunk, preamp rack, monochrome bars.
-    ThemePersonality.CYBERPUNK_GRID, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS ->
+    ThemePersonality.CYBERPUNK_GRID, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS, ThemePersonality.SIGNAL_GRID ->
         ThemeMaterial(6.dp, 4.dp, 1.dp, false, CardTexture.NONE, 3.dp, 12.dp)
     // Retro plastic / paper label rounding.
     ThemePersonality.WALKMAN_STRIPES, ThemePersonality.VINYL_SHELVES, ThemePersonality.COFFEE_STEAM ->
@@ -1332,7 +1066,7 @@ fun materialForTheme(option: AppThemeOption): ThemeMaterial = when (option.perso
     ThemePersonality.CLEAN_MINIMAL, ThemePersonality.OLED_MINIMAL, ThemePersonality.CALM_LINES ->
         ThemeMaterial(20.dp, 14.dp, 0.75.dp, false, CardTexture.NONE, 50.dp, 32.dp)
     // Soft organic rounding.
-    ThemePersonality.PASTEL_ARCHES, ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS ->
+    ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS ->
         ThemeMaterial(26.dp, 18.dp, 0.75.dp, false, CardTexture.NONE, 50.dp, 32.dp)
     // Horizon / orbit themes: medium-soft.
     ThemePersonality.SYNTHWAVE_SUN, ThemePersonality.DESERT_HORIZON, ThemePersonality.DEEP_SPACE_ORBIT, ThemePersonality.NIGHT_ROAD ->
@@ -1362,12 +1096,12 @@ fun shapesForTheme(option: AppThemeOption): Shapes = when (option.personality) {
         medium = RoundedCornerShape(8.dp), large = RoundedCornerShape(12.dp),
         extraLarge = RoundedCornerShape(16.dp)
     )
-    ThemePersonality.CYBERPUNK_GRID, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS -> Shapes(
+    ThemePersonality.CYBERPUNK_GRID, ThemePersonality.PREAMP_PANEL, ThemePersonality.MONO_BARS, ThemePersonality.SIGNAL_GRID -> Shapes(
         extraSmall = RoundedCornerShape(2.dp), small = RoundedCornerShape(4.dp),
         medium = RoundedCornerShape(6.dp), large = RoundedCornerShape(10.dp),
         extraLarge = RoundedCornerShape(14.dp)
     )
-    ThemePersonality.PASTEL_ARCHES, ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS -> Shapes(
+    ThemePersonality.BOTANICAL_STEMS, ThemePersonality.SAKURA_PETALS -> Shapes(
         extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(18.dp),
         medium = RoundedCornerShape(26.dp), large = RoundedCornerShape(34.dp),
         extraLarge = RoundedCornerShape(42.dp)

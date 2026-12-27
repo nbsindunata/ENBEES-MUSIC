@@ -90,6 +90,14 @@ enum class PlayerLayoutStyle(
         subtitleId = "Gelombang sinyal & readout lab",
         subtitleEn = "Signal trace & lab readouts",
         icon = EnbeesIcons.Equalizer
+    ),
+    RODA_KLASIK(
+        key = "RODA_KLASIK",
+        titleId = "Roda Klasik",
+        titleEn = "Classic Wheel",
+        subtitleId = "Click wheel putih, putar untuk volume/seek",
+        subtitleEn = "White click wheel, turn for volume/seek",
+        icon = EnbeesIcons.LayoutGrid
     );
 
     fun title(isIndonesian: Boolean): String = if (isIndonesian) titleId else titleEn

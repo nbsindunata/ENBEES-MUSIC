@@ -57,7 +57,7 @@ fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.KASET_WALKMAN -> BebasNeueFont
     AppThemeOption.PUTIH_BERSIH -> OutfitFont
     AppThemeOption.HITAM_OLED -> SpaceGroteskFont
-    AppThemeOption.PASTEL_SAGE -> FrauncesFont
+    AppThemeOption.TOKYO_SIGNAL -> SpaceGroteskFont
     AppThemeOption.BIRU_ABU_LEMBUT -> ManropeFont
     AppThemeOption.MONOKROM -> OswaldFont
     AppThemeOption.NIGHT_DRIVE -> ChakraPetchFont
@@ -80,7 +80,7 @@ fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.KASET_WALKMAN -> QuicksandFont
     AppThemeOption.PUTIH_BERSIH -> DmSansFont
     AppThemeOption.HITAM_OLED -> ManropeFont
-    AppThemeOption.PASTEL_SAGE -> FigtreeFont
+    AppThemeOption.TOKYO_SIGNAL -> DmSansFont
     AppThemeOption.BIRU_ABU_LEMBUT -> DmSansFont
     AppThemeOption.MONOKROM -> MontserratFont
     AppThemeOption.NIGHT_DRIVE -> ManropeFont
