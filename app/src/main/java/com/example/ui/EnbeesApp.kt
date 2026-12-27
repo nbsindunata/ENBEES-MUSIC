@@ -214,9 +214,6 @@ fun EnbeesApp(
             val snackbarHostState = remember { SnackbarHostState() }
 
             val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-                    }
-                )
-            }
             val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
