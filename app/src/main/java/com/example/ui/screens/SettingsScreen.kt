@@ -870,13 +870,14 @@ fun SettingsScreen(
                                     }
                                 }
                                 if (status.notes.isNotBlank()) {
-                                    TextButton(
+                                    OutlinedButton(
                                         onClick = { showUpdateNotes = !showUpdateNotes },
-                                        modifier = Modifier.testTag("whats_new_button")
+                                        modifier = Modifier.fillMaxWidth().testTag("whats_new_button")
                                     ) {
                                         Text(
-                                            text = if (showUpdateNotes) "Tutup" else "Apa yang baru?",
-                                            color = accents.goldAccent
+                                            text = if (showUpdateNotes) "Tutup" else "✨ Apa yang baru?",
+                                            color = accents.goldAccent,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                     if (showUpdateNotes) {
