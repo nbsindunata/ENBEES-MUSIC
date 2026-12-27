@@ -17,6 +17,8 @@ Enbees Music memadukan pemutar audio lokal berkualitas tinggi dengan pencarian d
 
 </div>
 
+> ⚠️ **Update penting:** Enbees Music sekarang memakai tanda tangan resmi. Kalau update gagal dipasang, uninstall dulu aplikasi lama, lalu install versi terbaru. Setelah ini update normal lagi.
+
 ---
 
 ## Fitur Unggulan
