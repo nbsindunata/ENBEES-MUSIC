@@ -1,0 +1,124 @@
+package com.example.player
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+/** Enbees own DSP stage 1: 10-band parametric EQ (peaking biquads). */
+object EnbeesDspBus {
+    @Volatile var enabled: Boolean = false
+    @Volatile var gainsDb: FloatArray = FloatArray(10)
+    val frequencies = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
+}
+
+@UnstableApi
+class EnbeesDspProcessor : AudioProcessor {
+    private var inputFormat: AudioProcessor.AudioFormat = AudioProcessor.AudioFormat.NOT_SET
+    private var outputBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
+    private var ended = false
+    private var coeffs: Array<DoubleArray>? = null
+    private var coeffKey: String = ""
+    private val state = Array(2) { Array(10) { DoubleArray(4) } }
+
+    override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        inputFormat = inputAudioFormat
+        coeffs = null
+        return inputAudioFormat
+    }
+
+    override fun isActive(): Boolean = inputFormat != AudioProcessor.AudioFormat.NOT_SET
+
+    private fun ensureCoeffs() {
+        val gains = EnbeesDspBus.gainsDb
+        val key = gains.joinToString(",") + "@" + inputFormat.sampleRate
+        if (key == coeffKey && coeffs != null) return
+        coeffKey = key
+        val sr = inputFormat.sampleRate.toDouble().coerceAtLeast(8000.0)
+        coeffs = Array(10) { band ->
+            val f = EnbeesDspBus.frequencies[band].toDouble()
+            val gainDb = gains.getOrElse(band) { 0f }.toDouble().coerceIn(-12.0, 12.0)
+            val a = 10.0.pow(gainDb / 40.0)
+            val w = 2.0 * PI * f / sr
+            val q = 1.1
+            val alpha = sin(w) / (2.0 * q)
+            val cosW = cos(w)
+            val b0 = 1.0 + alpha * a
+            val b1 = -2.0 * cosW
+            val b2 = 1.0 - alpha * a
+            val a0 = 1.0 + alpha / a
+            val a1 = -2.0 * cosW
+            val a2 = 1.0 - alpha / a
+            doubleArrayOf(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+        }
+    }
+
+    private fun processSample(channel: Int, input: Double): Double {
+        var x = input
+        val c = coeffs ?: return x
+        for (band in 0 until 10) {
+            if (EnbeesDspBus.gainsDb.getOrElse(band) { 0f } == 0f) continue
+            val s = state[channel.coerceIn(0, 1)][band]
+            val y = c[band][0] * x + c[band][1] * s[0] + c[band][2] * s[1] -
+                c[band][3] * s[2] - c[band][4] * s[3]
+            s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y
+            x = y
+        }
+        return x.coerceIn(-1.0, 1.0)
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        if (!inputBuffer.hasRemaining()) return
+        val encoding = inputFormat.encoding
+        val channels = inputFormat.channelCount.coerceAtLeast(1)
+        val active = EnbeesDspBus.enabled &&
+            EnbeesDspBus.gainsDb.any { it != 0f } &&
+            (encoding == C.ENCODING_PCM_FLOAT || encoding == C.ENCODING_PCM_16BIT)
+        val out = ByteBuffer.allocateDirect(inputBuffer.remaining()).order(ByteOrder.LITTLE_ENDIAN)
+        if (!active) {
+            out.put(inputBuffer)
+        } else {
+            ensureCoeffs()
+            inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+            var channel = 0
+            while (inputBuffer.hasRemaining()) {
+                if (encoding == C.ENCODING_PCM_FLOAT) {
+                    if (inputBuffer.remaining() < 4) break
+                    out.putFloat(processSample(channel, inputBuffer.float.toDouble()).toFloat())
+                } else {
+                    if (inputBuffer.remaining() < 2) break
+                    val v = processSample(channel, inputBuffer.short / 32768.0)
+                    out.putShort((v * 32767.0).toInt().toShort())
+                }
+                channel = (channel + 1) % channels
+            }
+            while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+        }
+        out.flip()
+        outputBuffer = out
+    }
+
+    override fun queueEndOfStream() { ended = true }
+    override fun getOutput(): ByteBuffer {
+        val out = outputBuffer
+        outputBuffer = AudioProcessor.EMPTY_BUFFER
+        return out
+    }
+    override fun isEnded(): Boolean = ended && outputBuffer === AudioProcessor.EMPTY_BUFFER
+    override fun flush() {
+        outputBuffer = AudioProcessor.EMPTY_BUFFER
+        ended = false
+        state.forEach { ch -> ch.forEach { it.fill(0.0) } }
+    }
+    override fun reset() {
+        flush()
+        inputFormat = AudioProcessor.AudioFormat.NOT_SET
+        coeffs = null
+        coeffKey = ""
+    }
+}

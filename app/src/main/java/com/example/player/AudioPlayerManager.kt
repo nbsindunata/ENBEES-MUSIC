@@ -1889,7 +1889,7 @@ class AudioPlayerManager(
                     enableAudioTrackPlaybackParams: Boolean
                 ): AudioSink {
                     val delegate = DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(arrayOf(PcmTapAudioProcessor()))
+                        .setAudioProcessors(arrayOf(EnbeesDspProcessor(), PcmTapAudioProcessor()))
                         .setEnableFloatOutput(true)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()

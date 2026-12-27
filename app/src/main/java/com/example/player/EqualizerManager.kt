@@ -350,6 +350,21 @@ class EqualizerManager(
             (current.surroundMode != SurroundMode.OFF || current.spatialAudioMode != SpatialAudioMode.OFF)
         var bypassVerified = true
 
+        // Enbees own DSP stage 1: 10-band parametric EQ in PCM path.
+        EnbeesDspBus.enabled = eqActive
+        EnbeesDspBus.gainsDb = FloatArray(10) { band ->
+            if (!eqActive) 0f else {
+                val src = current.bands
+                if (src.isEmpty()) 0f else {
+                    val pos = band * (src.size - 1) / 9f
+                    val lo = pos.toInt().coerceIn(0, src.size - 1)
+                    val hi = (lo + 1).coerceAtMost(src.size - 1)
+                    val frac = pos - lo
+                    src[lo].gainDb * (1f - frac) + src[hi].gainDb * frac
+                }
+            }
+        }
+
         runCatching {
             equalizer?.let { eq ->
                 val shouldEnableEq = eqActive || spatialActive
@@ -358,7 +373,7 @@ class EqualizerManager(
                     val range = eq.bandLevelRange
                     current.bands.forEach { band ->
                         if (band.index < eq.numberOfBands) {
-                            val baseGain = if (eqActive) band.gainDb else 0f
+                            val baseGain = 0f
                             val spatialOffset = if (spatialActive) {
                                 computeSpatialEqOffsetDb(band.centerFreqHz, current.surroundMode, current.spatialAudioMode)
                             } else {
