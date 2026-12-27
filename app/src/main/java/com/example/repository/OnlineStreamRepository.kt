@@ -1148,7 +1148,7 @@ class OnlineStreamRepository(
         )).distinct().take(4)
         val cacheKey = if (personalized) {
             "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
-        } else "yt-home-global3"
+        } else "yt-home-global4"
         val cached = searchCache[cacheKey]
         if (cached != null &&
             System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -1182,7 +1182,13 @@ class OnlineStreamRepository(
                     junkMarkers.none { text.contains(it) } &&
                     (track.durationMs == 0L || track.durationMs in 60_000L..600_000L)
             })
-            if (!personalized) return merged
+            if (!personalized) {
+                val order = bundles.flatMap { it.tracks }
+                    .mapIndexed { index, track -> track.uriString to index }.toMap()
+                return merged.copy(tracks = merged.tracks.sortedBy {
+                    order[it.uriString] ?: Int.MAX_VALUE
+                })
+            }
             val reranked = merged.tracks.sortedByDescending { track ->
                 val parsed = MetadataParser.parse(track)
                 val artistNorm = MetadataParser.normalize(parsed.trueArtist)
@@ -1195,14 +1201,15 @@ class OnlineStreamRepository(
         }
 
         val mutex = Mutex()
-        val collected = mutableListOf<OnlineSearchResultBundle>()
+        val collected = mutableListOf<Pair<Int, OnlineSearchResultBundle>>()
         var lastEmitted: OnlineSearchResultBundle? = null
         val ytGate = CompletableDeferred<Unit>()
-        suspend fun offer(bundle: OnlineSearchResultBundle?) {
+        suspend fun offer(bundle: OnlineSearchResultBundle?, queryIndex: Int = 0) {
             if (bundle == null) return
             val merged = mutex.withLock {
-                collected.add(bundle)
-                present(collected.toList()).also { lastEmitted = it }
+                collected.add(queryIndex to bundle)
+                present(collected.sortedBy { it.first }.map { it.second })
+                    .also { lastEmitted = it }
             }
             if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) {
                 send(Result.success(
@@ -1216,7 +1223,7 @@ class OnlineStreamRepository(
         // songs), search queries only as fallback filler.
         // YT Music home browse removed: it returns localized
         // personalized junk (dangdut uploads) ahead of queries.
-        queries.forEach { q ->
+        queries.forEachIndexed { queryIndex, q ->
             jobs += launch(Dispatchers.IO) {
                 val b = withTimeoutOrNull(7500L) {
                     val songs = runCatching { fetchYouTubeMusicSongs(q, globalLocale = tasteQueries.isEmpty() && (q.contains("billboard") || q.contains("global"))) }
@@ -1230,7 +1237,7 @@ class OnlineStreamRepository(
                 if (b != null && b.tracks.isNotEmpty() && !ytGate.isCompleted) {
                     ytGate.complete(Unit)
                 }
-                offer(b)
+                offer(b, queryIndex)
             }
         }
         // Gate opens on first YouTube bundle, or after 2.5s so a slow
