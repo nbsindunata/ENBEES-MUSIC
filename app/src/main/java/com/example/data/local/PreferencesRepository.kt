@@ -149,7 +149,7 @@ class PreferencesRepository(private val context: Context) {
         val cachedDark = startupPrefs.getBoolean(CACHE_KEY_DARK_THEME, true)
         val cachedThemeId = startupPrefs.getString(CACHE_KEY_SELECTED_THEME_ID, null)
             ?: if (cachedDark) "ENBEES_SIGNATURE" else "ROYAL_MANUSCRIPT"
-        val resolvedTheme = com.example.ui.theme.appThemeOptionFromKey(cachedThemeId, cachedDark)
+        val resolvedTheme = com.example.ui.theme.AppThemeOption.fromKey(cachedThemeId, cachedDark)
         val cachedLang = startupPrefs.getString(CACHE_KEY_APP_LANGUAGE_CODE, null) ?: "en"
         val cachedHasSelectedLang = startupPrefs.getBoolean(CACHE_KEY_HAS_SELECTED_LANG, false)
         val cachedHasTaste = startupPrefs.getBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, false)
@@ -206,7 +206,7 @@ class PreferencesRepository(private val context: Context) {
         val hasSelectedInitialLang = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE]
             ?: (savedLanguageCode != null)
         UserAudioPreferences(
-            darkTheme = com.example.ui.theme.appThemeOptionFromKey(savedTheme, isDarkFallback).isDark,
+            darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
             selectedThemeId = savedTheme,
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
             bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
@@ -264,7 +264,7 @@ class PreferencesRepository(private val context: Context) {
             isLoaded = true
         )
     }.onEach { loaded ->
-        val resolved = com.example.ui.theme.appThemeOptionFromKey(loaded.selectedThemeId, loaded.darkTheme)
+        val resolved = com.example.ui.theme.AppThemeOption.fromKey(loaded.selectedThemeId, loaded.darkTheme)
         startupPrefs.edit()
             .putString(CACHE_KEY_SELECTED_THEME_ID, resolved.name)
             .putBoolean(CACHE_KEY_DARK_THEME, resolved.isDark)
@@ -278,7 +278,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setDarkTheme(dark: Boolean) {
         var resolvedNext: com.example.ui.theme.AppThemeOption? = null
         context.enbeesDataStore.edit { prefs ->
-            val current = com.example.ui.theme.appThemeOptionFromKey(
+            val current = com.example.ui.theme.AppThemeOption.fromKey(
                 prefs[Keys.SELECTED_THEME_ID],
                 prefs[Keys.DARK_THEME] ?: true
             )
@@ -608,7 +608,7 @@ class PreferencesRepository(private val context: Context) {
             val prefs = context.applicationContext.getSharedPreferences(STARTUP_CACHE_PREFS, Context.MODE_PRIVATE)
             val isDark = prefs.getBoolean(CACHE_KEY_DARK_THEME, true)
             val id = prefs.getString(CACHE_KEY_SELECTED_THEME_ID, null)
-            return com.example.ui.theme.appThemeOptionFromKey(id, isDark)
+            return com.example.ui.theme.AppThemeOption.fromKey(id, isDark)
         }
     }
 }
