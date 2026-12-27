@@ -14,6 +14,7 @@ import kotlin.math.sin
 object EnbeesDspBus {
     @Volatile var enabled: Boolean = false
     @Volatile var gainsDb: FloatArray = FloatArray(10)
+    @Volatile var crossfeed: Float = 0.35f
     val frequencies = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
 }
 
@@ -25,6 +26,7 @@ class EnbeesDspProcessor : AudioProcessor {
     private var coeffs: Array<DoubleArray>? = null
     private var coeffKey: String = ""
     private val state = Array(2) { Array(10) { DoubleArray(4) } }
+    private val crossLow = DoubleArray(2)
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         inputFormat = inputAudioFormat
@@ -62,7 +64,7 @@ class EnbeesDspProcessor : AudioProcessor {
         // Auto preamp: pull down by the largest boost so full-slider
         // EQ does not clip; limiter below catches remaining peaks.
         val maxBoost = EnbeesDspBus.gainsDb.maxOrNull()?.toDouble() ?: 0.0
-        val preamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 20.0) else 1.0
+        val preamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 40.0) else 1.0
         var x = input * preamp
         val c = coeffs ?: return x
         for (band in 0 until 10) {
@@ -72,6 +74,14 @@ class EnbeesDspProcessor : AudioProcessor {
                 c[band][3] * s[2] - c[band][4] * s[3]
             s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y
             x = y
+        }
+        // Crossfeed: low-passed opposite channel mixed in, like
+        // hearing speakers instead of isolated ear cups.
+        if (EnbeesDspBus.crossfeed > 0f) {
+            val other = 1 - channel.coerceIn(0, 1)
+            crossLow[channel.coerceIn(0, 1)] += 0.08 * (x - crossLow[channel.coerceIn(0, 1)])
+            x += EnbeesDspBus.crossfeed * crossLow[other]
+            x /= (1.0 + EnbeesDspBus.crossfeed * 0.5)
         }
         // Soft limiter: tanh knee above 0.8, hard ceiling 0.98.
         val ax = kotlin.math.abs(x)
@@ -87,7 +97,7 @@ class EnbeesDspProcessor : AudioProcessor {
         val encoding = inputFormat.encoding
         val channels = inputFormat.channelCount.coerceAtLeast(1)
         val active = EnbeesDspBus.enabled &&
-            EnbeesDspBus.gainsDb.any { it != 0f } &&
+            (EnbeesDspBus.gainsDb.any { it != 0f } || EnbeesDspBus.crossfeed > 0f) &&
             (encoding == C.ENCODING_PCM_FLOAT || encoding == C.ENCODING_PCM_16BIT)
         val out = ByteBuffer.allocateDirect(inputBuffer.remaining()).order(ByteOrder.LITTLE_ENDIAN)
         if (!active) {

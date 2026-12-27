@@ -772,7 +772,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        checkWhatsNewBanner()
         // Live radio-fill stage for the queue-sheet diagnostic line.
         viewModelScope.launch {
             onlineStreamRepository.radioFillDiagnosticFlow.collect { stage ->
