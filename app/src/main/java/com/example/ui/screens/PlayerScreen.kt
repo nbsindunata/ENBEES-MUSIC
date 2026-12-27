@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
@@ -87,6 +88,7 @@ import com.example.viewmodel.LyricsUiStatus
 import com.example.viewmodel.PlaybackRepeatMode
 import com.example.viewmodel.PlaybackShuffleMode
 import com.example.viewmodel.PlayerUiState
+import kotlinx.coroutines.flow.StateFlow
 
 internal val LocalPlayerQualityBadgeInfo = androidx.compose.runtime.compositionLocalOf<com.example.ui.components.AudioQualityBadgeInfo?> { null }
 internal val LocalPlayerBitPerfectActive = androidx.compose.runtime.compositionLocalOf { false }
@@ -148,6 +150,10 @@ fun PlayerScreen(
     usbBitPerfectState: com.example.player.usb.UsbBitPerfectState = com.example.player.usb.UsbBitPerfectState(),
     activeTrackAudioFormat: com.example.player.usb.ActiveTrackAudioFormat = com.example.player.usb.ActiveTrackAudioFormat(),
     aodEnabled: Boolean = false,
+    // Live position stream. playbackState.positionMs is pinned to 0 by
+    // the root-recomposition isolation in MusicViewModel, so the player
+    // collects the real position here, inside its own subtree only.
+    positionFlow: StateFlow<PlayerUiState>? = null,
     onOpenAod: () -> Unit = {},
     onMarkNotInterested: (TrackEntity) -> Unit = {}
 ) {
@@ -186,19 +192,21 @@ fun PlayerScreen(
         if (showLyricsMode) showLyricsMode = false else onClose()
     }
 
+    val livePlaybackState = positionFlow?.collectAsStateWithLifecycle()?.value
+    val livePositionMs = livePlaybackState?.positionMs ?: playbackState.positionMs
     val duration = playbackState.durationMs.coerceAtLeast(1L)
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragSeekFraction by remember { mutableFloatStateOf(0f) }
 
     // Smooth interpolated clock throttled for silky sweeps without 120Hz full-tree recomposition storms
-    var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(playbackState.positionMs) }
-    LaunchedEffect(playbackState.positionMs, track.uriString) {
-        smoothPositionMs = playbackState.positionMs
+    var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(livePositionMs) }
+    LaunchedEffect(livePositionMs, track.uriString) {
+        smoothPositionMs = livePositionMs
     }
     val clockIntervalNanos = if (showLyricsMode) 33_000_000L else 50_000_000L
-    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, playbackState.positionMs, track.uriString, clockIntervalNanos) {
+    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, livePositionMs, track.uriString, clockIntervalNanos) {
         if (!playbackState.isPlaying || playbackState.isBuffering) return@LaunchedEffect
-        val basePos = playbackState.positionMs
+        val basePos = livePositionMs
         val startNanos = withFrameNanos { it }
         var lastEmitNanos = startNanos
         while (true) {
@@ -1282,7 +1290,10 @@ internal fun PlayerBottomDeck(
     onToggleLyrics: () -> Unit,
     onOpenPipeline: () -> Unit = {},
     onOpenOutputOptions: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    // Roda Klasik already shows spec + seekbar inside its screen box, so
+    // its deck hides both rows and keeps volume + action icons only.
+    showSpecAndSeek: Boolean = true
 ) {
     Column(
         modifier = Modifier
@@ -1291,6 +1302,7 @@ internal fun PlayerBottomDeck(
             .padding(top = 4.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        if (showSpecAndSeek) {
         // Centered tappable audio spec line + classic Hi-Res/Lossless/format badge opening Audio Pipeline
         val bottomBadgeInfo = LocalPlayerQualityBadgeInfo.current
         val bottomUsbDirect = LocalPlayerBitPerfectActive.current
@@ -1366,6 +1378,7 @@ internal fun PlayerBottomDeck(
             )
         }
 
+        }
         // Sleek Volume slider bar flanked by bespoke speaker icons
         Row(
             modifier = Modifier.fillMaxWidth(),

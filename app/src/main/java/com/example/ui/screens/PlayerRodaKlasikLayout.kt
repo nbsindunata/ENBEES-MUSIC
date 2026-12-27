@@ -711,7 +711,8 @@ fun RodaKlasikPlayerLayout(
             onToggleLyrics = onOpenLyrics,
             onOpenPipeline = onOpenPipeline,
             onOpenOutputOptions = onOpenOutputOptions,
-            onOpenQueue = onOpenQueue
+            onOpenQueue = onOpenQueue,
+            showSpecAndSeek = false
         )
     }
 }

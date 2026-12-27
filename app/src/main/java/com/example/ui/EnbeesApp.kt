@@ -847,6 +847,7 @@ fun EnbeesApp(
                 ) {
                     PlayerScreen(
                         playbackState = playbackState,
+                        positionFlow = viewModel.playbackPosition,
                         equalizerState = eqState,
                         lyrics = currentLyrics,
                         lyricsStatus = lyricsStatus,
