@@ -813,10 +813,10 @@ fun SearchScreen(
                     }
                     if (showOnlineHome && tracks.size > 12) {
                         val shelfTitles = listOf(
-                            "Today's Indonesian Hits",
-                            "Pop Indonesia Terpopuler",
+                            "Global Top Hits",
+                            "Billboard Favorites",
                             "Top Trending Global",
-                            "Lagu Viral Saat Ini",
+                            "Viral Right Now",
                             "Chill & Relax",
                             "Energize"
                         )
