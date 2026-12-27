@@ -1159,7 +1159,7 @@ private fun LyricsPlayerLayout(
         // Main scrolling blurred word-by-word karaoke lyrics + source/translate bar
         KaraokeLyricsView(
             trackTitle = track.displayTitle(),
-            lyrics = activeLyrics,
+            lyrics = lyrics?.takeIf { it.trackUri == track.uriString },
             parsedSynced = parsedSynced,
             lyricsStatus = lyricsStatus,
             isAutoFetchingLyrics = isAutoFetchingLyrics,
