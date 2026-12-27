@@ -815,10 +815,10 @@ fun SearchScreen(
                         val shelfTitles = listOf(
                             "Global Top Hits",
                             "Billboard Favorites",
+                            "More Global Hits",
                             "Today's Indonesian Hits",
                             "Lagu Viral Indonesia",
-                            "Chill & Relax",
-                            "Energize"
+                            "Chill & Relax"
                         )
                         val shelfChunks = tracks.distinctBy { it.stableId }
                             .drop(12).chunked(10)
