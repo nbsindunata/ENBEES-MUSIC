@@ -59,7 +59,11 @@ class EnbeesDspProcessor : AudioProcessor {
     }
 
     private fun processSample(channel: Int, input: Double): Double {
-        var x = input
+        // Auto preamp: pull down by the largest boost so full-slider
+        // EQ does not clip; limiter below catches remaining peaks.
+        val maxBoost = EnbeesDspBus.gainsDb.maxOrNull()?.toDouble() ?: 0.0
+        val preamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 20.0) else 1.0
+        var x = input * preamp
         val c = coeffs ?: return x
         for (band in 0 until 10) {
             if (EnbeesDspBus.gainsDb.getOrElse(band) { 0f } == 0f) continue
@@ -69,7 +73,13 @@ class EnbeesDspProcessor : AudioProcessor {
             s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y
             x = y
         }
-        return x.coerceIn(-1.0, 1.0)
+        // Soft limiter: tanh knee above 0.8, hard ceiling 0.98.
+        val ax = kotlin.math.abs(x)
+        return if (ax <= 0.8) x else {
+            val over = (ax - 0.8) / 0.2
+            val limited = 0.8 + 0.18 * kotlin.math.tanh(over)
+            if (x < 0) -limited else limited
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {

@@ -1170,7 +1170,7 @@ class OnlineStreamRepository(
                 "cover", "live", "remix", "karaoke", "instrumental",
                 "acoustic version", "sped up", "slowed", "nightcore",
                 "compilation", "full album", "nonstop", "1 hour",
-                "top hits", "best songs", "playlist", "lyrics video",
+                "top hits", "top 100", "top 50", "top 40", "hits 20", "pop-20", "pop 20", "best songs", "playlist", "lyrics video",
                 "status wa", "story wa", "terbaru", "lagu galau",
                 "lagu romantis", "lagu populer", "lagu sedih",
                 "slow rock indonesia", "pop rock indonesia",
