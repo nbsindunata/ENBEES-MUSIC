@@ -66,11 +66,16 @@ data class EqualizerUiState(
 ) {
     companion object {
         fun defaultBands(): List<EqBandUi> = listOf(
-            EqBandUi(0, 60, "60 Hz", 1.5f),
-            EqBandUi(1, 230, "230 Hz", 0.8f),
-            EqBandUi(2, 910, "910 Hz", 0.0f),
-            EqBandUi(3, 3600, "3.6 kHz", 1.2f),
-            EqBandUi(4, 14000, "14 kHz", 2.0f)
+            EqBandUi(0, 31, "31", 1.5f),
+            EqBandUi(1, 62, "62", 1.2f),
+            EqBandUi(2, 125, "125", 0.8f),
+            EqBandUi(3, 250, "250", 0.4f),
+            EqBandUi(4, 500, "500", 0.0f),
+            EqBandUi(5, 1000, "1K", 0.0f),
+            EqBandUi(6, 2000, "2K", 0.4f),
+            EqBandUi(7, 4000, "4K", 0.8f),
+            EqBandUi(8, 8000, "8K", 1.4f),
+            EqBandUi(9, 16000, "16K", 2.0f)
         )
     }
 }
@@ -294,25 +299,7 @@ class EqualizerManager(
                     val range = eq.bandLevelRange
                     minDb = (range[0] / 100f).coerceAtLeast(-15f)
                     maxDb = (range[1] / 100f).coerceAtMost(15f)
-                    val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
-                    val currentGains = _state.value.bands.map { it.gainDb }
-
-                    hwBands = (0 until numBands).map { i ->
-                        val freqHz = (eq.getCenterFreq(i.toShort()) / 1000).coerceAtLeast(20)
-                        val label = if (freqHz >= 1000) {
-                            val khz = freqHz / 1000f
-                            if (khz % 1f == 0f) "${khz.toInt()} kHz" else String.format(Locale.US, "%.1f kHz", khz)
-                        } else {
-                            "$freqHz Hz"
-                        }
-                        val gain = currentGains.getOrElse(i) { 0f }.coerceIn(minDb, maxDb)
-                        EqBandUi(
-                            index = i,
-                            centerFreqHz = freqHz,
-                            label = label,
-                            gainDb = gain
-                        )
-                    }
+                    // Enbees own 10-band EQ: hardware band count no longer defines UI bands.
                 }
             }
 

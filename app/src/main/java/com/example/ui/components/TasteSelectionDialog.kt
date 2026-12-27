@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -126,7 +127,7 @@ private fun TasteCircle(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(72.dp).clip(CircleShape)
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)
                 .background(Brush.linearGradient(gradient))
                 .border(
                     width = if (selected) 3.dp else 1.dp,
@@ -139,14 +140,14 @@ private fun TasteCircle(
                     model = imageUrl,
                     contentDescription = label,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(72.dp).clip(CircleShape)
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)
                 )
             } else {
-                Text(
-                    text = label.take(1).uppercase(),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.9f)
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(28.dp)
                 )
             }
             if (selected) {
@@ -196,6 +197,14 @@ fun TasteSelectionDialog(
     }
     var customArtistInput by remember { mutableStateOf("") }
     val artistImages = remember { mutableStateMapOf<String, String?>() }
+    val genreImages = remember { mutableStateMapOf<String, String?>() }
+    LaunchedEffect(Unit) {
+        CURATED_GENRES.forEach { genre ->
+            if (!genreImages.containsKey(genre)) {
+                genreImages[genre] = fetchArtistImage(genre)
+            }
+        }
+    }
     val allArtistOptions = remember(selectedArtists) {
         (CURATED_ARTISTS + selectedArtists.toList()).distinctBy { it.lowercase() }
     }
@@ -261,7 +270,7 @@ fun TasteSelectionDialog(
                         TasteCircle(
                             label = genre,
                             selected = isSelected,
-                            imageUrl = null,
+                            imageUrl = genreImages[genre],
                             gradient = GENRE_GRADIENTS[
                                 (genre.hashCode() and Int.MAX_VALUE) % GENRE_GRADIENTS.size
                             ],

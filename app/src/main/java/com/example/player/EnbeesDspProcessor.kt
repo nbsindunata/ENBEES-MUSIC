@@ -14,7 +14,7 @@ import kotlin.math.sin
 object EnbeesDspBus {
     @Volatile var enabled: Boolean = false
     @Volatile var gainsDb: FloatArray = FloatArray(10)
-    @Volatile var crossfeed: Float = 0.35f
+    @Volatile var crossfeed: Float = 0.22f
     val frequencies = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
 }
 
@@ -85,9 +85,9 @@ class EnbeesDspProcessor : AudioProcessor {
         }
         // Soft limiter: tanh knee above 0.8, hard ceiling 0.98.
         val ax = kotlin.math.abs(x)
-        return if (ax <= 0.8) x else {
-            val over = (ax - 0.8) / 0.2
-            val limited = 0.8 + 0.18 * kotlin.math.tanh(over)
+        return if (ax <= 0.9) x else {
+            val over = (ax - 0.9) / 0.1
+            val limited = 0.9 + 0.09 * kotlin.math.tanh(over)
             if (x < 0) -limited else limited
         }
     }
