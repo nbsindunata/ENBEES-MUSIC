@@ -1,0 +1,6 @@
+• Beranda: Featured global, rak Today's Indonesian Hits & Lagu Viral Indonesia
+• Loading baru ala Pixel, bentuknya berputar sambil berubah
+• Optimalkan Otomatis menggantikan Optimize with AI
+• Keterangan Mode Hemat Daya di lirik dan beranda
+• Perbaikan DAC diam saat ganti sample rate, DSP lebih lantang
+• Tombol Apa yang baru di Pengaturan
