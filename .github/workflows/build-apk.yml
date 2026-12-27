@@ -96,7 +96,8 @@ jobs:
 
           **Cara download:** di bagian Assets di bawah, pilih file **Enbees.Music.apk**.
           File Source code (zip/tar.gz) hanya untuk pengembang dan tidak perlu didownload untuk memasang aplikasi.
-          **Yang baru:** ${{ github.event.head_commit.message }}"
+          **Yang baru:**
+$(cat docs/whats-new.txt)""
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
