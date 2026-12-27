@@ -213,6 +213,19 @@ fun EnbeesApp(
             val snackbarHostState = remember { SnackbarHostState() }
 
             val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+            val whatsNewBanner by viewModel.whatsNewBanner.collectAsStateWithLifecycle()
+            whatsNewBanner?.let { bannerText ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissWhatsNewBanner() },
+                    title = { Text("✨ Apa yang baru") },
+                    text = { Text(bannerText) },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.dismissWhatsNewBanner() }) {
+                            Text("Siap")
+                        }
+                    }
+                )
+            }
             val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()

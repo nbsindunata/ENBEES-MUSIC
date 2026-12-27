@@ -268,6 +268,25 @@ data class PendingMediaDeleteRequest(
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val appVersionName: String = BuildConfig.VERSION_NAME
+    private val _whatsNewBanner = MutableStateFlow<String?>(null)
+    val whatsNewBanner: StateFlow<String?> = _whatsNewBanner
+    fun dismissWhatsNewBanner() { _whatsNewBanner.value = null }
+    private fun checkWhatsNewBanner() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val prefs = getApplication<Application>()
+                    .getSharedPreferences("enbees_whats_new", android.content.Context.MODE_PRIVATE)
+                val seen = prefs.getInt("seen_version", 0)
+                if (seen == appVersionCode) return@runCatching
+                prefs.edit().putInt("seen_version", appVersionCode).apply()
+                if (seen == 0) return@runCatching
+                val text = java.net.URL(
+                    "https://raw.githubusercontent.com/nbsindunata/ENBEES-MUSIC/main/docs/whats-new.txt"
+                ).readText().trim()
+                if (text.isNotBlank()) _whatsNewBanner.value = text
+            }
+        }
+    }
     val appVersionCode: Int = BuildConfig.VERSION_CODE
 
     private val db = EnbeesDatabase.getInstance(application)
@@ -721,7 +740,39 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    private fun checkLiveAnnouncement() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val text = java.net.URL(
+                    "https://raw.githubusercontent.com/nbsindunata/ENBEES-MUSIC/main/docs/announcement.txt"
+                ).readText().trim()
+                if (text.isBlank()) return@runCatching
+                val prefs = getApplication<Application>()
+                    .getSharedPreferences("enbees_announcement", android.content.Context.MODE_PRIVATE)
+                if (prefs.getString("last", "") == text) return@runCatching
+                prefs.edit().putString("last", text).apply()
+                val ctx = getApplication<Application>()
+                val manager = ctx.getSystemService(android.content.Context.NOTIFICATION_SERVICE)
+                    as android.app.NotificationManager
+                val channel = android.app.NotificationChannel(
+                    "enbees_announcement", "Pengumuman Enbees",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                )
+                manager.createNotificationChannel(channel)
+                val notification = android.app.Notification.Builder(ctx, "enbees_announcement")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Pengumuman Enbees Music")
+                    .setContentText(text)
+                    .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                    .setAutoCancel(true)
+                    .build()
+                manager.notify(77123, notification)
+            }
+        }
+    }
+
     init {
+        checkWhatsNewBanner()
         // Live radio-fill stage for the queue-sheet diagnostic line.
         viewModelScope.launch {
             onlineStreamRepository.radioFillDiagnosticFlow.collect { stage ->
