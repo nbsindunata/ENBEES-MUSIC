@@ -1140,15 +1140,15 @@ class OnlineStreamRepository(
         val queries = if (tasteQueries.isEmpty()) listOf(
             "billboard hot 100 top songs",
             "global top 50 songs",
-            "top global songs chart",
-            "worldwide top hits songs"
+            "lagu indonesia hits terpopuler",
+            "lagu viral indonesia terpopuler"
         ) else (tasteQueries + listOf(
             "billboard hot 100 top songs",
             "global top 50 songs"
         )).distinct().take(4)
         val cacheKey = if (personalized) {
             "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
-        } else "yt-home-global2"
+        } else "yt-home-global3"
         val cached = searchCache[cacheKey]
         if (cached != null &&
             System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -1219,7 +1219,7 @@ class OnlineStreamRepository(
         queries.forEach { q ->
             jobs += launch(Dispatchers.IO) {
                 val b = withTimeoutOrNull(7500L) {
-                    val songs = runCatching { fetchYouTubeMusicSongs(q, globalLocale = tasteQueries.isEmpty()) }
+                    val songs = runCatching { fetchYouTubeMusicSongs(q, globalLocale = tasteQueries.isEmpty() && (q.contains("billboard") || q.contains("global"))) }
                         .getOrDefault(emptyList())
                     if (songs.isNotEmpty()) {
                         OnlineSearchResultBundle(songs, emptyList())

@@ -815,8 +815,8 @@ fun SearchScreen(
                         val shelfTitles = listOf(
                             "Global Top Hits",
                             "Billboard Favorites",
-                            "Top Trending Global",
-                            "Viral Right Now",
+                            "Today's Indonesian Hits",
+                            "Lagu Viral Indonesia",
                             "Chill & Relax",
                             "Energize"
                         )
