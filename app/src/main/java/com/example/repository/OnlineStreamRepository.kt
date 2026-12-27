@@ -4410,8 +4410,8 @@ class OnlineStreamRepository(
                 put("client", JSONObject().apply {
                     put("clientName", "WEB_REMIX")
                     put("clientVersion", "1.20250101.01.00")
-                    put("hl", if (globalLocale) "en" else "id")
-                    put("gl", if (globalLocale) "US" else "ID")
+                    put("hl", "id")
+                    put("gl", "ID")
                     if (!vData.isNullOrBlank()) put("visitorData", vData)
                 })
             })
@@ -4445,8 +4445,8 @@ class OnlineStreamRepository(
                 put("client", JSONObject().apply {
                     put("clientName", "WEB_REMIX")
                     put("clientVersion", "1.20250101.01.00")
-                    put("hl", "id")
-                    put("gl", "ID")
+                    put("hl", if (globalLocale) "en" else "id")
+                    put("gl", if (globalLocale) "US" else "ID")
                     if (!vData.isNullOrBlank()) put("visitorData", vData)
                 })
             })
