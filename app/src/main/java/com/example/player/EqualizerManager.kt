@@ -386,18 +386,31 @@ class EqualizerManager(
                 eq.enabled = shouldEnableEq
                 if (shouldEnableEq) {
                     val range = eq.bandLevelRange
-                    current.bands.forEach { band ->
-                        if (band.index < eq.numberOfBands) {
-                            val baseGain = 0f
-                            val spatialOffset = if (spatialActive) {
-                                computeSpatialEqOffsetDb(band.centerFreqHz, current.surroundMode, current.spatialAudioMode)
-                            } else {
-                                0f
-                            }
-                            val milliBels = ((baseGain + spatialOffset) * 100f).roundToInt()
-                                .coerceIn(range[0].toInt(), range[1].toInt()).toShort()
-                            eq.setBandLevel(band.index.toShort(), milliBels)
+                    // Surround/spatial offset is a function of frequency,
+                    // so it must be evaluated at each HARDWARE band's own
+                    // centre frequency, never mapped by ordinal position
+                    // from the 10 UI bands (31 Hz..16 kHz). Hardware EQ
+                    // band counts/centres differ per device (commonly
+                    // 5 bands near 60/230/910/3600/14000 Hz): index
+                    // mapping wrote the 31..500 Hz offsets onto those
+                    // bands and never touched hardware bands past the
+                    // UI count, leaving stale levels behind. Iterating
+                    // every hardware band also zeroes leftovers when
+                    // spatial is switched off. User EQ gain stays in the
+                    // Enbees PCM DSP, so the hardware base gain is 0.
+                    val hardwareBandCount = eq.numberOfBands.toInt()
+                    for (hardwareBand in 0 until hardwareBandCount) {
+                        // getCenterFreq returns milliHz.
+                        val centerFreqHz = (eq.getCenterFreq(hardwareBand.toShort()) / 1000)
+                            .coerceAtLeast(1)
+                        val spatialOffset = if (spatialActive) {
+                            computeSpatialEqOffsetDb(centerFreqHz, current.surroundMode, current.spatialAudioMode)
+                        } else {
+                            0f
                         }
+                        val milliBels = (spatialOffset * 100f).roundToInt()
+                            .coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                        eq.setBandLevel(hardwareBand.toShort(), milliBels)
                     }
                 }
                 if (usbExclusiveBypass && eq.enabled) bypassVerified = false

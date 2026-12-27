@@ -150,4 +150,29 @@ class UsbBitPerfectAndBadgeTest {
         assertEquals(0x81, selected.feedbackEndpointAddress)
         assertTrue(selected.supportedSampleRates.contains(96_000))
     }
+
+    @Test
+    fun usbDescriptorParser_uac2_readsClockIdAndIntervalFromDescriptor() {
+        // AC interface with clock source ID 0x2A, output terminal 2 fed by
+        // clock 0x2A; AS alt 1 links terminal 2, 24-bit in 4-byte slot,
+        // OUT endpoint bInterval 4 (high-speed, 1 ms packets).
+        val raw = byteArrayOf(
+            9, 0x04, 0, 0, 1, 0x01, 0x01, 0x20, 0, // AC interface
+            8, 0x24, 0x0A, 0x2A, 0x03, 0x03, 0, 0, // clock source ID 0x2A
+            9, 0x24, 0x03, 2, 0x01, 0x01, 0, 1, 0x2A, // output terminal, clock 0x2A
+            9, 0x04, 1, 1, 1, 0x01, 0x02, 0x20, 0, // AS alt 1 UAC2
+            16, 0x24, 0x01, 2, 0, 0x01, 1, 0, 0, 0, 2, 0x03, 0, 0, 0, 0, // AS_GENERAL link=2, 2ch
+            6, 0x24, 0x02, 0x01, 4, 24, // FORMAT_TYPE_I: 4-byte slot, 24-bit
+            7, 0x05, 0x01, 0x05, 0x00, 0x02, 4 // ISO OUT mps=512 bInterval=4
+        )
+        val profiles = UsbDescriptorParser.parseAudioStreamingProfiles(raw)
+        assertEquals(1, profiles.size)
+        val p = profiles[0]
+        assertEquals(0x2A, p.clockSourceId)
+        assertEquals(4, p.subSlotBytes)
+        assertEquals(24, p.bitDepth)
+        assertEquals(4, p.endpointInterval)
+        assertEquals(1000, p.packetIntervalUs(48_000))
+        assertEquals(1000, p.packetIntervalUs(192_000))
+    }
 }

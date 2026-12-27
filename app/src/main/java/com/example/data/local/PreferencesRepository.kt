@@ -12,11 +12,20 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 
 private val Context.enbeesDataStore: DataStore<Preferences> by preferencesDataStore(name = "enbees_settings")
+
+// Secrets only (Spotify/Discord access + refresh tokens, Discord webhook URL).
+// This file (files/datastore/enbees_tokens.preferences_pb) is excluded from
+// cloud backup and device transfer in backup_rules.xml /
+// data_extraction_rules.xml, while enbees_settings stays backed up.
+private val Context.enbeesTokensDataStore: DataStore<Preferences> by preferencesDataStore(name = "enbees_tokens")
 
 data class UserAudioPreferences(
     val darkTheme: Boolean = true,
@@ -138,6 +147,9 @@ class PreferencesRepository(private val context: Context) {
         val DISCORD_WEBHOOK_URL = stringPreferencesKey("discord_webhook_url")
         val DISCORD_AUTO_SHARE_ENABLED = booleanPreferencesKey("discord_auto_share_enabled")
         val DISCORD_LISTENING_STATS_JSON = stringPreferencesKey("discord_listening_stats_json")
+        // Token-store only: set once legacy secrets have been moved out of
+        // enbees_settings, so a later restore/clear can never resurrect them.
+        val TOKENS_MIGRATED_FROM_SETTINGS = booleanPreferencesKey("tokens_migrated_from_settings_v1")
     }
 
     private val startupPrefs by lazy {
@@ -195,85 +207,144 @@ class PreferencesRepository(private val context: Context) {
             .apply()
     }
 
-    val preferencesFlow: Flow<UserAudioPreferences> = context.enbeesDataStore.data.map { prefs ->
-        val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
-        val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
-            ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
-        val isDarkFallback = prefs[Keys.DARK_THEME] ?: true
-        val savedTheme = prefs[Keys.SELECTED_THEME_ID]
-            ?: if (isDarkFallback) "ENBEES_SIGNATURE" else "ROYAL_MANUSCRIPT"
-        val savedLanguageCode = prefs[Keys.APP_LANGUAGE_CODE]
-        val hasSelectedInitialLang = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE]
-            ?: (savedLanguageCode != null)
-        UserAudioPreferences(
-            darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
-            selectedThemeId = savedTheme,
-            eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
-            bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
-            activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
-            customBandGainsCsv = prefs[Keys.CUSTOM_BAND_GAINS_CSV] ?: "1.5,0.8,0.0,1.2,2.0",
-            bassBoostStrength = prefs[Keys.BASS_BOOST_STRENGTH] ?: 250,
-            virtualizerStrength = prefs[Keys.VIRTUALIZER_STRENGTH] ?: 180,
-            preAmpDb = prefs[Keys.PRE_AMP_DB] ?: 0f,
-            reminderMinutes = prefs[Keys.REMINDER_MINUTES] ?: 60,
-            autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
-            prioritizeHiResSort = prioritizeHiRes,
-            librarySortOption = savedSort,
-            autoFetchLyrics = prefs[Keys.AUTO_FETCH_LYRICS] ?: true,
-            appLanguageCode = savedLanguageCode ?: "en",
-            hasSelectedInitialLanguage = hasSelectedInitialLang,
-            smartShuffleEnabled = prefs[Keys.SMART_SHUFFLE_ENABLED] ?: true,
-            updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
-            powerDataSaverEnabled = prefs[Keys.POWER_DATA_SAVER_ENABLED] ?: false,
-            aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
-            carAudioBoostEnabled = prefs[Keys.CAR_AUDIO_BOOST_ENABLED] ?: false,
-            hasRestoredBackupOnInstall = prefs[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] ?: false,
-            playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT_STYLE] ?: "ENBEES_SIGNATURE",
-            audioOutputDriver = prefs[Keys.AUDIO_OUTPUT_DRIVER] ?: "AAUDIO",
-            outputSampleRateMode = prefs[Keys.OUTPUT_SAMPLE_RATE_MODE] ?: "AUTO",
-            float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,
-            aodEnabled = prefs[Keys.AOD_ENABLED] ?: false,
-            aodStyle = prefs[Keys.AOD_STYLE] ?: "VINYL_SILHOUETTE",
-            surroundMode = prefs[Keys.SURROUND_MODE] ?: "OFF",
-            spatialAudioMode = prefs[Keys.SPATIAL_AUDIO_MODE] ?: "OFF",
-            crossfeedEnabled = prefs[Keys.CROSSFEED_ENABLED] ?: true,
-            crossfeedStrength = prefs[Keys.CROSSFEED_STRENGTH] ?: 0.22f,
-            headphoneModel = prefs[Keys.HEADPHONE_MODEL] ?: "",
-            headphoneCorrectionEnabled = prefs[Keys.HEADPHONE_CORRECTION_ENABLED] ?: false,
-            headphoneGainsCsv = prefs[Keys.HEADPHONE_GAINS_CSV] ?: "",
-            headphoneSourcePath = prefs[Keys.HEADPHONE_SOURCE_PATH] ?: "",
-            hasCompletedTasteOnboarding = prefs[Keys.HAS_COMPLETED_TASTE_ONBOARDING] ?: false,
-            favoriteGenresCsv = prefs[Keys.FAVORITE_GENRES_CSV] ?: "",
-            favoriteArtistsCsv = prefs[Keys.FAVORITE_ARTISTS_CSV] ?: "",
-            dislikedTrackIdsCsv = prefs[Keys.DISLIKED_TRACK_IDS_CSV] ?: "",
-            dislikedIdentityKeysCsv = prefs[Keys.DISLIKED_IDENTITY_KEYS_CSV] ?: "",
-            spotifyAccessToken = prefs[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
-            spotifyRefreshToken = prefs[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
-            spotifyExpiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT_MS] ?: 0L,
-            spotifyDisplayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
-            spotifyTopArtistsCsv = prefs[Keys.SPOTIFY_TOP_ARTISTS_CSV] ?: "",
-            spotifyTopTracksJson = prefs[Keys.SPOTIFY_TOP_TRACKS_JSON] ?: "",
-            discordAccessToken = prefs[Keys.DISCORD_ACCESS_TOKEN] ?: "",
-            discordRefreshToken = prefs[Keys.DISCORD_REFRESH_TOKEN] ?: "",
-            discordUsername = prefs[Keys.DISCORD_USERNAME] ?: "",
-            discordWebhookUrl = prefs[Keys.DISCORD_WEBHOOK_URL] ?: "",
-            discordAutoShareEnabled = prefs[Keys.DISCORD_AUTO_SHARE_ENABLED] ?: true,
-            discordListeningStatsJson = prefs[Keys.DISCORD_LISTENING_STATS_JSON] ?: "",
-            isLoaded = true
-        )
-    }.onEach { loaded ->
-        val resolved = com.example.ui.theme.AppThemeOption.fromKey(loaded.selectedThemeId, loaded.darkTheme)
-        startupPrefs.edit()
-            .putString(CACHE_KEY_SELECTED_THEME_ID, resolved.name)
-            .putBoolean(CACHE_KEY_DARK_THEME, resolved.isDark)
-            .putString(CACHE_KEY_APP_LANGUAGE_CODE, loaded.appLanguageCode)
-            .putBoolean(CACHE_KEY_HAS_SELECTED_LANG, loaded.hasSelectedInitialLanguage)
-            .putBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, loaded.hasCompletedTasteOnboarding)
-            .putString(CACHE_KEY_PLAYER_LAYOUT, loaded.playerLayoutStyle)
-            .apply()
+    // One-time move of secrets that older builds kept in enbees_settings
+    // (which is backed up) into enbees_tokens (which is not). Runs before the
+    // first preferencesFlow emission. Idempotent and crash-safe: tokens are
+    // written (only into blank slots, so a fresh login always wins) and the
+    // migrated flag is set in the same edit, then the legacy keys are
+    // scrubbed from enbees_settings. If a previous run died between the two
+    // edits, the flag is already set, so the next run only scrubs and never
+    // re-imports (a cleared session cannot come back).
+    private suspend fun migrateLegacyTokensIfNeeded() {
+        val tokenPrefs = context.enbeesTokensDataStore.data.first()
+        val legacyPrefs = context.enbeesDataStore.data.first()
+        val hasLegacySecrets = legacyPrefs[Keys.SPOTIFY_ACCESS_TOKEN] != null ||
+            legacyPrefs[Keys.SPOTIFY_REFRESH_TOKEN] != null ||
+            legacyPrefs[Keys.DISCORD_ACCESS_TOKEN] != null ||
+            legacyPrefs[Keys.DISCORD_REFRESH_TOKEN] != null ||
+            legacyPrefs[Keys.DISCORD_WEBHOOK_URL] != null
+        if (!hasLegacySecrets && tokenPrefs[Keys.TOKENS_MIGRATED_FROM_SETTINGS] == true) return
+        if (tokenPrefs[Keys.TOKENS_MIGRATED_FROM_SETTINGS] != true) {
+            context.enbeesTokensDataStore.edit { tokens ->
+                if (tokens[Keys.SPOTIFY_ACCESS_TOKEN].isNullOrBlank()) {
+                    legacyPrefs[Keys.SPOTIFY_ACCESS_TOKEN]?.takeIf { it.isNotBlank() }
+                        ?.let { tokens[Keys.SPOTIFY_ACCESS_TOKEN] = it }
+                }
+                if (tokens[Keys.SPOTIFY_REFRESH_TOKEN].isNullOrBlank()) {
+                    legacyPrefs[Keys.SPOTIFY_REFRESH_TOKEN]?.takeIf { it.isNotBlank() }
+                        ?.let { tokens[Keys.SPOTIFY_REFRESH_TOKEN] = it }
+                }
+                if (tokens[Keys.DISCORD_ACCESS_TOKEN].isNullOrBlank()) {
+                    legacyPrefs[Keys.DISCORD_ACCESS_TOKEN]?.takeIf { it.isNotBlank() }
+                        ?.let { tokens[Keys.DISCORD_ACCESS_TOKEN] = it }
+                }
+                if (tokens[Keys.DISCORD_REFRESH_TOKEN].isNullOrBlank()) {
+                    legacyPrefs[Keys.DISCORD_REFRESH_TOKEN]?.takeIf { it.isNotBlank() }
+                        ?.let { tokens[Keys.DISCORD_REFRESH_TOKEN] = it }
+                }
+                if (tokens[Keys.DISCORD_WEBHOOK_URL].isNullOrBlank()) {
+                    legacyPrefs[Keys.DISCORD_WEBHOOK_URL]?.takeIf { it.isNotBlank() }
+                        ?.let { tokens[Keys.DISCORD_WEBHOOK_URL] = it }
+                }
+                tokens[Keys.TOKENS_MIGRATED_FROM_SETTINGS] = true
+            }
+        }
+        if (hasLegacySecrets) {
+            context.enbeesDataStore.edit { prefs ->
+                prefs.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+                prefs.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+                prefs.remove(Keys.DISCORD_ACCESS_TOKEN)
+                prefs.remove(Keys.DISCORD_REFRESH_TOKEN)
+                prefs.remove(Keys.DISCORD_WEBHOOK_URL)
+            }
+        }
     }
+
+    val preferencesFlow: Flow<UserAudioPreferences> = flow {
+        migrateLegacyTokensIfNeeded()
+        emitAll(combinedPreferencesFlow())
+    }
+
+    private fun combinedPreferencesFlow(): Flow<UserAudioPreferences> =
+        combine(context.enbeesDataStore.data, context.enbeesTokensDataStore.data) { prefs, tokens ->
+            val prioritizeHiRes = prefs[Keys.PRIORITIZE_HIRES_SORT] ?: true
+            val savedSort = prefs[Keys.LIBRARY_SORT_OPTION]
+                ?: if (prioritizeHiRes) "QUALITY_DESC" else "TITLE_ASC"
+            val isDarkFallback = prefs[Keys.DARK_THEME] ?: true
+            val savedTheme = prefs[Keys.SELECTED_THEME_ID]
+                ?: if (isDarkFallback) "ENBEES_SIGNATURE" else "ROYAL_MANUSCRIPT"
+            val savedLanguageCode = prefs[Keys.APP_LANGUAGE_CODE]
+            val hasSelectedInitialLang = prefs[Keys.HAS_SELECTED_INITIAL_LANGUAGE]
+                ?: (savedLanguageCode != null)
+            UserAudioPreferences(
+                darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
+                selectedThemeId = savedTheme,
+                eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
+                bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
+                activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
+                customBandGainsCsv = prefs[Keys.CUSTOM_BAND_GAINS_CSV] ?: "1.5,0.8,0.0,1.2,2.0",
+                bassBoostStrength = prefs[Keys.BASS_BOOST_STRENGTH] ?: 250,
+                virtualizerStrength = prefs[Keys.VIRTUALIZER_STRENGTH] ?: 180,
+                preAmpDb = prefs[Keys.PRE_AMP_DB] ?: 0f,
+                reminderMinutes = prefs[Keys.REMINDER_MINUTES] ?: 60,
+                autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
+                prioritizeHiResSort = prioritizeHiRes,
+                librarySortOption = savedSort,
+                autoFetchLyrics = prefs[Keys.AUTO_FETCH_LYRICS] ?: true,
+                appLanguageCode = savedLanguageCode ?: "en",
+                hasSelectedInitialLanguage = hasSelectedInitialLang,
+                smartShuffleEnabled = prefs[Keys.SMART_SHUFFLE_ENABLED] ?: true,
+                updateChannel = prefs[Keys.UPDATE_CHANNEL] ?: "stable",
+                autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+                lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+                powerDataSaverEnabled = prefs[Keys.POWER_DATA_SAVER_ENABLED] ?: false,
+                aiOptimizationSummary = prefs[Keys.AI_OPTIMIZATION_SUMMARY] ?: "",
+                carAudioBoostEnabled = prefs[Keys.CAR_AUDIO_BOOST_ENABLED] ?: false,
+                hasRestoredBackupOnInstall = prefs[Keys.HAS_RESTORED_BACKUP_ON_INSTALL] ?: false,
+                playerLayoutStyle = prefs[Keys.PLAYER_LAYOUT_STYLE] ?: "ENBEES_SIGNATURE",
+                audioOutputDriver = prefs[Keys.AUDIO_OUTPUT_DRIVER] ?: "AAUDIO",
+                outputSampleRateMode = prefs[Keys.OUTPUT_SAMPLE_RATE_MODE] ?: "AUTO",
+                float32PcmEnabled = prefs[Keys.FLOAT32_PCM_ENABLED] ?: true,
+                aodEnabled = prefs[Keys.AOD_ENABLED] ?: false,
+                aodStyle = prefs[Keys.AOD_STYLE] ?: "VINYL_SILHOUETTE",
+                surroundMode = prefs[Keys.SURROUND_MODE] ?: "OFF",
+                spatialAudioMode = prefs[Keys.SPATIAL_AUDIO_MODE] ?: "OFF",
+                crossfeedEnabled = prefs[Keys.CROSSFEED_ENABLED] ?: true,
+                crossfeedStrength = prefs[Keys.CROSSFEED_STRENGTH] ?: 0.22f,
+                headphoneModel = prefs[Keys.HEADPHONE_MODEL] ?: "",
+                headphoneCorrectionEnabled = prefs[Keys.HEADPHONE_CORRECTION_ENABLED] ?: false,
+                headphoneGainsCsv = prefs[Keys.HEADPHONE_GAINS_CSV] ?: "",
+                headphoneSourcePath = prefs[Keys.HEADPHONE_SOURCE_PATH] ?: "",
+                hasCompletedTasteOnboarding = prefs[Keys.HAS_COMPLETED_TASTE_ONBOARDING] ?: false,
+                favoriteGenresCsv = prefs[Keys.FAVORITE_GENRES_CSV] ?: "",
+                favoriteArtistsCsv = prefs[Keys.FAVORITE_ARTISTS_CSV] ?: "",
+                dislikedTrackIdsCsv = prefs[Keys.DISLIKED_TRACK_IDS_CSV] ?: "",
+                dislikedIdentityKeysCsv = prefs[Keys.DISLIKED_IDENTITY_KEYS_CSV] ?: "",
+                spotifyAccessToken = tokens[Keys.SPOTIFY_ACCESS_TOKEN] ?: "",
+                spotifyRefreshToken = tokens[Keys.SPOTIFY_REFRESH_TOKEN] ?: "",
+                spotifyExpiresAtMs = prefs[Keys.SPOTIFY_EXPIRES_AT_MS] ?: 0L,
+                spotifyDisplayName = prefs[Keys.SPOTIFY_DISPLAY_NAME] ?: "",
+                spotifyTopArtistsCsv = prefs[Keys.SPOTIFY_TOP_ARTISTS_CSV] ?: "",
+                spotifyTopTracksJson = prefs[Keys.SPOTIFY_TOP_TRACKS_JSON] ?: "",
+                discordAccessToken = tokens[Keys.DISCORD_ACCESS_TOKEN] ?: "",
+                discordRefreshToken = tokens[Keys.DISCORD_REFRESH_TOKEN] ?: "",
+                discordUsername = prefs[Keys.DISCORD_USERNAME] ?: "",
+                discordWebhookUrl = tokens[Keys.DISCORD_WEBHOOK_URL] ?: "",
+                discordAutoShareEnabled = prefs[Keys.DISCORD_AUTO_SHARE_ENABLED] ?: true,
+                discordListeningStatsJson = prefs[Keys.DISCORD_LISTENING_STATS_JSON] ?: "",
+                isLoaded = true
+            )
+        }.onEach { loaded ->
+            val resolved = com.example.ui.theme.AppThemeOption.fromKey(loaded.selectedThemeId, loaded.darkTheme)
+            startupPrefs.edit()
+                .putString(CACHE_KEY_SELECTED_THEME_ID, resolved.name)
+                .putBoolean(CACHE_KEY_DARK_THEME, resolved.isDark)
+                .putString(CACHE_KEY_APP_LANGUAGE_CODE, loaded.appLanguageCode)
+                .putBoolean(CACHE_KEY_HAS_SELECTED_LANG, loaded.hasSelectedInitialLanguage)
+                .putBoolean(CACHE_KEY_HAS_TASTE_ONBOARDING, loaded.hasCompletedTasteOnboarding)
+                .putString(CACHE_KEY_PLAYER_LAYOUT, loaded.playerLayoutStyle)
+                .apply()
+        }
 
     suspend fun setDarkTheme(dark: Boolean) {
         var resolvedNext: com.example.ui.theme.AppThemeOption? = null
@@ -442,9 +513,15 @@ class PreferencesRepository(private val context: Context) {
         topArtistsCsv: String,
         topTracksJson: String
     ) {
-        context.enbeesDataStore.edit {
+        context.enbeesTokensDataStore.edit {
             it[Keys.SPOTIFY_ACCESS_TOKEN] = accessToken
             it[Keys.SPOTIFY_REFRESH_TOKEN] = refreshToken
+            it[Keys.TOKENS_MIGRATED_FROM_SETTINGS] = true
+        }
+        context.enbeesDataStore.edit {
+            // Scrub any legacy copies so secrets never sit in the backed-up file.
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
             it[Keys.SPOTIFY_EXPIRES_AT_MS] = expiresAtMs
             it[Keys.SPOTIFY_DISPLAY_NAME] = displayName
             it[Keys.SPOTIFY_TOP_ARTISTS_CSV] = topArtistsCsv
@@ -453,9 +530,14 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun clearSpotifySession() {
+        context.enbeesTokensDataStore.edit {
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
+            it[Keys.TOKENS_MIGRATED_FROM_SETTINGS] = true
+        }
         context.enbeesDataStore.edit {
-            it[Keys.SPOTIFY_ACCESS_TOKEN] = ""
-            it[Keys.SPOTIFY_REFRESH_TOKEN] = ""
+            it.remove(Keys.SPOTIFY_ACCESS_TOKEN)
+            it.remove(Keys.SPOTIFY_REFRESH_TOKEN)
             it[Keys.SPOTIFY_EXPIRES_AT_MS] = 0L
             it[Keys.SPOTIFY_DISPLAY_NAME] = ""
             it[Keys.SPOTIFY_TOP_ARTISTS_CSV] = ""
@@ -469,20 +551,33 @@ class PreferencesRepository(private val context: Context) {
         username: String,
         webhookUrl: String
     ) {
-        context.enbeesDataStore.edit {
+        context.enbeesTokensDataStore.edit {
             it[Keys.DISCORD_ACCESS_TOKEN] = accessToken
             it[Keys.DISCORD_REFRESH_TOKEN] = refreshToken
-            it[Keys.DISCORD_USERNAME] = username
             it[Keys.DISCORD_WEBHOOK_URL] = webhookUrl
+            it[Keys.TOKENS_MIGRATED_FROM_SETTINGS] = true
+        }
+        context.enbeesDataStore.edit {
+            // Scrub any legacy copies so secrets never sit in the backed-up file.
+            it.remove(Keys.DISCORD_ACCESS_TOKEN)
+            it.remove(Keys.DISCORD_REFRESH_TOKEN)
+            it.remove(Keys.DISCORD_WEBHOOK_URL)
+            it[Keys.DISCORD_USERNAME] = username
         }
     }
 
     suspend fun clearDiscordSession() {
+        context.enbeesTokensDataStore.edit {
+            it.remove(Keys.DISCORD_ACCESS_TOKEN)
+            it.remove(Keys.DISCORD_REFRESH_TOKEN)
+            it.remove(Keys.DISCORD_WEBHOOK_URL)
+            it[Keys.TOKENS_MIGRATED_FROM_SETTINGS] = true
+        }
         context.enbeesDataStore.edit {
-            it[Keys.DISCORD_ACCESS_TOKEN] = ""
-            it[Keys.DISCORD_REFRESH_TOKEN] = ""
+            it.remove(Keys.DISCORD_ACCESS_TOKEN)
+            it.remove(Keys.DISCORD_REFRESH_TOKEN)
+            it.remove(Keys.DISCORD_WEBHOOK_URL)
             it[Keys.DISCORD_USERNAME] = ""
-            it[Keys.DISCORD_WEBHOOK_URL] = ""
             it[Keys.DISCORD_LISTENING_STATS_JSON] = ""
         }
     }

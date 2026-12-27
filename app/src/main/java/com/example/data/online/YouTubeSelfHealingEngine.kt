@@ -110,7 +110,12 @@ class YouTubeSelfHealingEngine(
             if (!resolvedClient.isNullOrBlank()) {
                 lastClientNameByVideoId[videoId] = resolvedClient
             }
-            healingAttemptCountByVideoId.remove(videoId)
+            // A successful resolve is NOT successful playback: the healed
+            // stream can still be refused by the player (403 mid-track).
+            // Clearing the attempt budget here made the 4x cap unreachable
+            // whenever each heal resolved fine but playback kept failing.
+            // The budget is reset only by resetHealingAttempts(), called
+            // after the track has actually played sustainedly.
         }
     }
 
@@ -206,10 +211,19 @@ class YouTubeSelfHealingEngine(
         return count <= maxAttempts
     }
 
+    /**
+     * Full reset of one video's recovery budget: attempt count, failed
+     * strategies, and temporarily excluded clients. Call this only once
+     * the track has genuinely played (sustained playback), never on a
+     * mere successful resolve, or a stream that plays briefly then
+     * errors would re-arm healing forever.
+     */
     fun resetHealingAttempts(videoId: String) {
-        healingAttemptCountByVideoId.remove(videoId)
-        failedStrategiesByVideoId.remove(videoId)
-        val prefix = "${videoId.trim()}|"
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank()) return
+        healingAttemptCountByVideoId.remove(cleanId)
+        failedStrategiesByVideoId.remove(cleanId)
+        val prefix = "$cleanId|"
         excludedClientUntilByKey.keys.removeIf { it.startsWith(prefix) }
     }
 

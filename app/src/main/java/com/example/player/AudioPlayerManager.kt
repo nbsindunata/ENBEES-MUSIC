@@ -287,6 +287,13 @@ class AudioPlayerManager(
     private val onQueueEnded: (TrackEntity) -> Unit = {},
     private val isSmartShuffleEnabled: () -> Boolean = { true },
     private val onRequestStreamHealing: (track: TrackEntity, resumePositionMs: Long, errorCode: Int, errorMessage: String?) -> Boolean = { _, _, _, _ -> false },
+    // The user (or auto-advance) moved to a different track: any stream
+    // healing still running for the previous track must be cancelled so
+    // its result can never overwrite the new track.
+    private val onCancelStreamHealing: () -> Unit = {},
+    // The current track has played sustainedly, so its stream is proven
+    // good and the per-video healing budget may be reset.
+    private val onStreamPlaybackSucceeded: (TrackEntity) -> Unit = {},
     private val onTrackReadyForPrefetch: (TrackEntity) -> Unit = {},
     private val onManualSkipNext: (track: TrackEntity, positionMs: Long, isSmartRecommendation: Boolean) -> Unit = { _, _, _ -> }
 ) {
@@ -308,6 +315,14 @@ class AudioPlayerManager(
     private var lastStartedStableId: String? = null
     private var lastReadyPrefetchStableId: String? = null
     private var notifiedQueueEndForStableId: String? = null
+    // Sustained-playback tracking for the healing-budget reset. Only
+    // accumulated isPlaying time counts; STATE_READY alone must not
+    // reset the budget or a stream that loads, plays a moment, then
+    // errors mid-track would re-arm healing forever (same trap the
+    // PlaybackService recovery budget documents).
+    private var sustainedPlayStableId: String? = null
+    private var sustainedPlayMs: Long = 0L
+    private var sustainedPlayNotifiedStableId: String? = null
 
     private data class PendingPlayRequest(
         val tracks: List<TrackEntity>,
@@ -321,6 +336,12 @@ class AudioPlayerManager(
         Player.REPEAT_MODE_ALL -> RepeatModeOption.ALL
         Player.REPEAT_MODE_ONE -> RepeatModeOption.ONE
         else -> RepeatModeOption.OFF
+    }
+
+    private fun resetSustainedPlayTracking() {
+        sustainedPlayStableId = null
+        sustainedPlayMs = 0L
+        sustainedPlayNotifiedStableId = null
     }
 
     private val playerListener = object : Player.Listener {
@@ -348,6 +369,18 @@ class AudioPlayerManager(
             }?.takeIf { it >= 0 }
             val matched = globalIdx?.let { queueTracks[it] } ?: mediaItem?.toTrackEntity()
             val index = globalIdx ?: controller?.currentMediaItemIndex ?: -1
+            // A transition to a genuinely different track (manual Next/
+            // Previous, queue tap, notification/headset skip that bypass
+            // this manager, or auto-advance) supersedes any healing
+            // still running for the previous track. A healed replacement
+            // keeps the same stableId, so it never cancels itself here.
+            val previousStableId = _state.value.currentTrack?.stableId
+            if (matched != null && previousStableId != null &&
+                matched.stableId != previousStableId
+            ) {
+                onCancelStreamHealing()
+                resetSustainedPlayTracking()
+            }
             notifiedQueueEndForStableId = null
             lastReadyPrefetchStableId = null
             _state.value = _state.value.copy(
@@ -447,6 +480,11 @@ class AudioPlayerManager(
             val hasBackup = BackupStreamRegistry.hasBackup(currentUri) ||
                 BackupStreamRegistry.wasRecentlySwitchedToBackup(currentUri) ||
                 BackupStreamRegistry.wasRecentlySwitchedToBackup(stableUri)
+
+            // Any error means this stream is not proven good: sustained
+            // playback must be earned again before the healing budget
+            // for this track may reset.
+            resetSustainedPlayTracking()
 
             if (isCodecReclaimed || hasBackup) return
 
@@ -603,6 +641,7 @@ class AudioPlayerManager(
         }
 
         if (isPlaying || isBuffering) startProgressLoop() else stopProgressLoop()
+        restoreSleepCountdownFromBridge()
     }
 
     fun disconnect() {
@@ -631,6 +670,10 @@ class AudioPlayerManager(
             return
         }
         if (tracks.isEmpty()) return
+        // Starting a queue supersedes healing for whatever played
+        // before; a late heal result must not overwrite this queue.
+        onCancelStreamHealing()
+        resetSustainedPlayTracking()
         try {
             val rawSafeIndex = startIndex.coerceIn(0, tracks.lastIndex)
             val targetTrack = tracks[rawSafeIndex]
@@ -863,7 +906,36 @@ class AudioPlayerManager(
             return
         }
         val c = controller ?: return
-        val idx = c.currentMediaItemIndex.coerceAtLeast(0)
+        // Stale-result guard: healing is asynchronous and the user may
+        // have moved to another track meanwhile. Only swap the stream
+        // if the healed track is still the current one, in both the UI
+        // state and the controller window; otherwise drop the result
+        // instead of overwriting the new track.
+        val current = _state.value.currentTrack
+        val idx = c.currentMediaItemIndex
+        val controllerMediaId = if (idx in 0 until c.mediaItemCount) {
+            c.getMediaItemAt(idx).mediaId
+        } else {
+            null
+        }
+        val stillCurrent = current != null &&
+            (current.stableId == healedTrack.stableId ||
+                current.stableId == healedTrack.canonicalUri) &&
+            (controllerMediaId == healedTrack.stableId ||
+                controllerMediaId == current.stableId ||
+                controllerMediaId == current.uriString)
+        if (!stillCurrent) {
+            Log.w(
+                TAG,
+                "Dropping stale healed stream for ${healedTrack.stableId}; " +
+                    "current is ${current?.stableId}"
+            )
+            return
+        }
+        // Respect a pause pressed while healing ran: playWhenReady is
+        // false only if the user (or focus loss) paused, so resume
+        // playback only when it was still wanted.
+        val resumePlay = c.playWhenReady
         queueTracks = queueTracks.map {
             if (it.stableId == healedTrack.stableId || it.uriString == healedTrack.uriString) healedTrack else it
         }
@@ -873,11 +945,16 @@ class AudioPlayerManager(
             isSelfHealing = false,
             errorMessage = null
         )
+        // The replacement stream must prove itself again: re-fire the
+        // ready/prefetch signal and re-earn the sustained-playback
+        // healing-budget reset.
+        lastReadyPrefetchStableId = null
+        resetSustainedPlayTracking()
         runCatching {
             c.replaceMediaItem(idx, healedTrack.toMediaItem())
             c.seekTo(idx, resumePositionMs.coerceAtLeast(0L))
             c.prepare()
-            c.play()
+            if (resumePlay) c.play()
         }.onFailure { t ->
             Log.e(TAG, "Failed to swap healed stream: ${t.message}", t)
             _state.value = _state.value.copy(
@@ -920,6 +997,15 @@ class AudioPlayerManager(
         controller?.pause()
     }
 
+    /**
+     * True while playback is wanted (playing, buffering toward play, or
+     * errored with playWhenReady still set). False only after an
+     * explicit pause/focus-loss pause, unlike isPlaying which is also
+     * false in the error state. Recovery paths use this so they never
+     * force playback over a user pause.
+     */
+    fun isPlaybackWanted(): Boolean = controller?.playWhenReady == true
+
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         controller?.seekTo(clamped)
@@ -927,6 +1013,9 @@ class AudioPlayerManager(
     }
 
     fun skipNext() {
+        // Next supersedes healing for the track being left, whichever
+        // branch below actually performs the move.
+        onCancelStreamHealing()
         val c = controller ?: return
         val currentTrack = _state.value.currentTrack
         val posMs = c.currentPosition.coerceAtLeast(0L)
@@ -969,10 +1058,13 @@ class AudioPlayerManager(
         val c = controller ?: return
         val globalIdx = _state.value.currentIndex
         if (c.currentPosition > 3500L) {
+            // Restarting the same track: healing for it stays valid.
             c.seekTo(0L)
         } else if (c.hasPreviousMediaItem()) {
+            onCancelStreamHealing()
             c.seekToPreviousMediaItem()
         } else if (globalIdx > 0 && globalIdx - 1 in queueTracks.indices) {
+            onCancelStreamHealing()
             playQueue(
                 tracks = queueTracks,
                 startIndex = globalIdx - 1,
@@ -992,6 +1084,13 @@ class AudioPlayerManager(
         if (index !in queueTracks.indices) return
         val c = controller ?: return
         val targetTrack = queueTracks[index]
+        // Jumping to a different queue entry supersedes healing for the
+        // track being left (the playQueue branch cancels again, which
+        // is harmless).
+        if (targetTrack.stableId != _state.value.currentTrack?.stableId) {
+            onCancelStreamHealing()
+            resetSustainedPlayTracking()
+        }
         val localIdx = index - controllerWindowStartIndex
         if (localIdx in 0 until c.mediaItemCount &&
             c.getMediaItemAt(localIdx).mediaId == targetTrack.stableId
@@ -1040,21 +1139,46 @@ class AudioPlayerManager(
     fun setSleepTimerMinutes(minutes: Int?) {
         sleepTimerJob?.cancel()
         if (minutes == null || minutes <= 0) {
+            AudioEngineBridge.setSleepTimerDeadlineMs(null)
             _state.value = _state.value.copy(sleepTimerRemainingMs = null)
             return
         }
-        var remaining = minutes * 60_000L
-        _state.value = _state.value.copy(sleepTimerRemainingMs = remaining)
+        // The deadline lives in the bridge and is enforced by
+        // PlaybackService, so it still fires after the app task is
+        // swiped away; this job only drives the countdown display.
+        val deadlineMs = System.currentTimeMillis() + minutes * 60_000L
+        AudioEngineBridge.setSleepTimerDeadlineMs(deadlineMs)
+        startSleepCountdown(deadlineMs)
+    }
+
+    private fun startSleepCountdown(deadlineMs: Long) {
+        sleepTimerJob?.cancel()
+        _state.value = _state.value.copy(
+            sleepTimerRemainingMs = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        )
         sleepTimerJob = scope.launch {
-            while (remaining > 0 && isActive) {
-                delay(1000L)
-                remaining -= 1000L
-                _state.value = _state.value.copy(sleepTimerRemainingMs = remaining.coerceAtLeast(0L))
+            while (isActive) {
+                val remaining = deadlineMs - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                _state.value = _state.value.copy(sleepTimerRemainingMs = remaining)
+                delay(minOf(1000L, remaining))
             }
             if (isActive) {
+                // Service normally pauses first; this is only a fallback
+                // for when the service is not running.
                 pausePlayback()
+                AudioEngineBridge.setSleepTimerDeadlineMs(null)
                 _state.value = _state.value.copy(sleepTimerRemainingMs = null)
             }
+        }
+    }
+
+    private fun restoreSleepCountdownFromBridge() {
+        val deadlineMs = AudioEngineBridge.sleepTimerDeadlineMs.value ?: return
+        if (deadlineMs > System.currentTimeMillis()) {
+            startSleepCountdown(deadlineMs)
+        } else {
+            AudioEngineBridge.setSleepTimerDeadlineMs(null)
         }
     }
 
@@ -1273,6 +1397,24 @@ class AudioPlayerManager(
                         newSessionMs += delta
                         pendingUnflushedMs += delta
                         if (pendingUnflushedMs >= 4000L) flushAccumulatedListeningTime()
+                        // Sustained actual playback proves the stream
+                        // good; only then may the healing budget reset.
+                        // Pausing simply stops accumulating, and any
+                        // error/transition/replacement resets tracking.
+                        val playingTrack = _state.value.currentTrack
+                        if (playingTrack != null && playingTrack.isOnlineStream) {
+                            if (sustainedPlayStableId != playingTrack.stableId) {
+                                sustainedPlayStableId = playingTrack.stableId
+                                sustainedPlayMs = 0L
+                            }
+                            sustainedPlayMs += delta
+                            if (sustainedPlayMs >= HEALING_BUDGET_RESET_PLAY_MS &&
+                                sustainedPlayNotifiedStableId != playingTrack.stableId
+                            ) {
+                                sustainedPlayNotifiedStableId = playingTrack.stableId
+                                onStreamPlaybackSucceeded(playingTrack)
+                            }
+                        }
                     }
                     lastTickTimeMs = now
 
@@ -1354,6 +1496,9 @@ class AudioPlayerManager(
 
     companion object {
         private const val TAG = "AudioPlayerManager"
+        // Accumulated isPlaying time that proves a stream good enough
+        // to reset its per-video healing budget.
+        private const val HEALING_BUDGET_RESET_PLAY_MS = 10_000L
         const val STREAM_MIN_BUFFER_MS = 45_000
         const val STREAM_MIN_BUFFER_LOW_RAM_MS = 30_000
         const val STREAM_MAX_BUFFER_MS = 90_000
@@ -2244,20 +2389,44 @@ class AudioPlayerManager(
                 return ErrorRecoveryState(currentId, resetCount + 1, consecutiveSkips)
             }
 
-            // Auto-skip only truly unplayable tracks. Network/HTTP stream
-            // errors belong to the healing path, which re-resolves the
-            // SAME song and resumes mid-track; skipping here raced it and
-            // made songs jump to next by themselves mid-playback. If
-            // healing ultimately fails, the ViewModel advances instead.
-            val shouldAutoSkip = isPermanent ||
-                error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                (resetCount >= MAX_RECOVERIES &&
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED)
-            if (shouldAutoSkip && player.hasNextMediaItem() && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
+            // Auto-skip truly unplayable tracks so the queue never stalls
+            // on a missing, corrupt, or unsupported local file. Network/HTTP
+            // stream errors still belong to the healing path, which
+            // re-resolves the SAME song and resumes mid-track; skipping
+            // those here raced it and made songs jump by themselves.
+            val isLocalSource = !resolvedPlaybackUri.startsWith("http", ignoreCase = true)
+            val isUnplayableLocal = isLocalSource && error.errorCode in setOf(
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+            )
+            val recoveriesExhausted = resetCount >= MAX_RECOVERIES && (
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    (isLocalSource && (
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+                        ))
+                )
+            val shouldAutoSkip = isPermanent || isUnplayableLocal || recoveriesExhausted
+            if (shouldAutoSkip && consecutiveSkips < MAX_CONSECUTIVE_SKIPS) {
                 runCatching {
-                    player.seekToNextMediaItem()
-                    player.prepare()
-                    if (resumePlay) player.play()
+                    if (player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                        player.prepare()
+                        if (resumePlay) player.play()
+                    } else {
+                        // Next track may live outside the controller window
+                        // (or need smart refill): let the app-side queue
+                        // advance instead of stalling on the broken item.
+                        player.pause()
+                        AudioEngineBridge.requestSkipNextFromSession()
+                    }
                 }.onFailure { t ->
                     Log.e(TAG, "Auto-skip after playback failure failed: ${t.message}", t)
                 }
@@ -2266,6 +2435,10 @@ class AudioPlayerManager(
                     recoveryCount = 0,
                     consecutiveSkips = consecutiveSkips + 1
                 )
+            }
+            if (shouldAutoSkip) {
+                // Skip budget exhausted: stop instead of error-looping.
+                runCatching { player.pause() }
             }
 
             return ErrorRecoveryState(currentId, resetCount, consecutiveSkips)

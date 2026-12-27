@@ -23,8 +23,15 @@ class EnbeesDspProcessor : AudioProcessor {
     private var inputFormat: AudioProcessor.AudioFormat = AudioProcessor.AudioFormat.NOT_SET
     private var outputBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
     private var ended = false
-    private var coeffs: Array<DoubleArray>? = null
-    private var coeffKey: String = ""
+    // Preallocated: coefficients are recomputed at most once per buffer,
+    // never per sample, and no string or array is allocated on the
+    // audio path while a slider is being dragged.
+    private val coeffs: Array<DoubleArray> = Array(10) { DoubleArray(5) }
+    private var coeffSampleRate: Int = 0
+    private val coeffGains = FloatArray(10) { Float.NaN }
+    private var bufferPreamp: Double = 1.0
+    private var bufferMix: Double = 0.0
+    private var bufferCrossfeed: Float = 0f
     private val state = Array(2) { Array(10) { DoubleArray(4) } }
     private val crossLow = DoubleArray(2)
     private var mix = 0.0
@@ -32,80 +39,94 @@ class EnbeesDspProcessor : AudioProcessor {
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         inputFormat = inputAudioFormat
-        coeffs = null
+        coeffSampleRate = 0
+        coeffGains.fill(Float.NaN)
         return inputAudioFormat
     }
 
     override fun isActive(): Boolean = inputFormat != AudioProcessor.AudioFormat.NOT_SET
 
-    private fun ensureCoeffs() {
-        val gains = smoothGains
-        val key = gains.joinToString(",") + "@" + inputFormat.sampleRate
-        if (key == coeffKey && coeffs != null) return
-        coeffKey = key
-        val sr = inputFormat.sampleRate.toDouble().coerceAtLeast(8000.0)
-        coeffs = Array(10) { band ->
+    /**
+     * Called once per input buffer. Advances the smoothed gains by the
+     * amount the old per-sample ramp would have covered over this
+     * buffer, then recomputes coefficients only if they changed.
+     */
+    private fun prepareBuffer(frameCount: Int) {
+        val maxStep = 0.02f * frameCount.coerceAtLeast(1)
+        var maxBoost = 0.0
+        for (band in 0 until 10) {
+            val target = EnbeesDspBus.gainsDb.getOrElse(band) { 0f }
+            val delta = (target - smoothGains[band]).coerceIn(-maxStep, maxStep)
+            smoothGains[band] += delta
+            if (smoothGains[band].toDouble() > maxBoost) maxBoost = smoothGains[band].toDouble()
+        }
+        // Auto preamp: pull down by half the largest boost; the limiter
+        // below catches remaining peaks.
+        bufferPreamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 40.0) else 1.0
+        bufferCrossfeed = EnbeesDspBus.crossfeed
+        // Smooth DSP on/off over ~30 ms, advanced once per buffer.
+        val targetMix = if (EnbeesDspBus.enabled) 1.0 else 0.0
+        val mixStep = 0.0002 * frameCount.coerceAtLeast(1)
+        mix += (targetMix - mix).coerceIn(-mixStep, mixStep)
+        bufferMix = mix
+
+        val sr = inputFormat.sampleRate
+        var unchanged = sr == coeffSampleRate
+        if (unchanged) {
+            for (band in 0 until 10) {
+                if (coeffGains[band] != smoothGains[band]) { unchanged = false; break }
+            }
+        }
+        if (unchanged) return
+        coeffSampleRate = sr
+        val srDouble = sr.toDouble().coerceAtLeast(8000.0)
+        for (band in 0 until 10) {
+            coeffGains[band] = smoothGains[band]
             val f = EnbeesDspBus.frequencies[band].toDouble()
-            val gainDb = gains.getOrElse(band) { 0f }.toDouble().coerceIn(-12.0, 12.0)
+            val gainDb = smoothGains[band].toDouble().coerceIn(-12.0, 12.0)
             val a = 10.0.pow(gainDb / 40.0)
-            val w = 2.0 * PI * f / sr
-            val q = 1.1
-            val alpha = sin(w) / (2.0 * q)
+            val w = 2.0 * PI * f / srDouble
+            val alpha = sin(w) / (2.0 * 1.1)
             val cosW = cos(w)
             val b0 = 1.0 + alpha * a
             val b1 = -2.0 * cosW
             val b2 = 1.0 - alpha * a
             val a0 = 1.0 + alpha / a
-            val a1 = -2.0 * cosW
-            val a2 = 1.0 - alpha / a
-            doubleArrayOf(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+            val c = coeffs[band]
+            c[0] = b0 / a0
+            c[1] = b1 / a0
+            c[2] = b2 / a0
+            c[3] = b1 / a0
+            c[4] = (1.0 - alpha / a) / a0
         }
     }
 
     private fun processSample(channel: Int, input: Double): Double {
-        // Smooth slider moves so dragging EQ does not crackle.
-        var gainsMoved = false
-        for (band in 0 until 10) {
-            val target = EnbeesDspBus.gainsDb.getOrElse(band) { 0f }
-            val delta = (target - smoothGains[band]).coerceIn(-0.02f, 0.02f)
-            if (delta != 0f) { smoothGains[band] += delta; gainsMoved = true }
-        }
-        if (gainsMoved) ensureCoeffs()
-        // Auto preamp: pull down by the largest boost so full-slider
-        // EQ does not clip; limiter below catches remaining peaks.
-        val maxBoost = smoothGains.maxOrNull()?.toDouble() ?: 0.0
-        val preamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 40.0) else 1.0
-        var x = input * preamp
-        val c = coeffs ?: return x
+        var x = input * bufferPreamp
+        val ch = channel.coerceIn(0, 1)
         for (band in 0 until 10) {
             if (smoothGains[band] == 0f) continue
-            val s = state[channel.coerceIn(0, 1)][band]
-            val y = c[band][0] * x + c[band][1] * s[0] + c[band][2] * s[1] -
-                c[band][3] * s[2] - c[band][4] * s[3]
-            s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y
+            val c = coeffs[band]
+            val st = state[ch][band]
+            val y = c[0] * x + c[1] * st[0] + c[2] * st[1] - c[3] * st[2] - c[4] * st[3]
+            st[1] = st[0]; st[0] = x; st[3] = st[2]; st[2] = y
             x = y
         }
         // Crossfeed: low-passed opposite channel mixed in, like
         // hearing speakers instead of isolated ear cups.
-        if (EnbeesDspBus.crossfeed > 0f) {
-            val other = 1 - channel.coerceIn(0, 1)
-            crossLow[channel.coerceIn(0, 1)] += 0.08 * (x - crossLow[channel.coerceIn(0, 1)])
-            x += EnbeesDspBus.crossfeed * crossLow[other]
-            x /= (1.0 + EnbeesDspBus.crossfeed * 0.5)
+        if (bufferCrossfeed > 0f) {
+            crossLow[ch] += 0.08 * (x - crossLow[ch])
+            x += bufferCrossfeed * crossLow[1 - ch]
+            x /= (1.0 + bufferCrossfeed * 0.5)
         }
-        // Soft limiter: tanh knee above 0.8, hard ceiling 0.98.
+        // Soft limiter: tanh knee above 0.9, ceiling about 0.99.
         val ax = kotlin.math.abs(x)
         val wet = if (ax <= 0.9) x else {
             val over = (ax - 0.9) / 0.1
             val limited = 0.9 + 0.09 * kotlin.math.tanh(over)
             if (x < 0) -limited else limited
         }
-        // Smooth DSP on/off and bit-perfect transitions: ramp the
-        // wet/dry mix over ~30 ms instead of switching instantly,
-        // which caused a crackle.
-        val target = if (EnbeesDspBus.enabled) 1.0 else 0.0
-        mix += (target - mix).coerceIn(-0.0002, 0.0002)
-        return input * (1.0 - mix) + wet * mix
+        return input * (1.0 - bufferMix) + wet * bufferMix
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -117,7 +138,8 @@ class EnbeesDspProcessor : AudioProcessor {
         if (!active) {
             out.put(inputBuffer)
         } else {
-            ensureCoeffs()
+            val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+            prepareBuffer(inputBuffer.remaining() / (bytesPerSample * channels))
             inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
             var channel = 0
             while (inputBuffer.hasRemaining()) {
@@ -152,7 +174,7 @@ class EnbeesDspProcessor : AudioProcessor {
     override fun reset() {
         flush()
         inputFormat = AudioProcessor.AudioFormat.NOT_SET
-        coeffs = null
-        coeffKey = ""
+        coeffSampleRate = 0
+        coeffGains.fill(Float.NaN)
     }
 }

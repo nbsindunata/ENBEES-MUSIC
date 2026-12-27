@@ -56,6 +56,16 @@ class UsbDirectAudioSink(
     private var fallbackHasPrev: Boolean = false
     private var pendingFallbackBuffer: ByteBuffer? = null
     private var pendingPresentationTimeUs: Long = 0L
+    // Pause state for the user-space path: while paused handleBuffer must
+    // not consume or send audio, and buffered PCM must not be discarded.
+    private var userSpacePaused: Boolean = false
+    // Repacked (subslot-converted) bytes not yet accepted by the ring,
+    // keyed to the source buffer they came from so a retry of that same
+    // buffer drains them instead of converting the audio twice.
+    private var pendingUserSpaceBytes: ByteArray? = null
+    private var pendingUserSpaceOffset: Int = 0
+    private var pendingSourceTimeUs: Long = Long.MIN_VALUE
+    private var pendingSourceRemaining: Int = -1
 
     override fun setListener(listener: AudioSink.Listener) {
         sinkListener = listener
@@ -104,6 +114,8 @@ class UsbDirectAudioSink(
         configuredEncoding = inputFormat.pcmEncoding
 
         fallbackActive = false
+        userSpacePaused = false
+        pendingUserSpaceBytes = null
         fallbackInputFormat = inputFormat
         pendingFallbackBuffer = null
         fallbackPhase = 0.0
@@ -129,13 +141,19 @@ class UsbDirectAudioSink(
     }
 
     override fun play() {
-        if (usingUserSpace && userSpaceDriver.isOpen) return
+        if (usingUserSpace && userSpaceDriver.isOpen) {
+            userSpacePaused = false
+            userSpaceDriver.setPaused(false)
+            return
+        }
         delegate.play()
     }
 
     override fun handleDiscontinuity() {
         if (usingUserSpace && userSpaceDriver.isOpen) {
             userSpaceDriver.flush()
+            anchorPositionUs = 0L
+            pendingUserSpaceBytes = null
             return
         }
         delegate.handleDiscontinuity()
@@ -157,15 +175,58 @@ class UsbDirectAudioSink(
                 }
             }
         }
+        if (userSpacePaused) return false
         if (anchorPositionUs == 0L && presentationTimeUs > 0L) {
             anchorPositionUs = presentationTimeUs
         }
         val remaining = buffer.remaining()
         if (remaining <= 0) return true
+        val origPos = buffer.position()
+        // Drain repacked bytes from an earlier partial write of this buffer.
+        val pending = pendingUserSpaceBytes
+        if (pending != null) {
+            if (presentationTimeUs != pendingSourceTimeUs || remaining != pendingSourceRemaining) {
+                return false
+            }
+            val drained = userSpaceDriver.writePcm(
+                pending, pendingUserSpaceOffset, pending.size - pendingUserSpaceOffset
+            )
+            if (drained < 0) return userSpaceStreamStopped(buffer, origPos, presentationTimeUs)
+            pendingUserSpaceOffset += drained
+            if (pendingUserSpaceOffset < pending.size) return false
+            pendingUserSpaceBytes = null
+            buffer.position(buffer.limit())
+            return true
+        }
+        val slotBytes = userSpaceDriver.activeSubSlotBytes
+        val inputBytes = bytesPerSample(configuredEncoding)
+        val needsRepack = slotBytes in 1..4 &&
+            (slotBytes != inputBytes || configuredEncoding == C.ENCODING_PCM_FLOAT)
+        if (needsRepack) {
+            val repacked = repackToSubSlot(buffer, slotBytes)
+            if (repacked.isEmpty()) {
+                buffer.position(buffer.limit())
+                return true
+            }
+            val written = userSpaceDriver.writePcm(repacked, 0, repacked.size)
+            return when {
+                written == repacked.size -> {
+                    buffer.position(buffer.limit())
+                    true
+                }
+                written in 0 until repacked.size -> {
+                    pendingUserSpaceBytes = repacked
+                    pendingUserSpaceOffset = written
+                    pendingSourceTimeUs = presentationTimeUs
+                    pendingSourceRemaining = remaining
+                    false
+                }
+                else -> userSpaceStreamStopped(buffer, origPos, presentationTimeUs)
+            }
+        }
         if (scratchBytes.size < remaining) {
             scratchBytes = ByteArray(remaining)
         }
-        val origPos = buffer.position()
         buffer.get(scratchBytes, 0, remaining)
         val written = userSpaceDriver.writePcm(scratchBytes, 0, remaining)
         return when {
@@ -286,7 +347,12 @@ class UsbDirectAudioSink(
 
     override fun pause() {
         if (usingUserSpace && userSpaceDriver.isOpen) {
-            userSpaceDriver.flush()
+            // Real pause: stop consuming and sending audio, keep every
+            // buffered sample so resume continues where it left off.
+            // The native engine emits silence meanwhile to hold the DAC
+            // clock without advancing the reported position.
+            userSpacePaused = true
+            userSpaceDriver.setPaused(true)
             return
         }
         delegate.pause()
@@ -299,6 +365,7 @@ class UsbDirectAudioSink(
         if (usingUserSpace && userSpaceDriver.isOpen) {
             userSpaceDriver.flush()
             anchorPositionUs = 0L
+            pendingUserSpaceBytes = null
             ended = false
             return
         }
@@ -325,6 +392,74 @@ class UsbDirectAudioSink(
             onUserSpaceEnded()
         }
         delegate.release()
+    }
+
+    private fun userSpaceStreamStopped(
+        buffer: ByteBuffer,
+        origPos: Int,
+        presentationTimeUs: Long
+    ): Boolean {
+        userSpaceDriver.close()
+        usingUserSpace = false
+        userSpacePaused = false
+        pendingUserSpaceBytes = null
+        onUserSpaceEnded()
+        buffer.position(origPos)
+        val fmt = fallbackInputFormat
+        return if (fmt != null && engageFallback(fmt, 0, "USB user-space stream stopped")) {
+            handleFallbackBuffer(buffer, presentationTimeUs)
+        } else {
+            false
+        }
+    }
+
+    /**
+     * Re-justifies decoded PCM into the DAC subslot, MSB-aligned per UAC
+     * Type I: 24-bit packed samples in a 4-byte slot become 00 b0 b1 b2
+     * little-endian. Sending the packed 3 bytes raw into a 4-byte slot
+     * shifts every sample and produces noise. Float is converted to
+     * signed integer at the slot width.
+     */
+    private fun repackToSubSlot(buffer: ByteBuffer, slotBytes: Int): ByteArray {
+        val channels = configuredChannelCount.coerceAtLeast(1)
+        val inputBytes = bytesPerSample(configuredEncoding)
+        val frameBytes = inputBytes * channels
+        if (frameBytes <= 0) return ByteArray(0)
+        val src = buffer.duplicate()
+        src.order(
+            if (configuredEncoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN ||
+                configuredEncoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN
+            ) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
+        )
+        val frames = src.remaining() / frameBytes
+        val out = ByteArray(frames * channels * slotBytes)
+        var o = 0
+        repeat(frames * channels) {
+            val top: Int = when (configuredEncoding) {
+                C.ENCODING_PCM_8BIT -> ((src.get().toInt() and 0xFF) - 128) shl 24
+                C.ENCODING_PCM_16BIT -> src.short.toInt() shl 16
+                C.ENCODING_PCM_24BIT -> {
+                    val b0 = src.get().toInt() and 0xFF
+                    val b1 = src.get().toInt() and 0xFF
+                    val b2 = src.get().toInt()
+                    ((b2 shl 16) or (b1 shl 8) or b0) shl 8
+                }
+                C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
+                    val b2 = src.get().toInt()
+                    val b1 = src.get().toInt() and 0xFF
+                    val b0 = src.get().toInt() and 0xFF
+                    ((b2 shl 16) or (b1 shl 8) or b0) shl 8
+                }
+                C.ENCODING_PCM_FLOAT ->
+                    (src.float.coerceIn(-1f, 1f) * 2147483647f).toInt()
+                else -> src.int
+            }
+            // Write the top slotBytes bytes, little-endian.
+            for (i in 0 until slotBytes) {
+                out[o++] = (top shr (8 * (4 - slotBytes + i))).toByte()
+            }
+        }
+        return out
     }
 
     private fun engageFallback(inputFormat: Format, specifiedBufferSize: Int, reason: String): Boolean {

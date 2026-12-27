@@ -158,6 +158,23 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private val sleepTimerRunnable = Runnable {
+        AudioEngineBridge.setSleepTimerDeadlineMs(null)
+        runCatching { backingExoPlayer?.pause() }
+        mediaSession?.player?.let { scheduleIdleStopIfNeeded(it) }
+    }
+
+    private fun scheduleSleepTimer(deadlineMs: Long?) {
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        if (deadlineMs == null) return
+        val delayMs = deadlineMs - System.currentTimeMillis()
+        if (delayMs <= 0L) {
+            mainHandler.post(sleepTimerRunnable)
+        } else {
+            mainHandler.postDelayed(sleepTimerRunnable, delayMs)
+        }
+    }
+
     private val idleStopRunnable = Runnable {
         val player = mediaSession?.player
         if (!isActivelyPlaying(player)) {
@@ -320,6 +337,15 @@ class PlaybackService : MediaSessionService() {
 
         AudioPlayerManager.ensureUsbBitPerfectInitialized(this, player)
 
+        // Sleep timer is enforced here in the service, not the app UI,
+        // so it survives the task being swiped from recents while the
+        // foreground playback service keeps playing.
+        serviceScope.launch {
+            AudioEngineBridge.sleepTimerDeadlineMs.collect { deadlineMs ->
+                withContext(Dispatchers.Main) { scheduleSleepTimer(deadlineMs) }
+            }
+        }
+
         serviceScope.launch {
             AudioEngineBridge.onDriverOrFormatChanged.collect {
                 withContext(Dispatchers.Main) {
@@ -382,6 +408,13 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // A genuinely different track starts with a fresh recovery
+                // budget. STATE_READY must not reset it: a file corrupt
+                // mid-track would loop ready -> error -> recover forever
+                // and MAX_RECOVERIES would never be reached.
+                if (mediaItem?.mediaId != lastRecoveredMediaId) {
+                    recoveryCountForCurrentMedia = 0
+                }
                 publishRealTrackFormat(player)
                 refreshUsbIfRelevant(player)
             }
@@ -389,8 +422,6 @@ class PlaybackService : MediaSessionService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 AudioEngineBridge.updateAudioSessionId(player.audioSessionId)
                 if (playbackState == Player.STATE_READY) {
-                    recoveryCountForCurrentMedia = 0
-                    consecutiveSkipCount = 0
                     if (player.volume < 0.99f) player.volume = 1.0f
                     publishRealTrackFormat(player)
                     refreshUsbIfRelevant(player)
@@ -547,6 +578,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(idleStopRunnable)
         mainHandler.removeCallbacks(headsetResumeRunnable)
+        mainHandler.removeCallbacks(sleepTimerRunnable)
         runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
         serviceScope.cancel()
         AudioPlayerManager.releaseUsbBitPerfectRuntime()

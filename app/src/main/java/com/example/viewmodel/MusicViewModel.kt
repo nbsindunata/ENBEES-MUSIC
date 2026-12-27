@@ -327,6 +327,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var smartShuffleLookaheadJob: Job? = null
     private var smartShuffleInterleaveJob: Job? = null
     private var streamHealingJob: Job? = null
+    // Bumped whenever healing is cancelled or superseded. Healing work
+    // is not always cooperatively cancellable (network resolves), so
+    // the job result is applied only if its captured generation is
+    // still current and its track is still the current track.
+    private val streamHealingGeneration = AtomicLong(0L)
     @Volatile
     private var pendingSmartShuffleForTrackId: String? = null
     private var smartShuffleAnchorTrack: TrackEntity? = null
@@ -356,6 +361,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         isSmartShuffleEnabled = { _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE },
         onRequestStreamHealing = { track, resumePos, errCode, errMsg ->
             handleRequestStreamHealing(track, resumePos, errCode, errMsg)
+        },
+        onCancelStreamHealing = { cancelStreamHealing() },
+        onStreamPlaybackSucceeded = { playedTrack ->
+            resetHealingBudgetAfterSuccessfulPlayback(playedTrack)
         },
         onTrackReadyForPrefetch = { readyTrack ->
             handleTrackReadyForPrefetch(readyTrack)
@@ -832,9 +841,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Playback Transport & Equalizer Bridges
+    // Pause deliberately does NOT cancel stream healing: the healed
+    // stream may still be swapped in, it just must not force playback
+    // (AudioPlayerManager.replaceHealedCurrentTrack honours
+    // playWhenReady). Changing track does cancel healing.
     fun togglePlayPause() = audioPlayerManager.togglePlayPause()
     fun pausePlayback() = audioPlayerManager.pausePlayback()
     fun skipNext() {
+        cancelStreamHealing()
         rapidSkipJob?.cancel()
         audioPlayerManager.skipNext()
         val snap = playbackState.value
@@ -861,9 +875,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    fun skipPrevious() = audioPlayerManager.skipPrevious()
+    fun skipPrevious() {
+        // AudioPlayerManager cancels healing only when Previous
+        // actually changes track, not when it restarts the same one.
+        audioPlayerManager.skipPrevious()
+    }
     fun seekTo(positionMs: Long) = audioPlayerManager.seekTo(positionMs)
-    fun seekToQueueIndex(index: Int) = audioPlayerManager.seekToQueueIndex(index)
+    fun seekToQueueIndex(index: Int) {
+        // AudioPlayerManager cancels healing when the target entry is
+        // a different track than the current one.
+        audioPlayerManager.seekToQueueIndex(index)
+    }
     fun toggleShuffle() = cycleShuffleMode()
     fun cycleRepeatMode() = audioPlayerManager.cycleRepeatMode()
     fun setSleepTimerMinutes(minutes: Int?) = audioPlayerManager.setSleepTimerMinutes(minutes)
@@ -1708,7 +1730,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun launchResolvedSmartShuffleTrack(nextInfo: ResolvedSmartShuffleCandidate): Boolean {
+    private suspend fun launchResolvedSmartShuffleTrack(
+        nextInfo: ResolvedSmartShuffleCandidate,
+        expectedCurrentStableId: String? = null,
+        onlyIfPlaybackWanted: Boolean = false
+    ): Boolean {
         val readyTrack = nextInfo.pickedTrack ?: return false
         smartShuffleSessionExcludedIds.add(readyTrack.stableId)
         val label = buildSmartShuffleDisplayLabel(
@@ -1718,7 +1744,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         )
         smartShuffleTrackLabels[readyTrack.stableId] = label
         val isSmartActive = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
-        withContext(Dispatchers.Main) {
+        return withContext(Dispatchers.Main) {
+            // Recovery fallback: check-and-mutate in the same Main
+            // block, so a user Next cannot slip between the guard and
+            // the skip and get hijacked by this launch.
+            if (expectedCurrentStableId != null &&
+                playbackState.value.currentTrack?.stableId != expectedCurrentStableId
+            ) {
+                return@withContext false
+            }
+            // Recovery fallback must not force playback if the user
+            // paused while it was resolving.
+            if (onlyIfPlaybackWanted && !audioPlayerManager.isPlaybackWanted()) {
+                return@withContext false
+            }
             audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
                 currentTrackStableId = playbackState.value.currentTrack?.stableId ?: readyTrack.stableId,
                 nextTrack = readyTrack,
@@ -1730,8 +1769,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 audioPlayerManager.skipNext()
             }
             _statusBanner.value = String.format(activeStrings().autoPlaySimilarHint, label)
+            true
         }
-        return true
     }
 
     private fun handleQueueEnded(finishedTrack: TrackEntity) {
@@ -1767,6 +1806,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Cancels in-flight stream healing and invalidates its result.
+     * Called on every track change (Next/Previous/queue jump/new song
+     * click/auto-advance, via AudioPlayerManager callbacks and the
+     * transport functions above) so a late heal can never overwrite
+     * the track the user moved to. Pause does not call this.
+     */
+    private fun cancelStreamHealing() {
+        streamHealingGeneration.incrementAndGet()
+        streamHealingJob?.cancel()
+        streamHealingJob = null
+    }
+
+    /**
+     * The track played sustainedly, so its stream is proven good:
+     * restore the full 4x-per-video healing budget (attempt count,
+     * failed strategies, excluded clients) for next time.
+     */
+    private fun resetHealingBudgetAfterSuccessfulPlayback(playedTrack: TrackEntity) {
+        if (!playedTrack.isOnlineStream) return
+        // Mirror the budget key used in handleRequestStreamHealing
+        // exactly: the YouTube videoId when there is one, otherwise
+        // the full stableId (e.g. SoundCloud), or the reset would
+        // clear a different key than the one that was counted.
+        val videoId = OnlineStreamRepository.extractVideoIdFromUrl(playedTrack.stableId)
+            ?: playedTrack.stableId
+        onlineStreamRepository.selfHealingEngine.resetHealingAttempts(videoId)
+    }
+
     private fun advanceSmartShuffleAfterError(failedTrack: TrackEntity, fallbackErrorMessage: String?) {
         autoPlaySimilarJob?.cancel()
         autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1778,22 +1846,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     anchorTrack = anchor,
                     playlistSeedTracks = smartShufflePlaylistSeeds
                 )
-                if (!launchResolvedSmartShuffleTrack(nextInfo)) {
+                // The user may have moved to another track while this
+                // recovery fallback was resolving; never hijack that
+                // track with a skip or an error banner.
+                if (playbackState.value.currentTrack?.stableId != failedTrack.stableId) {
+                    return@launch
+                }
+                if (!launchResolvedSmartShuffleTrack(
+                        nextInfo,
+                        expectedCurrentStableId = failedTrack.stableId,
+                        onlyIfPlaybackWanted = true
+                    )
+                ) {
                     withContext(Dispatchers.Main) {
-                        audioPlayerManager.setSelfHealingStatus(
-                            healing = false,
-                            errorMessage = nextInfo.aiErrorMessage ?: fallbackErrorMessage ?: "Unable to recover stream."
-                        )
+                        if (playbackState.value.currentTrack?.stableId == failedTrack.stableId) {
+                            audioPlayerManager.setSelfHealingStatus(
+                                healing = false,
+                                errorMessage = nextInfo.aiErrorMessage ?: fallbackErrorMessage ?: "Unable to recover stream."
+                            )
+                        }
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
-                    audioPlayerManager.setSelfHealingStatus(
-                        healing = false,
-                        errorMessage = fallbackErrorMessage ?: t.localizedMessage ?: "Unable to recover stream."
-                    )
+                    if (playbackState.value.currentTrack?.stableId == failedTrack.stableId) {
+                        audioPlayerManager.setSelfHealingStatus(
+                            healing = false,
+                            errorMessage = fallbackErrorMessage ?: t.localizedMessage ?: "Unable to recover stream."
+                        )
+                    }
                 }
             }
         }
@@ -1815,7 +1898,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             return false
         }
+        // A new heal supersedes any previous one. The captured
+        // generation is invalidated by cancelStreamHealing() on every
+        // track change, so a result that returns after the user moved
+        // on (healing resolves are not always cooperatively
+        // cancellable) is dropped instead of overwriting the new
+        // track. Pausing does not invalidate it; the swap itself
+        // honours playWhenReady and will not force playback.
         streamHealingJob?.cancel()
+        val healingGeneration = streamHealingGeneration.incrementAndGet()
         streamHealingJob = viewModelScope.launch(Dispatchers.IO) {
             val strings = activeStrings()
             val healedResult = onlineStreamRepository.healFailedOnlineTrack(
@@ -1824,6 +1915,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 errorMessage = errorMessage
             )
             withContext(Dispatchers.Main) {
+                val stillCurrent = streamHealingGeneration.get() == healingGeneration &&
+                    playbackState.value.currentTrack?.stableId == track.stableId
+                if (!stillCurrent) {
+                    Log.w(
+                        TAG,
+                        "Dropping stale healing result for ${track.stableId}; " +
+                            "current is ${playbackState.value.currentTrack?.stableId}"
+                    )
+                    return@withContext
+                }
                 healedResult.onSuccess { healed ->
                     val syncedFav = healed.withSyncedFavorite(favoriteStableIds.value)
                     audioPlayerManager.replaceHealedCurrentTrack(syncedFav, resumePositionMs)
@@ -2382,6 +2483,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val requestUri = track.uriString
         if (_resolvingOnlineTrackUri.value == requestUri && resolveOnlineTrackJob?.isActive == true) return
+        // Clicking a (different) song supersedes healing for the
+        // previous track, even before the new queue starts.
+        cancelStreamHealing()
         val requestToken = playRequestToken.incrementAndGet()
         // Home/discovery click: the queue must be seed + same-genre
         // radio, not the whole home list. Walking the home list made
@@ -2705,7 +2809,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // tap must not hijack this local track when it finally returns.
         playRequestToken.incrementAndGet()
         resolveOnlineTrackJob?.cancel()
-        streamHealingJob?.cancel()
+        cancelStreamHealing()
         preResolveQueueJob?.cancel()
         _resolvingOnlineTrackUri.value = null
         if (clearCustomPlaylistContext) activeCustomPlaylistId = null

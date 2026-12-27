@@ -43,6 +43,13 @@ object AudioEngineBridge {
     private val _lastWasNowPlayingVisible = MutableStateFlow(false)
     val lastWasNowPlayingVisible: StateFlow<Boolean> = _lastWasNowPlayingVisible.asStateFlow()
 
+    private val _sleepTimerDeadlineMs = MutableStateFlow<Long?>(null)
+    val sleepTimerDeadlineMs: StateFlow<Long?> = _sleepTimerDeadlineMs.asStateFlow()
+
+    fun setSleepTimerDeadlineMs(deadlineMs: Long?) {
+        _sleepTimerDeadlineMs.value = deadlineMs
+    }
+
     private val skipNextCounter = AtomicLong(0L)
     private val _sessionSkipNextRequests = MutableStateFlow(0L)
     val sessionSkipNextRequests: StateFlow<Long> = _sessionSkipNextRequests.asStateFlow()
@@ -113,6 +120,8 @@ object AudioEngineBridge {
     }
 
     fun shouldStopServiceOnTaskRemoved(mediaItemCount: Int): Boolean {
-        return true
+        // Keep the foreground service (and its sleep timer) alive while
+        // a queue exists; only stop when there is nothing to play.
+        return mediaItemCount <= 0
     }
 }

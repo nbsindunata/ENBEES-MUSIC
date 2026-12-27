@@ -81,8 +81,9 @@ abstract class EnbeesDatabase : RoomDatabase() {
                     EnbeesDatabase::class.java,
                     DATABASE_NAME
                 )
+                    // No destructive fallback: migrations cover 1..6, and a future
+                    // missing migration must fail loudly instead of wiping user data.
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

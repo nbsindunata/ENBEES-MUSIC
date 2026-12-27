@@ -36,9 +36,13 @@ struct IsocSession {
     int bytesPerSample = 2;
     int channels = 2;
     int frameBytes = 4;
-    bool isHighSpeed = false;
+    // Isochronous packet interval from the endpoint bInterval and bus
+    // speed (1000 us full-speed, 125 us high-speed, scaled by bInterval).
+    int packetIntervalUs = 1000;
 
     std::atomic<bool> running{false};
+    std::atomic<bool> paused{false};
+    std::atomic<uint64_t> flushGeneration{0};
     std::atomic<uint64_t> framesSubmitted{0};
     std::atomic<double> feedbackFramesPerPacket{0.0};
 
@@ -90,10 +94,18 @@ struct IsocSession {
     }
 
     void flushRing() {
-        std::lock_guard<std::mutex> lock(ringMutex);
-        readPos = 0;
-        writePos = 0;
-        bufferedBytes = 0;
+        {
+            std::lock_guard<std::mutex> lock(ringMutex);
+            readPos = 0;
+            writePos = 0;
+            bufferedBytes = 0;
+        }
+        // Position must restart from the seek target: reset the frame
+        // counter and tell the IO thread to drop its fractional packet
+        // accumulator, otherwise position stays offset after every seek.
+        framesSubmitted.store(0, std::memory_order_release);
+        feedbackFramesPerPacket.store(0.0, std::memory_order_release);
+        flushGeneration.fetch_add(1, std::memory_order_acq_rel);
     }
 
     size_t getBufferedBytes() {
@@ -115,30 +127,34 @@ struct usbdevfs_urb* allocIsocUrb(int numPackets) {
     return urb;
 }
 
-double parseUacFeedback(const uint8_t* data, int len, bool isHighSpeed) {
+// Returns feedback frames per isochronous packet. Both UAC feedback
+// formats report samples per 1 ms; scale by the real packet interval
+// (bInterval) instead of assuming UAC2 means high-speed microframes.
+double parseUacFeedback(const uint8_t* data, int len, int packetIntervalUs) {
+    double perMs = 0.0;
     if (len == 3) {
         // UAC 1.0: 10.14 fixed point (samples per 1ms frame)
         uint32_t raw = static_cast<uint32_t>(data[0]) |
                        (static_cast<uint32_t>(data[1]) << 8) |
                        (static_cast<uint32_t>(data[2]) << 16);
-        return static_cast<double>(raw) / 16384.0;
+        perMs = static_cast<double>(raw) / 16384.0;
     } else if (len >= 4) {
-        // UAC 2.0: 16.16 fixed point (samples per 1ms frame or 125us microframe)
+        // UAC 2.0: 16.16 fixed point (samples per 1ms)
         uint32_t raw = static_cast<uint32_t>(data[0]) |
                        (static_cast<uint32_t>(data[1]) << 8) |
                        (static_cast<uint32_t>(data[2]) << 16) |
                        (static_cast<uint32_t>(data[3]) << 24);
-        double val = static_cast<double>(raw) / 65536.0;
-        return isHighSpeed ? (val / 8.0) : val;
+        perMs = static_cast<double>(raw) / 65536.0;
     }
-    return 0.0;
+    return perMs * static_cast<double>(packetIntervalUs) / 1000.0;
 }
 
 void fillAndSubmitOutUrb(IsocSession* s, UrbSlot& slot, double& fracAccum) {
     const double nominalFramesPerPkt =
-        s->feedbackFramesPerPacket.load(std::memory_order_relaxed) > 1.0
+        s->feedbackFramesPerPacket.load(std::memory_order_relaxed) > 0.0
             ? s->feedbackFramesPerPacket.load(std::memory_order_relaxed)
-            : static_cast<double>(s->sampleRateHz) / (s->isHighSpeed ? 8000.0 : 1000.0);
+            : static_cast<double>(s->sampleRateHz) *
+                  static_cast<double>(s->packetIntervalUs) / 1000000.0;
 
     size_t offset = 0;
     int totalFramesInUrb = 0;
@@ -159,7 +175,14 @@ void fillAndSubmitOutUrb(IsocSession* s, UrbSlot& slot, double& fracAccum) {
         totalFramesInUrb += frames;
     }
 
-    s->readPcm(slot.data.data(), offset);
+    const bool paused = s->paused.load(std::memory_order_acquire);
+    if (paused) {
+        // Real pause: keep the DAC clock locked with silence, consume
+        // nothing from the ring, and do not advance the position.
+        memset(slot.data.data(), 0, offset);
+    } else {
+        s->readPcm(slot.data.data(), offset);
+    }
 
     slot.urb->type = USBDEVFS_URB_TYPE_ISO;
     slot.urb->endpoint = static_cast<unsigned char>(s->outEndpoint);
@@ -171,7 +194,9 @@ void fillAndSubmitOutUrb(IsocSession* s, UrbSlot& slot, double& fracAccum) {
 
     if (ioctl(s->fd, USBDEVFS_SUBMITURB, slot.urb) == 0) {
         slot.inFlight = true;
-        s->framesSubmitted.fetch_add(static_cast<uint64_t>(totalFramesInUrb), std::memory_order_relaxed);
+        if (!paused) {
+            s->framesSubmitted.fetch_add(static_cast<uint64_t>(totalFramesInUrb), std::memory_order_relaxed);
+        }
     } else {
         LOGW("SUBMITURB OUT failed errno=%d", errno);
         slot.inFlight = false;
@@ -213,6 +238,7 @@ void ioLoop(IsocSession* s) {
     }
 
     double fracAccum = 0.0;
+    uint64_t seenFlushGeneration = s->flushGeneration.load(std::memory_order_acquire);
     for (auto& slot : outSlots) {
         if (slot.urb != nullptr) {
             fillAndSubmitOutUrb(s, slot, fracAccum);
@@ -227,6 +253,11 @@ void ioLoop(IsocSession* s) {
     pfd.events = POLLOUT;
 
     while (s->running.load(std::memory_order_acquire)) {
+        uint64_t generation = s->flushGeneration.load(std::memory_order_acquire);
+        if (generation != seenFlushGeneration) {
+            seenFlushGeneration = generation;
+            fracAccum = 0.0;
+        }
         struct usbdevfs_urb* reaped = nullptr;
         int rc = ioctl(s->fd, USBDEVFS_REAPURBNDELAY, &reaped);
         if (rc == 0 && reaped != nullptr) {
@@ -236,8 +267,9 @@ void ioLoop(IsocSession* s) {
                 if (slot == &fbSlot) {
                     int actual = reaped->iso_frame_desc[0].actual_length;
                     if (reaped->status == 0 && (actual == 3 || actual >= 4)) {
-                        double fb = parseUacFeedback(fbSlot.data.data(), actual, s->isHighSpeed);
-                        double nominal = static_cast<double>(s->sampleRateHz) / (s->isHighSpeed ? 8000.0 : 1000.0);
+                        double fb = parseUacFeedback(fbSlot.data.data(), actual, s->packetIntervalUs);
+                        double nominal = static_cast<double>(s->sampleRateHz) *
+                                         static_cast<double>(s->packetIntervalUs) / 1000000.0;
                         if (fb > nominal * 0.85 && fb < nominal * 1.15) {
                             s->feedbackFramesPerPacket.store(fb, std::memory_order_relaxed);
                         }
@@ -298,8 +330,9 @@ Java_com_example_player_usb_UsbUserSpaceDriver_nativeStart(
         jint sampleRateHz,
         jint bytesPerSample,
         jint channels,
-        jboolean isHighSpeed) {
-    if (fd < 0 || maxPacketSize <= 0 || sampleRateHz <= 0 || bytesPerSample <= 0 || channels <= 0) {
+        jint packetIntervalUs) {
+    if (fd < 0 || maxPacketSize <= 0 || sampleRateHz <= 0 || bytesPerSample <= 0 ||
+        channels <= 0 || packetIntervalUs <= 0) {
         LOGE("Invalid USB isoc parameters");
         return 0L;
     }
@@ -313,11 +346,12 @@ Java_com_example_player_usb_UsbUserSpaceDriver_nativeStart(
     session->bytesPerSample = bytesPerSample;
     session->channels = channels;
     session->frameBytes = std::max(1, bytesPerSample * channels);
-    session->isHighSpeed = (isHighSpeed == JNI_TRUE);
+    session->packetIntervalUs = packetIntervalUs;
     session->running.store(true, std::memory_order_release);
 
-    LOGI("Starting USB isoc session: ep=0x%x fb=0x%x mps=%d rate=%d %dB x %dch hs=%d",
-         outEndpoint, feedbackEndpoint, maxPacketSize, sampleRateHz, bytesPerSample, channels, session->isHighSpeed);
+    LOGI("Starting USB isoc session: ep=0x%x fb=0x%x mps=%d rate=%d %dB x %dch interval=%dus",
+         outEndpoint, feedbackEndpoint, maxPacketSize, sampleRateHz, bytesPerSample, channels,
+         session->packetIntervalUs);
     session->ioThread = std::thread(ioLoop, session);
     return reinterpret_cast<jlong>(session);
 }
@@ -353,6 +387,17 @@ Java_com_example_player_usb_UsbUserSpaceDriver_nativeFlush(
     if (handle == 0L) return;
     auto* session = reinterpret_cast<IsocSession*>(handle);
     session->flushRing();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_player_usb_UsbUserSpaceDriver_nativeSetPaused(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jlong handle,
+        jboolean paused) {
+    if (handle == 0L) return;
+    auto* session = reinterpret_cast<IsocSession*>(handle);
+    session->paused.store(paused == JNI_TRUE, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT jlong JNICALL

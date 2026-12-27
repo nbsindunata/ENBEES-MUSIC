@@ -21,8 +21,31 @@ data class UsbAudioStreamingProfile(
     val outEndpointAddress: Int,
     val maxPacketSize: Int,
     val feedbackEndpointAddress: Int = -1,
-    val isUac2: Boolean = false
-)
+    val isUac2: Boolean = false,
+    // UAC2 clock source entity ID read from the AudioControl descriptors;
+    // -1 when the descriptor carries none (never guess a fixed ID).
+    val clockSourceId: Int = -1,
+    // Isochronous OUT endpoint bInterval from the endpoint descriptor.
+    val endpointInterval: Int = 1,
+    // Effective wMaxPacketSize including HS additional-transaction bits.
+    val endpointTransactions: Int = 1
+) {
+    /**
+     * Packet interval in microseconds. Speed is NOT inferred from the UAC
+     * version: a full-speed isoc endpoint always has bInterval 1 (1 ms),
+     * so bInterval above 1, extra HS transactions, a packet size above the
+     * full-speed limit, or a per-millisecond byte rate that cannot fit in
+     * one full-speed packet all prove high-speed (125 us microframes).
+     */
+    fun packetIntervalUs(sampleRateHz: Int): Int {
+        val interval = endpointInterval.coerceIn(1, 16)
+        val bytesPerMs = sampleRateHz.toLong() * subSlotBytes * channels / 1000L
+        val highSpeed = interval > 1 || endpointTransactions > 1 ||
+            maxPacketSize > 1023 || bytesPerMs > maxPacketSize
+        val baseUs = if (highSpeed) 125 else 1000
+        return baseUs shl (interval - 1)
+    }
+}
 
 /**
  * Pure Kotlin USB Audio Class descriptor parser (unit-testable without hardware).
@@ -40,6 +63,10 @@ object UsbDescriptorParser {
     private const val ENDPOINT_XFER_ISOC = 0x01
     private const val ENDPOINT_USAGE_MASK = 0x30
     private const val ENDPOINT_USAGE_FEEDBACK = 0x10
+    private const val USB_SUBCLASS_AUDIO_CONTROL = 0x01
+    private const val CS_AC_INPUT_TERMINAL = 0x02
+    private const val CS_AC_OUTPUT_TERMINAL = 0x03
+    private const val CS_AC_CLOCK_SOURCE = 0x0A
 
     fun parseAudioStreamingProfiles(raw: ByteArray): List<UsbAudioStreamingProfile> {
         if (raw.isEmpty()) return emptyList()
@@ -57,6 +84,24 @@ object UsbDescriptorParser {
         var outEpAddr = -1
         var outMaxPacketSize = 0
         var feedbackEpAddr = -1
+        var outInterval = 1
+        var outTransactions = 1
+        var terminalLink = -1
+        var inAudioControl = false
+        // AudioControl entity graph: entity ID to (source ID, clock ID).
+        val entitySource = mutableMapOf<Int, Int>()
+        val entityClock = mutableMapOf<Int, Int>()
+        val clockSourceIds = mutableListOf<Int>()
+
+        fun resolveClockId(): Int {
+            var entity = terminalLink
+            val seen = mutableSetOf<Int>()
+            while (entity > 0 && seen.add(entity)) {
+                entityClock[entity]?.let { if (it > 0) return it }
+                entity = entitySource[entity] ?: -1
+            }
+            return if (clockSourceIds.size == 1) clockSourceIds[0] else -1
+        }
 
         fun flushCurrentAlt() {
             if (inAudioStreaming && currentAlt > 0 && outEpAddr >= 0 && outMaxPacketSize > 0 && subSlotBytes > 0) {
@@ -71,7 +116,10 @@ object UsbDescriptorParser {
                         outEndpointAddress = outEpAddr,
                         maxPacketSize = outMaxPacketSize,
                         feedbackEndpointAddress = feedbackEpAddr,
-                        isUac2 = isUac2
+                        isUac2 = isUac2,
+                        clockSourceId = resolveClockId(),
+                        endpointInterval = outInterval,
+                        endpointTransactions = outTransactions
                     )
                 )
             }
@@ -82,6 +130,9 @@ object UsbDescriptorParser {
             outEpAddr = -1
             outMaxPacketSize = 0
             feedbackEpAddr = -1
+            outInterval = 1
+            outTransactions = 1
+            terminalLink = -1
         }
 
         while (offset + 2 <= raw.size) {
@@ -98,14 +149,31 @@ object UsbDescriptorParser {
                         val ifaceProtocol = raw[offset + 7].toInt() and 0xFF
                         inAudioStreaming = ifaceClass == USB_CLASS_AUDIO &&
                             ifaceSubclass == USB_SUBCLASS_AUDIO_STREAMING
+                        inAudioControl = ifaceClass == USB_CLASS_AUDIO &&
+                            ifaceSubclass == USB_SUBCLASS_AUDIO_CONTROL
                         currentIfaceNum = raw[offset + 2].toInt() and 0xFF
                         currentAlt = raw[offset + 3].toInt() and 0xFF
                         isUac2 = ifaceProtocol == USB_PROTOCOL_UAC2
                     } else {
                         inAudioStreaming = false
+                        inAudioControl = false
                     }
                 }
                 DESC_CS_INTERFACE -> {
+                    if (inAudioControl && len >= 4) {
+                        val subtype = raw[offset + 2].toInt() and 0xFF
+                        val entityId = raw[offset + 3].toInt() and 0xFF
+                        when (subtype) {
+                            CS_AC_CLOCK_SOURCE -> if (entityId > 0) clockSourceIds.add(entityId)
+                            CS_AC_INPUT_TERMINAL -> if (len >= 8) {
+                                entityClock[entityId] = raw[offset + 7].toInt() and 0xFF
+                            }
+                            CS_AC_OUTPUT_TERMINAL -> if (len >= 9) {
+                                entitySource[entityId] = raw[offset + 7].toInt() and 0xFF
+                                entityClock[entityId] = raw[offset + 8].toInt() and 0xFF
+                            }
+                        }
+                    }
                     if (inAudioStreaming && len >= 4) {
                         val subtype = raw[offset + 2].toInt() and 0xFF
                         if (subtype == CS_AS_FORMAT_TYPE) {
@@ -138,7 +206,8 @@ object UsbDescriptorParser {
                                 }
                             }
                         } else if (isUac2 && subtype == 0x01 && len >= 11) {
-                            // UAC2 AS_GENERAL: bNrChannels is byte index 10
+                            // UAC2 AS_GENERAL: bTerminalLink index 3, bNrChannels index 10
+                            terminalLink = raw[offset + 3].toInt() and 0xFF
                             channels = raw[offset + 10].toInt() and 0xFF
                         }
                     }
@@ -154,7 +223,9 @@ object UsbDescriptorParser {
                         if (xferType == ENDPOINT_XFER_ISOC) {
                             if (!isIn) {
                                 outEpAddr = epAddr
-                                outMaxPacketSize = maxPkt and 0x07FF
+                                outTransactions = 1 + ((maxPkt shr 11) and 0x03)
+                                outMaxPacketSize = (maxPkt and 0x07FF) * outTransactions
+                                outInterval = raw[offset + 6].toInt() and 0xFF
                             } else if ((bmAttr and ENDPOINT_USAGE_MASK) == ENDPOINT_USAGE_FEEDBACK ||
                                 feedbackEpAddr < 0
                             ) {
@@ -215,6 +286,10 @@ class UsbUserSpaceDriver {
 
     @Volatile
     var activeBitDepth: Int = 0
+        private set
+
+    @Volatile
+    var activeSubSlotBytes: Int = 0
         private set
 
     @Volatile
@@ -302,7 +377,9 @@ class UsbUserSpaceDriver {
             connection = conn,
             endpointAddress = chosen.outEndpointAddress,
             sampleRateHz = desiredSampleRateHz,
-            isUac2 = chosen.isUac2
+            isUac2 = chosen.isUac2,
+            clockSourceId = chosen.clockSourceId,
+            interfaceNumber = chosen.interfaceNumber
         )
         if (!sampleRateLocked) {
             // Continuing at an unknown DAC rate risks silence or wrong
@@ -324,7 +401,7 @@ class UsbUserSpaceDriver {
                 sampleRateHz = desiredSampleRateHz,
                 bytesPerSample = chosen.subSlotBytes.coerceIn(1, 4),
                 channels = chosen.channels.coerceIn(1, 2),
-                isHighSpeed = chosen.isUac2
+                packetIntervalUs = chosen.packetIntervalUs(desiredSampleRateHz)
             )
         }.getOrDefault(0L)
 
@@ -342,6 +419,7 @@ class UsbUserSpaceDriver {
         nativeHandle = handle
         activeSampleRateHz = desiredSampleRateHz
         activeBitDepth = chosen.bitDepth
+        activeSubSlotBytes = chosen.subSlotBytes
         activeDeviceName = UsbDacDetector.buildDisplayName(device)
         return true
     }
@@ -355,6 +433,11 @@ class UsbUserSpaceDriver {
     fun flush() {
         val h = nativeHandle
         if (h != 0L) nativeFlush(h)
+    }
+
+    fun setPaused(paused: Boolean) {
+        val h = nativeHandle
+        if (h != 0L) nativeSetPaused(h, paused)
     }
 
     fun getFramesSubmitted(): Long {
@@ -380,6 +463,7 @@ class UsbUserSpaceDriver {
         activeProfile = null
         activeSampleRateHz = 0
         activeBitDepth = 0
+        activeSubSlotBytes = 0
         activeDeviceName = null
 
         if (conn != null) {
@@ -407,7 +491,9 @@ class UsbUserSpaceDriver {
         connection: UsbDeviceConnection,
         endpointAddress: Int,
         sampleRateHz: Int,
-        isUac2: Boolean
+        isUac2: Boolean,
+        clockSourceId: Int,
+        interfaceNumber: Int
     ): Boolean {
         val rate = sampleRateHz.coerceAtLeast(8_000)
         return if (!isUac2) {
@@ -437,12 +523,18 @@ class UsbUserSpaceDriver {
                 ((rate shr 16) and 0xFF).toByte(),
                 ((rate shr 24) and 0xFF).toByte()
             )
+            if (clockSourceId <= 0) {
+                // No clock entity in the descriptor: guessing an ID makes
+                // many UAC2 DACs stall the request. Fail open to fallback.
+                Log.w(TAG, "UAC2 clock source ID not found in descriptor")
+                return false
+            }
             val rc = runCatching {
                 connection.controlTransfer(
                     0x21, // Host-to-device | Class | Interface
                     0x01, // CUR
                     0x0100, // CS_SAM_FREQ_CONTROL
-                    0x0100, // Default clock source entity fallback
+                    (clockSourceId shl 8) or (interfaceNumber and 0xFF),
                     payload,
                     payload.size,
                     500
@@ -460,12 +552,14 @@ class UsbUserSpaceDriver {
         sampleRateHz: Int,
         bytesPerSample: Int,
         channels: Int,
-        isHighSpeed: Boolean
+        packetIntervalUs: Int
     ): Long
 
     private external fun nativeWrite(handle: Long, data: ByteArray, offset: Int, length: Int): Int
 
     private external fun nativeFlush(handle: Long)
+
+    private external fun nativeSetPaused(handle: Long, paused: Boolean)
 
     private external fun nativeGetFramesSubmitted(handle: Long): Long
 

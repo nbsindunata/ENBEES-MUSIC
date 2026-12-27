@@ -238,8 +238,14 @@ class ChunkedDataSource internal constructor(
             if (bytesReadInCurrentChunk == 0L) {
                 emptyRangeRetries++
                 if (emptyRangeRetries > MAX_EMPTY_RANGES) {
-                    bytesRemainingToDeliver = 0L
-                    return C.RESULT_END_OF_INPUT
+                    // Data is still owed but the server keeps returning
+                    // empty ranges: surface an error so playback recovery
+                    // or healing can act, instead of silently truncating
+                    // the song as if it had ended.
+                    throw IOException(
+                        "Empty range at $currentPosition with " +
+                            "$bytesRemainingToDeliver bytes remaining"
+                    )
                 }
             }
 
@@ -295,8 +301,10 @@ class ChunkedDataSource internal constructor(
                     closeUpstreamSafely()
                     emptyRangeRetries++
                     if (emptyRangeRetries > MAX_EMPTY_RANGES) {
-                        bytesRemainingToDeliver = 0L
-                        return C.RESULT_END_OF_INPUT
+                        throw IOException(
+                            "Empty range at $currentPosition with " +
+                                "$bytesRemainingToDeliver bytes remaining"
+                        )
                     }
                     continue
                 }
