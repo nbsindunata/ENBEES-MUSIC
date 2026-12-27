@@ -434,6 +434,7 @@ fun LazyListScope.insightsStatsSection(
                                 Text(
                                     text = track.title,
                                     style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

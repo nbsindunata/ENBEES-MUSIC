@@ -101,9 +101,13 @@ private suspend fun fetchArtistImage(name: String): String? {
     val url = withContext(Dispatchers.IO) {
         runCatching {
             val q = URLEncoder.encode(name, "UTF-8")
-            val text = URL(
+            val conn = URL(
                 "https://itunes.apple.com/search?term=$q&entity=song&limit=1"
-            ).readText()
+            ).openConnection().apply {
+                connectTimeout = 3000
+                readTimeout = 3000
+            }
+            val text = conn.getInputStream().bufferedReader().use { it.readText() }
             JSONObject(text).optJSONArray("results")
                 ?.optJSONObject(0)?.optString("artworkUrl100")
                 ?.replace("100x100", "300x300")
@@ -202,20 +206,22 @@ fun TasteSelectionDialog(
     val artistImages = remember { mutableStateMapOf<String, String?>() }
     val genreImages = remember { mutableStateMapOf<String, String?>() }
     LaunchedEffect(Unit) {
-        coroutineScope {
-            CURATED_GENRES.map { genre ->
-                async { genre to fetchArtistImage(genre) }
-            }.awaitAll().forEach { (genre, url) -> genreImages[genre] = url }
+        for (chunk in CURATED_GENRES.chunked(6)) {
+            coroutineScope {
+                chunk.map { genre -> async { genre to fetchArtistImage(genre) } }
+                    .awaitAll().forEach { (genre, url) -> genreImages[genre] = url }
+            }
         }
     }
     val allArtistOptions = remember(selectedArtists) {
         (CURATED_ARTISTS + selectedArtists.toList()).distinctBy { it.lowercase() }
     }
     LaunchedEffect(allArtistOptions) {
-        coroutineScope {
-            allArtistOptions.map { artist ->
-                async { artist to fetchArtistImage(artist) }
-            }.awaitAll().forEach { (artist, url) -> artistImages[artist] = url }
+        for (chunk in allArtistOptions.chunked(6)) {
+            coroutineScope {
+                chunk.map { artist -> async { artist to fetchArtistImage(artist) } }
+                    .awaitAll().forEach { (artist, url) -> artistImages[artist] = url }
+            }
         }
     }
     fun addCustomArtist() {
