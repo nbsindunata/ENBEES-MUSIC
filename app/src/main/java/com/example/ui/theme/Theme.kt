@@ -1168,3 +1168,6 @@ fun EnbeesAudioTheme(
         )
     }
 }
+
+fun appThemeOptionFromKey(key: String?, darkFallback: Boolean = true): AppThemeOption =
+    AppThemeOption.fromKey(key, darkFallback)
