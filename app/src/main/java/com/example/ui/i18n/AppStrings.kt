@@ -366,84 +366,94 @@ fun themeDisplayInfo(
             subtitle = if (isEn) "Aged parchment, burgundy ink & gilded double frame" else "Perkamen tua, tinta burgundy & bingkai emas ganda",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.ESPRESSO_GOLD -> ThemeDisplayInfo(
-            title = "Espresso & Champagne",
-            subtitle = if (isEn) "Deep walnut with warm #D4AF37 gold accents" else "Coklat espresso pekat dengan aksen emas hangat",
+        com.example.ui.theme.AppThemeOption.CYBERPUNK_NEON -> ThemeDisplayInfo(
+            title = "Cyberpunk Neon",
+            subtitle = if (isEn) "Black violet, cyan-magenta neon grid & scanlines" else "Hitam ungu, grid neon cyan-magenta & scanline",
             isDarkLabel = darkTag
         )
-        com.example.ui.theme.AppThemeOption.ROSEWOOD_QUARTZ -> ThemeDisplayInfo(
-            title = "Rosewood Quartz",
-            subtitle = if (isEn) "Airy porcelain blush with soft rose sheen" else "Porcelain cerah dengan sentuhan mawar lembut",
+        com.example.ui.theme.AppThemeOption.PREAMP_RACK -> ThemeDisplayInfo(
+            title = "Preamp Rack",
+            subtitle = if (isEn) "Brushed metal panel, green LCD & VU meter" else "Panel metal gelap, LCD hijau & VU meter",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.SYNTHWAVE -> ThemeDisplayInfo(
+            title = "Synthwave",
+            subtitle = if (isEn) "Striped retro sun over a pink-orange horizon grid" else "Matahari retro bergaris di atas grid horizon pink-oranye",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.KASET_WALKMAN -> ThemeDisplayInfo(
+            title = "Kaset Walkman",
+            subtitle = if (isEn) "Cream plastic, orange stripes & cassette reels" else "Plastik krem, strip oranye & roda kaset",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.VELVET_BURGUNDY -> ThemeDisplayInfo(
-            title = "Velvet Burgundy",
-            subtitle = if (isEn) "Deep plum velvet & poised rose-gold glow" else "Beludru anggur malam berpadu kilau emas mawar",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.IVORY_CHAMPAGNE -> ThemeDisplayInfo(
-            title = "Ivory Champagne",
-            subtitle = if (isEn) "Warm parchment & executive antique brass" else "Kertas gading rapi dengan perunggu klasik",
+        com.example.ui.theme.AppThemeOption.PUTIH_BERSIH -> ThemeDisplayInfo(
+            title = if (isEn) "Clean White" else "Putih Bersih",
+            subtitle = if (isEn) "Super simple white, soft gray & one gold accent" else "Putih super simpel, abu lembut & satu aksen emas",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.OBSIDIAN_FORGE -> ThemeDisplayInfo(
-            title = "Obsidian Forge",
-            subtitle = if (isEn) "Raw matte carbon steel with forged copper" else "Baja karbon matte dengan bara tembaga tegas",
+        com.example.ui.theme.AppThemeOption.HITAM_OLED -> ThemeDisplayInfo(
+            title = if (isEn) "OLED Black" else "Hitam OLED",
+            subtitle = if (isEn) "Pure black, white text & one amber accent" else "Hitam pekat, teks putih & satu aksen amber",
             isDarkLabel = darkTag
         )
-        com.example.ui.theme.AppThemeOption.MIDNIGHT_SAPPHIRE -> ThemeDisplayInfo(
-            title = "Midnight Sapphire",
-            subtitle = if (isEn) "Tailored deep navy & brushed champagne brass" else "Biru safir malam dengan aksen emas terukur",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.CRIMSON_ONYX -> ThemeDisplayInfo(
-            title = "Crimson Onyx",
-            subtitle = if (isEn) "Pure volcanic black & sharp ruby contrast" else "Oniks hitam pekat dengan kontras rubi berani",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.CHRONOGRAPH_OLIVE -> ThemeDisplayInfo(
-            title = "Chronograph Olive",
-            subtitle = if (isEn) "Heritage olive slate & precision brass dial" else "Zaitun klasik presisi dengan kuningan halus",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.PEARL_SAGE -> ThemeDisplayInfo(
-            title = "Pearl Sage",
-            subtitle = if (isEn) "Tranquil alabaster with fine botanical sage" else "Alabaster tenang berpadu hijau sage halus",
+        com.example.ui.theme.AppThemeOption.PASTEL_SAGE -> ThemeDisplayInfo(
+            title = "Pastel Sage",
+            subtitle = if (isEn) "Soft cream-sage with gentle arches" else "Krem-sage lembut dengan lengkung halus",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.IMPERIAL_JADE -> ThemeDisplayInfo(
-            title = "Imperial Jade",
-            subtitle = if (isEn) "Deep emerald night & luminous jade highlight" else "Zamrud malam mendalam dengan bias emas giok",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.OBSIDIAN_GOLD -> ThemeDisplayInfo(
-            title = if (isEn) "Gilded Inscription" else "Ukiran Emas",
-            subtitle = if (isEn) "Engraved gold lettering on pure obsidian stone" else "Tulisan emas terukir di atas batu obsidian pekat",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.AMETHYST_NOIR -> ThemeDisplayInfo(
-            title = "Amethyst Noir",
-            subtitle = if (isEn) "Velvet midnight violet with royal amethyst sheen" else "Ungu malam pekat berpadu kilau kecubung elegan",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.OCEANIC_TEAL -> ThemeDisplayInfo(
-            title = "Oceanic Teal",
-            subtitle = if (isEn) "Abyssal deep sea with luminous cyan resonance" else "Laut dalam gelap berpadu resonansi pirus cerah",
-            isDarkLabel = darkTag
-        )
-        com.example.ui.theme.AppThemeOption.SUNSET_TERRACOTTA -> ThemeDisplayInfo(
-            title = "Sunset Terracotta",
-            subtitle = if (isEn) "Warm sunlit travertine & artisanal burnt clay" else "Travertine hangat berpadu aksen terakota senja",
+        com.example.ui.theme.AppThemeOption.BIRU_ABU_LEMBUT -> ThemeDisplayInfo(
+            title = if (isEn) "Soft Blue Gray" else "Biru Abu Lembut",
+            subtitle = if (isEn) "Calm blue-gray rules, clean & quiet" else "Garis biru-abu tenang, bersih & kalem",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.ARCTIC_PLATINUM -> ThemeDisplayInfo(
-            title = "Arctic Platinum",
-            subtitle = if (isEn) "Crisp Nordic porcelain & precision cobalt steel" else "Porselen bersih sejuk dengan baja kobalt presisi",
+        com.example.ui.theme.AppThemeOption.MONOKROM -> ThemeDisplayInfo(
+            title = if (isEn) "Monochrome" else "Monokrom",
+            subtitle = if (isEn) "Black and white only, bold bars & type" else "Hitam putih saja, bar tebal & huruf tegas",
             isDarkLabel = lightTag
         )
-        com.example.ui.theme.AppThemeOption.HONEY_AMBER -> ThemeDisplayInfo(
-            title = "Honey Amber",
-            subtitle = if (isEn) "Sunlit vellum & burnished golden amber warmth" else "Kertas hangat cerah dengan kilau madu ambar",
+        com.example.ui.theme.AppThemeOption.NIGHT_DRIVE -> ThemeDisplayInfo(
+            title = "Night Drive",
+            subtitle = if (isEn) "Deep navy night, amber dashboard glow & road dashes" else "Malam navy pekat, pijar dashboard amber & marka jalan",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.SENJA_GURUN -> ThemeDisplayInfo(
+            title = if (isEn) "Desert Dusk" else "Senja Gurun",
+            subtitle = if (isEn) "Terracotta sand, big low sun & horizon stripes" else "Pasir terakota, matahari besar rendah & strip horizon",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.SAKURA_KYOTO -> ThemeDisplayInfo(
+            title = "Sakura Kyoto",
+            subtitle = if (isEn) "Pale pink, falling petals & thin ink lines" else "Pink pucat, kelopak jatuh & garis tinta tipis",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.DEEP_SPACE -> ThemeDisplayInfo(
+            title = "Deep Space",
+            subtitle = if (isEn) "Very dark indigo, stars & planet orbit rings" else "Indigo sangat gelap, bintang & cincin orbit planet",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.TAMAN_BOTANI -> ThemeDisplayInfo(
+            title = if (isEn) "Botanical Garden" else "Taman Botani",
+            subtitle = if (isEn) "Light sage, leaves & curving stems" else "Sage terang, daun & batang melengkung",
+            isDarkLabel = lightTag
+        )
+        com.example.ui.theme.AppThemeOption.CHRONOGRAPH -> ThemeDisplayInfo(
+            title = "Chronograph",
+            subtitle = if (isEn) "Olive dial, watch ticks & subdial" else "Dial zaitun, tick jam & subdial",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.LACQUER_GIOK -> ThemeDisplayInfo(
+            title = if (isEn) "Jade Lacquer" else "Lacquer Giok",
+            subtitle = if (isEn) "Dark green lacquer, gold bamboo & cloud arcs" else "Lacquer hijau gelap, bambu emas & lengkung awan",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.KEDAI_KOPI -> ThemeDisplayInfo(
+            title = if (isEn) "Coffee House" else "Kedai Kopi",
+            subtitle = if (isEn) "Warm cafe brown, steam curls & chalk warmth" else "Cokelat kedai hangat, uap melengkung & nuansa kapur",
+            isDarkLabel = darkTag
+        )
+        com.example.ui.theme.AppThemeOption.TOKO_VINYL -> ThemeDisplayInfo(
+            title = if (isEn) "Vinyl Store" else "Toko Vinyl",
+            subtitle = if (isEn) "Warm wood shelves, record spines & a disc" else "Rak kayu hangat, punggung piringan & satu disc",
             isDarkLabel = lightTag
         )
     }

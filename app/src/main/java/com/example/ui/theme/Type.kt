@@ -51,43 +51,47 @@ private fun singleWeightFamily(resId: Int): FontFamily = FontFamily(
 fun displayFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.ENBEES_SIGNATURE -> OutfitFont
     AppThemeOption.ROYAL_MANUSCRIPT -> CinzelFont
-    AppThemeOption.ESPRESSO_GOLD -> DisplaySerifFont
-    AppThemeOption.ROSEWOOD_QUARTZ -> FrauncesFont
-    AppThemeOption.VELVET_BURGUNDY -> PlayfairDisplayFont
-    AppThemeOption.IVORY_CHAMPAGNE -> CinzelFont
-    AppThemeOption.OBSIDIAN_FORGE -> OswaldFont
-    AppThemeOption.MIDNIGHT_SAPPHIRE -> SyneFont
-    AppThemeOption.CRIMSON_ONYX -> BebasNeueFont
-    AppThemeOption.CHRONOGRAPH_OLIVE -> ChakraPetchFont
-    AppThemeOption.PEARL_SAGE -> InstrumentSerifFont
-    AppThemeOption.IMPERIAL_JADE -> PhilosopherFont
-    AppThemeOption.OBSIDIAN_GOLD -> CinzelFont
-    AppThemeOption.AMETHYST_NOIR -> DmSerifDisplayFont
-    AppThemeOption.OCEANIC_TEAL -> BricolageGrotesqueFont
-    AppThemeOption.SUNSET_TERRACOTTA -> LoraFont
-    AppThemeOption.ARCTIC_PLATINUM -> SpaceGroteskFont
-    AppThemeOption.HONEY_AMBER -> DisplaySerifFont
+    AppThemeOption.CYBERPUNK_NEON -> ChakraPetchFont
+    AppThemeOption.PREAMP_RACK -> OswaldFont
+    AppThemeOption.SYNTHWAVE -> SyneFont
+    AppThemeOption.KASET_WALKMAN -> BebasNeueFont
+    AppThemeOption.PUTIH_BERSIH -> OutfitFont
+    AppThemeOption.HITAM_OLED -> SpaceGroteskFont
+    AppThemeOption.PASTEL_SAGE -> FrauncesFont
+    AppThemeOption.BIRU_ABU_LEMBUT -> ManropeFont
+    AppThemeOption.MONOKROM -> OswaldFont
+    AppThemeOption.NIGHT_DRIVE -> ChakraPetchFont
+    AppThemeOption.SENJA_GURUN -> LoraFont
+    AppThemeOption.SAKURA_KYOTO -> InstrumentSerifFont
+    AppThemeOption.DEEP_SPACE -> SpaceGroteskFont
+    AppThemeOption.TAMAN_BOTANI -> FrauncesFont
+    AppThemeOption.CHRONOGRAPH -> ChakraPetchFont
+    AppThemeOption.LACQUER_GIOK -> PhilosopherFont
+    AppThemeOption.KEDAI_KOPI -> PlayfairDisplayFont
+    AppThemeOption.TOKO_VINYL -> DmSerifDisplayFont
 }
 
 fun bodyFontForTheme(option: AppThemeOption): FontFamily = when (option) {
     AppThemeOption.ENBEES_SIGNATURE -> BodySansFont
     AppThemeOption.ROYAL_MANUSCRIPT -> LoraFont
-    AppThemeOption.ESPRESSO_GOLD -> BodySansFont
-    AppThemeOption.ROSEWOOD_QUARTZ -> QuicksandFont
-    AppThemeOption.VELVET_BURGUNDY -> LoraFont
-    AppThemeOption.IVORY_CHAMPAGNE -> DmSansFont
-    AppThemeOption.OBSIDIAN_FORGE -> SpaceGroteskFont
-    AppThemeOption.MIDNIGHT_SAPPHIRE -> ManropeFont
-    AppThemeOption.CRIMSON_ONYX -> OutfitFont
-    AppThemeOption.CHRONOGRAPH_OLIVE -> UrbanistFont
-    AppThemeOption.PEARL_SAGE -> FigtreeFont
-    AppThemeOption.IMPERIAL_JADE -> SoraFont
-    AppThemeOption.OBSIDIAN_GOLD -> MontserratFont
-    AppThemeOption.AMETHYST_NOIR -> LexendFont
-    AppThemeOption.OCEANIC_TEAL -> NunitoFont
-    AppThemeOption.SUNSET_TERRACOTTA -> OutfitFont
-    AppThemeOption.ARCTIC_PLATINUM -> DmSansFont
-    AppThemeOption.HONEY_AMBER -> UrbanistFont
+    AppThemeOption.CYBERPUNK_NEON -> SpaceGroteskFont
+    AppThemeOption.PREAMP_RACK -> SpaceGroteskFont
+    AppThemeOption.SYNTHWAVE -> OutfitFont
+    AppThemeOption.KASET_WALKMAN -> QuicksandFont
+    AppThemeOption.PUTIH_BERSIH -> DmSansFont
+    AppThemeOption.HITAM_OLED -> ManropeFont
+    AppThemeOption.PASTEL_SAGE -> FigtreeFont
+    AppThemeOption.BIRU_ABU_LEMBUT -> DmSansFont
+    AppThemeOption.MONOKROM -> MontserratFont
+    AppThemeOption.NIGHT_DRIVE -> ManropeFont
+    AppThemeOption.SENJA_GURUN -> OutfitFont
+    AppThemeOption.SAKURA_KYOTO -> NunitoFont
+    AppThemeOption.DEEP_SPACE -> SoraFont
+    AppThemeOption.TAMAN_BOTANI -> FigtreeFont
+    AppThemeOption.CHRONOGRAPH -> UrbanistFont
+    AppThemeOption.LACQUER_GIOK -> SoraFont
+    AppThemeOption.KEDAI_KOPI -> LoraFont
+    AppThemeOption.TOKO_VINYL -> UrbanistFont
 }
 
 fun buildThemeTypography(
