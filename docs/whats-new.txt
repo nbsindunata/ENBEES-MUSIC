@@ -1,3 +1,7 @@
-• DSP Enbees: EQ 10 band, limiter, crossfeed
+• 20 tema baru dengan latar gambar, termasuk Tokyo Signal jejepangan
+• Layout baru Roda Klasik: layar Now Playing, baterai aktif, refleksi artwork
+• DSP Enbees: EQ 10 band, limiter, crossfeed dengan kontrol
+• Profil koreksi headphone AutoEq di Equalizer
 • Beranda lebih bersih, lagu ori saja
+• Pemutaran lebih andal: lagu bermasalah dilewati, DAC tetap memutar dengan kualitas turun
 • Perbaikan bug dan peningkatan performa
