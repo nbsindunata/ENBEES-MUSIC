@@ -254,18 +254,12 @@ class UsbBitPerfect14Manager(
             candidates: List<AudioMixerAttributes>,
             nativeEncoding: Int
         ): AudioMixerAttributes? {
-            // Prioritize exact native format, then 24-bit packed, then Float32, then 32-bit, then any remaining.
-            val priority = listOf(
-                nativeEncoding,
-                AudioFormat.ENCODING_PCM_24BIT_PACKED,
-                AudioFormat.ENCODING_PCM_FLOAT,
-                AudioFormat.ENCODING_PCM_32BIT,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            for (enc in priority) {
-                candidates.firstOrNull { it.format.encoding == enc }?.let { return it }
-            }
-            return candidates.firstOrNull()
+            // Exact encoding only. Locking the mixer to a different
+            // encoding than the decoded PCM (for example float into a
+            // 24-bit packed profile) can leave some DACs silent or
+            // stuck at 0:00; declining here lets the standard path
+            // resample and keep the track playing.
+            return candidates.firstOrNull { it.format.encoding == nativeEncoding }
         }
 
         fun frameworkEncodingToBitDepth(encoding: Int): Int = when (encoding) {

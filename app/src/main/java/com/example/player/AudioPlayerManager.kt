@@ -1525,6 +1525,8 @@ class AudioPlayerManager(
         private var lastUsbLockSignature: String? = null
         @Volatile
         private var lastConfiguredPcmSignature: String? = null
+        @Volatile
+        private var usbFallbackSignature: String? = null
         private val isRefreshingUsb = AtomicBoolean(false)
         private val usbRefreshHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -1663,6 +1665,25 @@ class AudioPlayerManager(
                 val trackChannels = fmt?.channelCount?.takeIf { it > 0 } ?: 2
                 val trackEncoding = fmt?.pcmEncoding?.takeIf { it != Format.NO_VALUE && it != 0 } ?: C.ENCODING_PCM_16BIT
                 val targetSignature = "${usbDevice?.deviceId ?: -1}:${audioDevice?.id ?: -1}:$trackRate:$trackChannels:$trackEncoding"
+                if (targetSignature == usbFallbackSignature) {
+                    // This exact format already failed on this DAC and
+                    // the sink is playing the downgraded fallback; do
+                    // not re-lock bit-perfect and break it again.
+                    AudioEngineBridge.updateForceBypassDspForUsbExclusive(false)
+                    AudioEngineBridge.updateUsbBitPerfectState(
+                        UsbBitPerfectState(
+                            status = UsbBitPerfectStatus.FALLBACK_AUDIOFLINGER,
+                            dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
+                                ?: audioDevice?.productName?.toString(),
+                            lockedSampleRateHz = 0,
+                            lockedBitDepth = pcmEncodingToBitDepth(trackEncoding),
+                            lockedEncodingLabel = pcmEncodingToLabel(trackEncoding),
+                            reasonDetail = "Native format refused; playing downgraded fallback",
+                            nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                        )
+                    )
+                    return
+                }
                 val currentStatus = AudioEngineBridge.usbBitPerfectState.value.status
                 if (targetSignature == lastUsbLockSignature &&
                     (currentStatus == UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL ||
@@ -1792,6 +1813,7 @@ class AudioPlayerManager(
         fun clearUsbBitPerfectPath() {
             lastUsbLockSignature = null
             lastConfiguredPcmSignature = null
+            usbFallbackSignature = null
             usbBitPerfect14Manager?.clear()
             usbUserSpaceDriver?.close()
             AudioEngineBridge.updateForceBypassDspForUsbExclusive(false)
@@ -1918,6 +1940,32 @@ class AudioPlayerManager(
                                     refreshUsbBitPerfectPath(appContext, activeServicePlayer)
                                 }
                             }
+                        },
+                        onFallbackEngaged = { fmt, reason ->
+                            // Remember this device and format so refresh
+                            // does not re-lock bit-perfect over the
+                            // downgraded playback that is now working.
+                            val detector = usbDacDetector
+                            val usbDevice = detector?.findConnectedDac()
+                            val audioDevice = usbBitPerfect14Manager?.findActiveUsbAudioDevice()
+                            usbFallbackSignature =
+                                "${usbDevice?.deviceId ?: -1}:${audioDevice?.id ?: -1}:" +
+                                    "${fmt.sampleRate}:${fmt.channelCount}:${fmt.pcmEncoding}"
+                            lastUsbLockSignature = null
+                            usbBitPerfect14Manager?.clear()
+                            AudioEngineBridge.updateForceBypassDspForUsbExclusive(false)
+                            AudioEngineBridge.updateUsbBitPerfectState(
+                                UsbBitPerfectState(
+                                    status = UsbBitPerfectStatus.FALLBACK_AUDIOFLINGER,
+                                    dacName = usbDevice?.let { UsbDacDetector.buildDisplayName(it) }
+                                        ?: audioDevice?.productName?.toString(),
+                                    lockedSampleRateHz = 0,
+                                    lockedBitDepth = pcmEncodingToBitDepth(fmt.pcmEncoding),
+                                    lockedEncodingLabel = pcmEncodingToLabel(fmt.pcmEncoding),
+                                    reasonDetail = "Native format refused; playing downgraded fallback: " + reason,
+                                    nativeUserSpaceAvailable = UsbUserSpaceDriver.nativeLoaded
+                                )
+                            )
                         }
                     )
                 }

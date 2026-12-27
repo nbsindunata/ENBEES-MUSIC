@@ -257,6 +257,23 @@ class UsbUserSpaceDriver {
             runCatching { conn.close() }
             return false
         }
+        // Exact format only: feeding native PCM into a profile with a
+        // different rate, bit depth, or channel count produces silence
+        // or a stuck position. Declining lets the sink fall back to a
+        // downgraded, supported format instead of stopping the track.
+        val rateSupported = chosen.supportedSampleRates.isEmpty() ||
+            chosen.supportedSampleRates.contains(desiredSampleRateHz)
+        if (!rateSupported || chosen.bitDepth != desiredBitDepth ||
+            chosen.channels != desiredChannels
+        ) {
+            Log.w(
+                TAG,
+                "No exact UAC profile for " + desiredSampleRateHz + "Hz/" +
+                    desiredBitDepth + "bit/" + desiredChannels + "ch; using fallback"
+            )
+            runCatching { conn.close() }
+            return false
+        }
 
         val targetIface = findUsbInterface(device, chosen.interfaceNumber, chosen.alternateSetting)
         if (targetIface == null) {
@@ -288,7 +305,14 @@ class UsbUserSpaceDriver {
             isUac2 = chosen.isUac2
         )
         if (!sampleRateLocked) {
-            Log.w(TAG, "UAC SET_CUR sample rate request rejected (continuing with DAC default/configured rate)")
+            // Continuing at an unknown DAC rate risks silence or wrong
+            // pitch; fail open so the downgraded fallback plays instead.
+            Log.w(TAG, "UAC SET_CUR sample rate rejected; using fallback")
+            runCatching {
+                conn.releaseInterface(targetIface)
+                conn.close()
+            }
+            return false
         }
 
         val handle = runCatching {

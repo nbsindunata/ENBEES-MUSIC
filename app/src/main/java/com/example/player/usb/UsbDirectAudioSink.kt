@@ -13,6 +13,8 @@ import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.floor
 
 /**
  * Media3 AudioSink decorator that transparently delegates to [DefaultAudioSink] during
@@ -25,7 +27,8 @@ class UsbDirectAudioSink(
     private val userSpaceDriver: UsbUserSpaceDriver,
     private val onFormatConfigured: (Format) -> Unit,
     private val tryEngageUserSpace: (Format) -> Boolean,
-    private val onUserSpaceEnded: () -> Unit
+    private val onUserSpaceEnded: () -> Unit,
+    private val onFallbackEngaged: (Format, String) -> Unit = { _, _ -> }
 ) : AudioSink {
 
     @Volatile
@@ -40,6 +43,19 @@ class UsbDirectAudioSink(
     private var userSpaceAudioAttributes: AudioAttributes = AudioAttributes.DEFAULT
     private var playbackParameters: PlaybackParameters = PlaybackParameters.DEFAULT
     private var skipSilenceEnabled: Boolean = false
+    // Downgraded-quality fallback: when the DAC or HAL refuses the native
+    // format, PCM is converted here to 16-bit stereo at a supported rate
+    // and handed to the delegate sink, so the track keeps playing instead
+    // of stopping at 0:00 (Samsung A54 + CX31993, FLAC 24-bit/48kHz).
+    private var fallbackActive: Boolean = false
+    private var fallbackInputFormat: Format? = null
+    private var fallbackRateHz: Int = 48_000
+    private var fallbackPhase: Double = 0.0
+    private var fallbackPrevLeft: Float = 0f
+    private var fallbackPrevRight: Float = 0f
+    private var fallbackHasPrev: Boolean = false
+    private var pendingFallbackBuffer: ByteBuffer? = null
+    private var pendingPresentationTimeUs: Long = 0L
 
     override fun setListener(listener: AudioSink.Listener) {
         sinkListener = listener
@@ -87,6 +103,11 @@ class UsbDirectAudioSink(
         configuredChannelCount = if (inputFormat.channelCount > 0) inputFormat.channelCount else 2
         configuredEncoding = inputFormat.pcmEncoding
 
+        fallbackActive = false
+        fallbackInputFormat = inputFormat
+        pendingFallbackBuffer = null
+        fallbackPhase = 0.0
+        fallbackHasPrev = false
         val engageUserSpace = inputFormat.sampleMimeType == "audio/raw" && tryEngageUserSpace(inputFormat)
         if (engageUserSpace && userSpaceDriver.isOpen) {
             usingUserSpace = true
@@ -97,7 +118,13 @@ class UsbDirectAudioSink(
                 usingUserSpace = false
                 onUserSpaceEnded()
             }
-            delegate.configure(inputFormat, specifiedBufferSize, outputChannels)
+            try {
+                delegate.configure(inputFormat, specifiedBufferSize, outputChannels)
+            } catch (e: Exception) {
+                if (!engageFallback(inputFormat, specifiedBufferSize, "native format refused: " + e.message)) {
+                    throw e
+                }
+            }
         }
     }
 
@@ -115,8 +142,20 @@ class UsbDirectAudioSink(
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        if (fallbackActive) {
+            return handleFallbackBuffer(buffer, presentationTimeUs)
+        }
         if (!usingUserSpace || !userSpaceDriver.isOpen) {
-            return delegate.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            return try {
+                delegate.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            } catch (e: Exception) {
+                val fmt = fallbackInputFormat
+                if (fmt != null && engageFallback(fmt, 0, "write refused: " + e.message)) {
+                    handleFallbackBuffer(buffer, presentationTimeUs)
+                } else {
+                    throw e
+                }
+            }
         }
         if (anchorPositionUs == 0L && presentationTimeUs > 0L) {
             anchorPositionUs = presentationTimeUs
@@ -136,12 +175,19 @@ class UsbDirectAudioSink(
                 false
             }
             else -> {
-                // Device disconnected or native stream stopped — fall back gracefully.
+                // Device disconnected or native stream stopped. Do not
+                // return false forever (position stuck at 0:00): switch
+                // to the downgraded delegate path and play this buffer.
                 userSpaceDriver.close()
                 usingUserSpace = false
                 onUserSpaceEnded()
                 buffer.position(origPos)
-                false
+                val fmt = fallbackInputFormat
+                if (fmt != null && engageFallback(fmt, 0, "USB user-space stream stopped")) {
+                    handleFallbackBuffer(buffer, presentationTimeUs)
+                } else {
+                    false
+                }
             }
         }
     }
@@ -247,6 +293,9 @@ class UsbDirectAudioSink(
     }
 
     override fun flush() {
+        pendingFallbackBuffer = null
+        fallbackPhase = 0.0
+        fallbackHasPrev = false
         if (usingUserSpace && userSpaceDriver.isOpen) {
             userSpaceDriver.flush()
             anchorPositionUs = 0L
@@ -257,6 +306,8 @@ class UsbDirectAudioSink(
     }
 
     override fun reset() {
+        fallbackActive = false
+        pendingFallbackBuffer = null
         if (usingUserSpace) {
             userSpaceDriver.close()
             usingUserSpace = false
@@ -274,5 +325,149 @@ class UsbDirectAudioSink(
             onUserSpaceEnded()
         }
         delegate.release()
+    }
+
+    private fun engageFallback(inputFormat: Format, specifiedBufferSize: Int, reason: String): Boolean {
+        if (inputFormat.sampleMimeType != "audio/raw") return false
+        val inputRate = if (inputFormat.sampleRate > 0) inputFormat.sampleRate else 48_000
+        val ladder = listOf(minOf(inputRate, 48_000), 48_000, 44_100).distinct()
+        for (rate in ladder) {
+            val downgraded = inputFormat.buildUpon()
+                .setSampleRate(rate)
+                .setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT)
+                .build()
+            val ok = runCatching {
+                delegate.reset()
+                delegate.configure(downgraded, specifiedBufferSize, intArrayOf(0, 1))
+            }.isSuccess
+            if (ok) {
+                fallbackActive = true
+                fallbackRateHz = rate
+                fallbackPhase = 0.0
+                fallbackHasPrev = false
+                pendingFallbackBuffer = null
+                onFallbackEngaged(inputFormat, reason)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun handleFallbackBuffer(buffer: ByteBuffer, presentationTimeUs: Long): Boolean {
+        val pending = pendingFallbackBuffer
+        if (pending != null) {
+            val accepted = delegate.handleBuffer(pending, pendingPresentationTimeUs, 1)
+            if (!accepted) return false
+            pendingFallbackBuffer = null
+            return true
+        }
+        val fmt = fallbackInputFormat ?: return false
+        val converted = convertToFallbackPcm(buffer, fmt)
+        buffer.position(buffer.limit())
+        if (!converted.hasRemaining()) return true
+        val accepted = delegate.handleBuffer(converted, presentationTimeUs, 1)
+        if (!accepted) {
+            pendingFallbackBuffer = converted
+            pendingPresentationTimeUs = presentationTimeUs
+            return false
+        }
+        return true
+    }
+
+    private fun bytesPerSample(encoding: Int): Int = when (encoding) {
+        C.ENCODING_PCM_8BIT -> 1
+        C.ENCODING_PCM_16BIT -> 2
+        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 3
+        else -> 4
+    }
+
+    private fun readSample(src: ByteBuffer, encoding: Int): Float {
+        return when (encoding) {
+            C.ENCODING_PCM_8BIT -> ((src.get().toInt() and 0xFF) - 128) / 128f
+            C.ENCODING_PCM_16BIT -> src.short / 32768f
+            C.ENCODING_PCM_24BIT -> {
+                val b0 = src.get().toInt() and 0xFF
+                val b1 = src.get().toInt() and 0xFF
+                val b2 = src.get().toInt()
+                ((b2 shl 16) or (b1 shl 8) or b0) / 8388608f
+            }
+            C.ENCODING_PCM_24BIT_BIG_ENDIAN -> {
+                val b2 = src.get().toInt()
+                val b1 = src.get().toInt() and 0xFF
+                val b0 = src.get().toInt() and 0xFF
+                ((b2 shl 16) or (b1 shl 8) or b0) / 8388608f
+            }
+            C.ENCODING_PCM_32BIT -> src.int / 2147483648f
+            C.ENCODING_PCM_32BIT_BIG_ENDIAN -> src.int / 2147483648f
+            C.ENCODING_PCM_FLOAT -> src.float.coerceIn(-1f, 1f)
+            else -> src.short / 32768f
+        }
+    }
+
+    private fun convertToFallbackPcm(buffer: ByteBuffer, fmt: Format): ByteBuffer {
+        val channels = if (fmt.channelCount > 0) fmt.channelCount else 2
+        val encoding = fmt.pcmEncoding
+        val frameBytes = bytesPerSample(encoding) * channels
+        if (frameBytes <= 0) return ByteBuffer.allocate(0)
+        val src = buffer.duplicate()
+        src.order(
+            if (encoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN ||
+                encoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN
+            ) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
+        )
+        val frameCount = src.remaining() / frameBytes
+        val left = FloatArray(frameCount)
+        val right = FloatArray(frameCount)
+        for (i in 0 until frameCount) {
+            var l = 0f
+            var r = 0f
+            for (ch in 0 until channels) {
+                val v = readSample(src, encoding)
+                when {
+                    channels == 1 -> { l = v; r = v }
+                    ch == 0 -> l = v
+                    ch == 1 -> r = v
+                    else -> { l += v * 0.5f; r += v * 0.5f }
+                }
+            }
+            left[i] = l.coerceIn(-1f, 1f)
+            right[i] = r.coerceIn(-1f, 1f)
+        }
+        val inputRate = if (fmt.sampleRate > 0) fmt.sampleRate else fallbackRateHz
+        val step = inputRate.toDouble() / fallbackRateHz.toDouble()
+        val outFrames = if (frameCount == 0) 0 else
+            ((frameCount - fallbackPhase) / step).toInt().coerceAtLeast(0)
+        val out = ByteBuffer.allocate(outFrames * 4).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = fallbackPhase
+        for (o in 0 until outFrames) {
+            val idx = floor(pos).toInt()
+            val frac = (pos - idx).toFloat()
+            val l0: Float
+            val r0: Float
+            val l1: Float
+            val r1: Float
+            if (idx < 0) {
+                l0 = fallbackPrevLeft; r0 = fallbackPrevRight
+                l1 = left[0]; r1 = right[0]
+            } else {
+                l0 = left[idx]; r0 = right[idx]
+                val next = minOf(idx + 1, frameCount - 1)
+                l1 = left[next]; r1 = right[next]
+            }
+            val l = (l0 + (l1 - l0) * frac).coerceIn(-1f, 1f)
+            val r = (r0 + (r1 - r0) * frac).coerceIn(-1f, 1f)
+            out.putShort((l * 32767f).toInt().toShort())
+            out.putShort((r * 32767f).toInt().toShort())
+            pos += step
+        }
+        fallbackPhase = pos - frameCount
+        if (frameCount > 0) {
+            fallbackPrevLeft = left[frameCount - 1]
+            fallbackPrevRight = right[frameCount - 1]
+            fallbackHasPrev = true
+        }
+        out.flip()
+        return out
     }
 }
