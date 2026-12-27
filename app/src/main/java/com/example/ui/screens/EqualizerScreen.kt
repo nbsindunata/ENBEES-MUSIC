@@ -610,7 +610,7 @@ private fun VerticalEqFader(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(56.dp)
+        modifier = Modifier.width(34.dp)
     ) {
         Text(
             text = String.format("%+.1f", band.gainDb),
@@ -621,7 +621,7 @@ private fun VerticalEqFader(
 
         Box(
             modifier = Modifier
-                .width(48.dp)
+                .width(34.dp)
                 .height(132.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, minDb, maxDb) {

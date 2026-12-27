@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.R
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -20,6 +22,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawing
@@ -75,6 +79,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -218,8 +223,20 @@ fun EnbeesApp(
             whatsNewBanner?.let { bannerText ->
                 AlertDialog(
                     onDismissRequest = { viewModel.dismissWhatsNewBanner() },
-                    title = { Text("✨ Apa yang baru") },
-                    text = { Text(bannerText) },
+                    title = {
+                        androidx.compose.foundation.layout.Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.enbees_logo),
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp).clip(CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("Apa yang baru", style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        }
+                    },
+                    text = { Text(bannerText, style = MaterialTheme.typography.bodyLarge) },
                     confirmButton = {
                         TextButton(onClick = { viewModel.dismissWhatsNewBanner() }) {
                             Text("Siap")

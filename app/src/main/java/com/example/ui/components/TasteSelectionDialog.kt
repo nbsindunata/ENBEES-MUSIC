@@ -61,6 +61,9 @@ import com.example.ui.theme.LocalEnbeesAccents
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -199,20 +202,20 @@ fun TasteSelectionDialog(
     val artistImages = remember { mutableStateMapOf<String, String?>() }
     val genreImages = remember { mutableStateMapOf<String, String?>() }
     LaunchedEffect(Unit) {
-        CURATED_GENRES.forEach { genre ->
-            if (!genreImages.containsKey(genre)) {
-                genreImages[genre] = fetchArtistImage(genre)
-            }
+        coroutineScope {
+            CURATED_GENRES.map { genre ->
+                async { genre to fetchArtistImage(genre) }
+            }.awaitAll().forEach { (genre, url) -> genreImages[genre] = url }
         }
     }
     val allArtistOptions = remember(selectedArtists) {
         (CURATED_ARTISTS + selectedArtists.toList()).distinctBy { it.lowercase() }
     }
     LaunchedEffect(allArtistOptions) {
-        allArtistOptions.forEach { artist ->
-            if (!artistImages.containsKey(artist)) {
-                artistImages[artist] = fetchArtistImage(artist)
-            }
+        coroutineScope {
+            allArtistOptions.map { artist ->
+                async { artist to fetchArtistImage(artist) }
+            }.awaitAll().forEach { (artist, url) -> artistImages[artist] = url }
         }
     }
     fun addCustomArtist() {

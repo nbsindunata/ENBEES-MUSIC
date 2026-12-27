@@ -27,6 +27,8 @@ class EnbeesDspProcessor : AudioProcessor {
     private var coeffKey: String = ""
     private val state = Array(2) { Array(10) { DoubleArray(4) } }
     private val crossLow = DoubleArray(2)
+    private var mix = 0.0
+    private val smoothGains = FloatArray(10)
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         inputFormat = inputAudioFormat
@@ -37,7 +39,7 @@ class EnbeesDspProcessor : AudioProcessor {
     override fun isActive(): Boolean = inputFormat != AudioProcessor.AudioFormat.NOT_SET
 
     private fun ensureCoeffs() {
-        val gains = EnbeesDspBus.gainsDb
+        val gains = smoothGains
         val key = gains.joinToString(",") + "@" + inputFormat.sampleRate
         if (key == coeffKey && coeffs != null) return
         coeffKey = key
@@ -61,14 +63,22 @@ class EnbeesDspProcessor : AudioProcessor {
     }
 
     private fun processSample(channel: Int, input: Double): Double {
+        // Smooth slider moves so dragging EQ does not crackle.
+        var gainsMoved = false
+        for (band in 0 until 10) {
+            val target = EnbeesDspBus.gainsDb.getOrElse(band) { 0f }
+            val delta = (target - smoothGains[band]).coerceIn(-0.02f, 0.02f)
+            if (delta != 0f) { smoothGains[band] += delta; gainsMoved = true }
+        }
+        if (gainsMoved) ensureCoeffs()
         // Auto preamp: pull down by the largest boost so full-slider
         // EQ does not clip; limiter below catches remaining peaks.
-        val maxBoost = EnbeesDspBus.gainsDb.maxOrNull()?.toDouble() ?: 0.0
+        val maxBoost = smoothGains.maxOrNull()?.toDouble() ?: 0.0
         val preamp = if (maxBoost > 0.0) Math.pow(10.0, -maxBoost / 40.0) else 1.0
         var x = input * preamp
         val c = coeffs ?: return x
         for (band in 0 until 10) {
-            if (EnbeesDspBus.gainsDb.getOrElse(band) { 0f } == 0f) continue
+            if (smoothGains[band] == 0f) continue
             val s = state[channel.coerceIn(0, 1)][band]
             val y = c[band][0] * x + c[band][1] * s[0] + c[band][2] * s[1] -
                 c[band][3] * s[2] - c[band][4] * s[3]
@@ -85,20 +95,24 @@ class EnbeesDspProcessor : AudioProcessor {
         }
         // Soft limiter: tanh knee above 0.8, hard ceiling 0.98.
         val ax = kotlin.math.abs(x)
-        return if (ax <= 0.9) x else {
+        val wet = if (ax <= 0.9) x else {
             val over = (ax - 0.9) / 0.1
             val limited = 0.9 + 0.09 * kotlin.math.tanh(over)
             if (x < 0) -limited else limited
         }
+        // Smooth DSP on/off and bit-perfect transitions: ramp the
+        // wet/dry mix over ~30 ms instead of switching instantly,
+        // which caused a crackle.
+        val target = if (EnbeesDspBus.enabled) 1.0 else 0.0
+        mix += (target - mix).coerceIn(-0.001, 0.001)
+        return input * (1.0 - mix) + wet * mix
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
         val encoding = inputFormat.encoding
         val channels = inputFormat.channelCount.coerceAtLeast(1)
-        val active = EnbeesDspBus.enabled &&
-            (EnbeesDspBus.gainsDb.any { it != 0f } || EnbeesDspBus.crossfeed > 0f) &&
-            (encoding == C.ENCODING_PCM_FLOAT || encoding == C.ENCODING_PCM_16BIT)
+        val active = (encoding == C.ENCODING_PCM_FLOAT || encoding == C.ENCODING_PCM_16BIT)
         val out = ByteBuffer.allocateDirect(inputBuffer.remaining()).order(ByteOrder.LITTLE_ENDIAN)
         if (!active) {
             out.put(inputBuffer)
