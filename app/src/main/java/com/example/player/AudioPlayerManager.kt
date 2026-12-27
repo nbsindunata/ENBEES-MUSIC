@@ -1859,6 +1859,20 @@ class AudioPlayerManager(
         @OptIn(UnstableApi::class)
         fun createConfiguredExoPlayer(context: Context): ExoPlayer {
             val appContext = context.applicationContext
+            // Claim exclusive control of this audio session so OEM
+            // system effects (Dolby/DTS/etc.) do not stack on top of
+            // Enbees DSP and glitch on some phones.
+            runCatching {
+                val sessionId = android.media.AudioManager.AUDIO_SESSION_ID_GENERATE
+                val intent = android.content.Intent(
+                    android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION
+                ).apply {
+                    putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                    putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, appContext.packageName)
+                    putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.AudioManager.STREAM_MUSIC)
+                }
+                appContext.sendBroadcast(intent)
+            }
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
