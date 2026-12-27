@@ -218,7 +218,7 @@ enum class AppThemeOption(
         }
 
     /**
-     * Blurred mood artwork for the backdrop (assets/theme_bg/*.b64, base64
+     * Blurred mood artwork for the backdrop (theme_bg asset .b64 files, base64
      * JPEG like the other layout assets so it ships through the text-only
      * push path). Signature/Royal keep their plain gradient identity.
      */
@@ -1168,5 +1168,3 @@ fun EnbeesAudioTheme(
     }
 }
 
-fun appThemeOptionFromKey(key: String?, darkFallback: Boolean = true): AppThemeOption =
-    AppThemeOption.fromKey(key, darkFallback)
