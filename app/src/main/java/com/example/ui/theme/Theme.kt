@@ -292,9 +292,9 @@ enum class AppThemeOption(
         )
 
         fun fromKey(key: String?, darkFallback: Boolean = true): AppThemeOption {
-            val match = entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+            val match = values().firstOrNull { it.name.equals(key, ignoreCase = true) }
             if (match != null) return match
-            val legacy = legacyKeys.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+            val legacy = legacyKeys.values().firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
             if (legacy != null) return legacy
             return if (darkFallback) ENBEES_SIGNATURE else ROYAL_MANUSCRIPT
         }
