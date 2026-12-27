@@ -22,8 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -73,12 +76,13 @@ import kotlin.math.sin
 /**
  * Layout #11: Roda Klasik — a white classic click-wheel player, drawn in
  * original Enbees code from the user's reference mood (no copied assets).
- * The wheel really turns: rotating it steps the volume, or scrubs the
- * track in SEEK mode (tap the VOLUME/SEEK chip to switch). Centre button
+ * The wheel really turns and only steps the volume; seeking is done by
+ * dragging the blue progress bar inside the screen box. Centre button
  * is play/pause, left/right of the ring are previous/next, MENU on top
  * opens the layout picker. Pairs naturally with the Putih Bersih theme,
  * but the white body stays physical in every theme.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RodaKlasikPlayerLayout(
     track: TrackEntity,
@@ -114,12 +118,8 @@ fun RodaKlasikPlayerLayout(
     val ink = Color(0xFF22221F)
     val inkMuted = Color(0xFF6E6E66)
 
-    var seekMode by remember { mutableStateOf(false) }
     var wheelVolume by remember(track.uriString) {
         mutableFloatStateOf(audioOutputState.volumeFraction.coerceIn(0f, 1f))
-    }
-    var wheelSeek by remember(track.uriString) {
-        mutableFloatStateOf(seekSliderValue.coerceIn(0f, 1f))
     }
     var wheelDragging by remember { mutableStateOf(false) }
 
@@ -416,44 +416,26 @@ fun RodaKlasikPlayerLayout(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        // Blue progress bar with knob, classic screen style.
-                        val progress = if (seekMode) {
-                            wheelSeek
-                        } else if (durationMs > 0L) {
-                            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(14.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFFD8DCE2))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(progress)
-                                        .height(5.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color(0xFF5B8DEF), Color(0xFF2F6BDE))
-                                            )
-                                        )
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress.coerceAtLeast(0.001f))
-                                    .height(14.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
+                        // Blue seekbar with knob, classic screen style.
+                        // Draggable: onSeekDrag previews the position
+                        // (PlayerScreen feeds it back through
+                        // seekSliderValue/positionMs, so the clocks and
+                        // lyric line follow the finger) and
+                        // onSeekFinish commits the seek on release.
+                        Slider(
+                            value = seekSliderValue.coerceIn(0f, 1f),
+                            onValueChange = onSeekDrag,
+                            onValueChangeFinished = onSeekFinish,
+                            enabled = durationMs > 0L,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.Transparent,
+                                activeTrackColor = Color(0xFF2F6BDE),
+                                inactiveTrackColor = Color(0xFFD8DCE2),
+                                disabledThumbColor = Color.Transparent,
+                                disabledActiveTrackColor = Color(0xFF2F6BDE),
+                                disabledInactiveTrackColor = Color(0xFFD8DCE2)
+                            ),
+                            thumb = {
                                 Box(
                                     modifier = Modifier
                                         .size(13.dp)
@@ -462,8 +444,38 @@ fun RodaKlasikPlayerLayout(
                                         .background(Color.White)
                                         .border(1.dp, Color(0xFFB9C4D6), CircleShape)
                                 )
-                            }
-                        }
+                            },
+                            track = { sliderState ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xFFD8DCE2)),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(
+                                                sliderState.value.coerceIn(0f, 1f)
+                                            )
+                                            .height(5.dp)
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        Color(0xFF5B8DEF),
+                                                        Color(0xFF2F6BDE)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                                .testTag("player_roda_klasik_seekbar")
+                        )
                         Spacer(Modifier.height(4.dp))
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Text(
@@ -504,20 +516,19 @@ fun RodaKlasikPlayerLayout(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // --- Mode chip: what the wheel controls ---
+                    // --- Volume chip: the wheel only controls volume ---
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0xFFE4E4DE))
                             .border(1.dp, bodyEdge, RoundedCornerShape(999.dp))
-                            .clickable { seekMode = !seekMode }
                             .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .testTag("player_roda_klasik_mode_chip"),
+                            .testTag("player_roda_klasik_volume_chip"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (seekMode) "SEEK" else "VOLUME",
+                            text = "VOLUME",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -527,11 +538,7 @@ fun RodaKlasikPlayerLayout(
                             color = ink
                         )
                         Text(
-                            text = if (seekMode) {
-                                formatDurationClock((wheelSeek * durationMs).toLong())
-                            } else {
-                                "${(displayedVolume * 100f).roundToInt()}%"
-                            },
+                            text = "${(displayedVolume * 100f).roundToInt()}%",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace
@@ -554,7 +561,7 @@ fun RodaKlasikPlayerLayout(
                                 )
                             )
                             .border(1.dp, bodyEdge, CircleShape)
-                            .pointerInput(seekMode, track.uriString) {
+                            .pointerInput(track.uriString) {
                                 var lastAngle: Float? = null
                                 var accumulated = 0f
                                 detectDragGestures(
@@ -566,18 +573,13 @@ fun RodaKlasikPlayerLayout(
                                             size.height / 2f
                                         )
                                         accumulated = 0f
-                                        if (seekMode) {
-                                            wheelSeek = seekSliderValue.coerceIn(0f, 1f)
-                                        }
                                     },
                                     onDragEnd = {
                                         wheelDragging = false
-                                        if (seekMode) onSeekFinish()
                                         lastAngle = null
                                     },
                                     onDragCancel = {
                                         wheelDragging = false
-                                        if (seekMode) onSeekFinish()
                                         lastAngle = null
                                     },
                                     onDrag = { change, _ ->
@@ -596,23 +598,15 @@ fun RodaKlasikPlayerLayout(
                                             // clockwise increases.
                                             while (accumulated >= 12f) {
                                                 accumulated -= 12f
-                                                if (seekMode) {
-                                                    wheelSeek = (wheelSeek + 0.01f).coerceIn(0f, 1f)
-                                                    onSeekDrag(wheelSeek)
-                                                } else {
-                                                    wheelVolume = (wheelVolume + 0.04f).coerceIn(0f, 1f)
-                                                    onVolumeChange(wheelVolume)
-                                                }
+                                                wheelVolume =
+                                                    (wheelVolume + 0.04f).coerceIn(0f, 1f)
+                                                onVolumeChange(wheelVolume)
                                             }
                                             while (accumulated <= -12f) {
                                                 accumulated += 12f
-                                                if (seekMode) {
-                                                    wheelSeek = (wheelSeek - 0.01f).coerceIn(0f, 1f)
-                                                    onSeekDrag(wheelSeek)
-                                                } else {
-                                                    wheelVolume = (wheelVolume - 0.04f).coerceIn(0f, 1f)
-                                                    onVolumeChange(wheelVolume)
-                                                }
+                                                wheelVolume =
+                                                    (wheelVolume - 0.04f).coerceIn(0f, 1f)
+                                                onVolumeChange(wheelVolume)
                                             }
                                         }
                                         lastAngle = angle
