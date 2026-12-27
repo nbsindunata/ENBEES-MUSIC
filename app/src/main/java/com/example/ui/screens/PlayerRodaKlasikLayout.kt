@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +32,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +105,9 @@ fun RodaKlasikPlayerLayout(
     onVolumeChange: (Float) -> Unit,
     onOpenOutputOptions: () -> Unit,
     onOpenQueue: () -> Unit,
-    onOpenLayoutPicker: () -> Unit
+    onOpenLayoutPicker: () -> Unit,
+    aodEnabled: Boolean = false,
+    onOpenAod: () -> Unit = {}
 ) {
     val bodyWhite = Color(0xFFF7F7F4)
     val bodyEdge = Color(0xFFD8D8D2)
@@ -116,6 +121,19 @@ fun RodaKlasikPlayerLayout(
     var wheelSeek by remember(track.uriString) {
         mutableFloatStateOf(seekSliderValue.coerceIn(0f, 1f))
     }
+    var wheelDragging by remember { mutableStateOf(false) }
+
+    // The VOLUME chip must follow the real media volume live: hardware
+    // keys and the bottom-deck slider change it outside the wheel, so the
+    // displayed value comes from audioOutputState, not the wheel's local
+    // stepping value. While the wheel itself is turning, its local value
+    // leads (system volume is quantised and reported back with lag); on
+    // release it resyncs to the actual volume.
+    val liveVolume = audioOutputState.volumeFraction.coerceIn(0f, 1f)
+    LaunchedEffect(liveVolume, wheelDragging) {
+        if (!wheelDragging) wheelVolume = liveVolume
+    }
+    val displayedVolume = if (wheelDragging) wheelVolume else liveVolume
 
     // Live phone battery for the screen's battery indicator.
     val context = LocalContext.current
@@ -233,6 +251,20 @@ fun RodaKlasikPlayerLayout(
                                 color = ink,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (aodEnabled) {
+                                // Inside the white screen box so it is
+                                // never clipped by the body corner.
+                                Icon(
+                                    imageVector = Icons.Outlined.Album,
+                                    contentDescription = "Always on Display",
+                                    tint = inkMuted,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clickable(onClick = onOpenAod)
+                                        .testTag("player_open_aod_button")
+                                )
+                                Spacer(Modifier.size(8.dp))
+                            }
                             Icon(
                                 imageVector = if (track.isFavorite) {
                                     EnbeesIcons.HeartFilled
@@ -498,7 +530,7 @@ fun RodaKlasikPlayerLayout(
                             text = if (seekMode) {
                                 formatDurationClock((wheelSeek * durationMs).toLong())
                             } else {
-                                "${(wheelVolume * 100f).roundToInt()}%"
+                                "${(displayedVolume * 100f).roundToInt()}%"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
@@ -527,6 +559,7 @@ fun RodaKlasikPlayerLayout(
                                 var accumulated = 0f
                                 detectDragGestures(
                                     onDragStart = { offset ->
+                                        wheelDragging = true
                                         lastAngle = wheelAngleDegrees(
                                             offset,
                                             size.width / 2f,
@@ -538,10 +571,12 @@ fun RodaKlasikPlayerLayout(
                                         }
                                     },
                                     onDragEnd = {
+                                        wheelDragging = false
                                         if (seekMode) onSeekFinish()
                                         lastAngle = null
                                     },
                                     onDragCancel = {
+                                        wheelDragging = false
                                         if (seekMode) onSeekFinish()
                                         lastAngle = null
                                     },

@@ -652,7 +652,9 @@ fun PlayerScreen(
                         onVolumeChange = onSetMediaVolumeFraction,
                         onOpenOutputOptions = { showOutputOptionsSheet = true },
                         onOpenQueue = { showQueueSheet = true },
-                        onOpenLayoutPicker = { showLayoutPickerSheet = true }
+                        onOpenLayoutPicker = { showLayoutPickerSheet = true },
+                        aodEnabled = aodEnabled,
+                        onOpenAod = onOpenAod
                     )
                     PlayerLayoutStyle.FULL_POSTER -> FullPosterPlayerLayout(
                         track = track,
@@ -693,7 +695,9 @@ fun PlayerScreen(
         }
         }
 
-        if (aodEnabled) {
+        // Roda Klasik renders its own AOD button inside the white body;
+        // the corner overlay would be clipped by its rounded corner.
+        if (aodEnabled && selectedLayout != PlayerLayoutStyle.RODA_KLASIK) {
             IconButton(
                 onClick = onOpenAod,
                 modifier = Modifier
