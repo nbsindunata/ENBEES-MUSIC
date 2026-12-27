@@ -301,8 +301,24 @@ fun KaraokeLyricsView(
     val activeIndex = remember(parsedSynced, positionMs) {
         LrcParser.findActiveLineIndex(parsedSynced, positionMs)
     }
+    // Long instrumental gap: preview the upcoming line dimmed and
+    // centered instead of holding the finished line at full strength
+    // (same rule as the single-line preview).
+    val gapNextIndex = activeIndex + 1
+    val inInstrumentalGap = run {
+        val current = parsedSynced.getOrNull(activeIndex)
+        val next = parsedSynced.getOrNull(gapNextIndex)
+        if (current == null || next == null) {
+            false
+        } else {
+            val currentEndMs = current.endTimeMs
+                ?: (current.timeMs + ((next.timeMs - current.timeMs) * 0.9f).toLong())
+            positionMs > currentEndMs + 650L && next.timeMs - positionMs > 1_500L
+        }
+    }
+    val displayActiveIndex = if (inInstrumentalGap) gapNextIndex else activeIndex
     val effectiveCenterIndex = when {
-        activeIndex >= 0 -> activeIndex
+        displayActiveIndex >= 0 -> displayActiveIndex
         parsedSynced.isNotEmpty() -> 0
         else -> -1
     }
@@ -494,8 +510,8 @@ fun KaraokeLyricsView(
                         verticalArrangement = Arrangement.spacedBy(26.dp)
                     ) {
                         itemsIndexed(parsedSynced, key = { idx, line -> "${line.timeMs}_$idx" }) { idx, line ->
-                            val isActive = idx == activeIndex
-                            val distance = if (activeIndex >= 0) abs(idx - activeIndex) else idx.coerceAtMost(4)
+                            val isActive = idx == displayActiveIndex
+                            val distance = if (displayActiveIndex >= 0) abs(idx - displayActiveIndex) else idx.coerceAtMost(4)
                             val targetAlpha = when {
                                 isActive -> 1.0f
                                 distance == 1 -> 0.58f
@@ -511,9 +527,9 @@ fun KaraokeLyricsView(
                             )
 
                             val nextStart = parsedSynced.getOrNull(idx + 1)?.timeMs
-                            val sweep = if (isActive) {
+                            val sweep = if (isActive && !inInstrumentalGap) {
                                 LrcParser.computeLineSweepProgress(line, nextStart, positionMs)
-                            } else if (activeIndex > idx) {
+                            } else if (displayActiveIndex > idx) {
                                 1f
                             } else {
                                 0f
@@ -526,7 +542,11 @@ fun KaraokeLyricsView(
                                     .graphicsLayer {
                                         scaleX = lineScale
                                         scaleY = lineScale
-                                        alpha = if (isActive) 1f else lineAlpha
+                                        alpha = when {
+                                            isActive && inInstrumentalGap -> 0.58f
+                                            isActive -> 1f
+                                            else -> lineAlpha
+                                        }
                                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                     }
                                     .clip(RoundedCornerShape(12.dp))

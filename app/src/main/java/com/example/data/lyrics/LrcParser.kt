@@ -30,6 +30,7 @@ data class LyricsPlusParseResult(
 object LrcParser {
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
     private val WORD_TAG_REGEX = Regex("""<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>""")
+    private val OFFSET_REGEX = Regex("""\[offset:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
 
     private fun parseTimeParts(minStr: String, secStr: String, fracStr: String): Long {
         val min = minStr.toLongOrNull() ?: 0L
@@ -45,6 +46,11 @@ object LrcParser {
 
     fun parseSyncedLrc(rawLrc: String): List<LrcLine> {
         if (rawLrc.isBlank()) return emptyList()
+        // LRC [offset:] tag: positive shifts lyrics earlier, negative
+        // later. Ignoring it left whole files systematically early or
+        // late by the tagged amount.
+        val offsetMs = OFFSET_REGEX.find(rawLrc)?.groupValues?.getOrNull(1)
+            ?.toLongOrNull()?.coerceIn(-30_000L, 30_000L) ?: 0L
         val lines = mutableListOf<LrcLine>()
         rawLrc.lines().forEach { line ->
             val matches = TIMESTAMP_REGEX.findAll(line).toList()
@@ -54,13 +60,13 @@ object LrcParser {
                 val lyricText = body.replace(WORD_TAG_REGEX, "").trim()
                 if (lyricText.isNotBlank()) {
                     matches.forEach { match ->
-                        val totalMs = parseTimeParts(
+                        val totalMs = (parseTimeParts(
                             match.groupValues[1],
                             match.groupValues[2],
                             match.groupValues.getOrNull(3).orEmpty()
-                        )
+                        ) - offsetMs).coerceAtLeast(0L)
                         val (parsedWords, parsedEndMs) = if (wordMatches.isNotEmpty()) {
-                            parseEnhancedWords(body, wordMatches, totalMs)
+                            parseEnhancedWords(body, wordMatches, totalMs, offsetMs)
                         } else {
                             emptyList<LyricWord>() to null
                         }
@@ -80,7 +86,8 @@ object LrcParser {
     private fun parseEnhancedWords(
         body: String,
         matches: List<MatchResult>,
-        lineStartMs: Long
+        lineStartMs: Long,
+        offsetMs: Long = 0L
     ): Pair<List<LyricWord>, Long?> {
         val rawSegments = mutableListOf<Pair<Long, String>>()
         var explicitEndMs: Long? = null
@@ -90,7 +97,7 @@ object LrcParser {
                 m.groupValues[1],
                 m.groupValues[2],
                 m.groupValues.getOrNull(3).orEmpty()
-            ).coerceAtLeast(lineStartMs)
+            ).minus(offsetMs).coerceAtLeast(lineStartMs)
             val startIdx = m.range.last + 1
             val endIdx = if (i + 1 < matches.size) matches[i + 1].range.first else body.length
             val chunk = body.substring(startIdx, endIdx)
@@ -115,13 +122,19 @@ object LrcParser {
     }
 
     fun findActiveLineIndex(lines: List<LrcLine>, positionMs: Long): Int {
-        if (lines.isEmpty()) return -1
+        // No early bias: the old +120ms activated the next line before
+        // its timestamp while the sweep still used the raw position,
+        // so lines visibly jumped ahead of the vocal.
+        var lo = 0
+        var hi = lines.size - 1
         var active = -1
-        for (i in lines.indices) {
-            if (lines[i].timeMs <= positionMs + 120L) {
-                active = i
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (lines[mid].timeMs <= positionMs) {
+                active = mid
+                lo = mid + 1
             } else {
-                break
+                hi = mid - 1
             }
         }
         return active

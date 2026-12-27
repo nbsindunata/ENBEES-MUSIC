@@ -762,6 +762,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val currentLyrics: StateFlow<LyricsEntity?> = playbackState
         .map { it.currentTrack?.uriString }
+        .distinctUntilChanged()
         .flatMapLatest { uri ->
             if (uri == null) flowOf(null) else lyricsRepository.observeLyrics(uri)
         }

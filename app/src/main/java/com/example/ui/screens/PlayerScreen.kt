@@ -201,7 +201,16 @@ fun PlayerScreen(
     // Smooth interpolated clock throttled for silky sweeps without 120Hz full-tree recomposition storms
     var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(livePositionMs) }
     LaunchedEffect(livePositionMs, track.uriString) {
-        smoothPositionMs = livePositionMs
+        // Position samples arrive every 500ms and can lag the
+        // interpolated clock (sample taken earlier, delivered late, or
+        // quantized by the controller). Snapping back to a lagging
+        // sample made lyrics oscillate early/late. While playing, only
+        // accept a backward step when it is a real seek (>2s); small
+        // backward samples keep the monotonic clock.
+        val backwardMs = smoothPositionMs - livePositionMs
+        if (!(playbackState.isPlaying && backwardMs in 1L..2_000L)) {
+            smoothPositionMs = livePositionMs
+        }
     }
     val clockIntervalNanos = if (showLyricsMode) 33_000_000L else 50_000_000L
     LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, livePositionMs, track.uriString, clockIntervalNanos) {
@@ -214,7 +223,11 @@ fun PlayerScreen(
                 if (nowNanos - lastEmitNanos >= clockIntervalNanos) {
                     lastEmitNanos = nowNanos
                     val elapsedMs = ((nowNanos - startNanos) / 1_000_000L).coerceIn(0L, 650L)
-                    smoothPositionMs = (basePos + elapsedMs).coerceAtMost(duration)
+                    val candidateMs = (basePos + elapsedMs).coerceAtMost(duration)
+                    val backwardMs = smoothPositionMs - candidateMs
+                    if (!(backwardMs in 1L..2_000L)) {
+                        smoothPositionMs = candidateMs
+                    }
                 }
             }
         }
@@ -227,9 +240,13 @@ fun PlayerScreen(
     }
     val seekSliderValue = (effectivePositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
-    val parsedSynced = remember(lyrics?.syncedLyrics, lyrics?.source, track.durationMs) {
-        val raw = lyrics?.syncedLyrics.orEmpty()
-        val source = lyrics?.source.orEmpty()
+    // During a track transition the lyrics flow can still hold the
+    // previous track's entity for a beat; never show it against the
+    // new song.
+    val activeLyrics = lyrics?.takeIf { it.trackUri == track.uriString }
+    val parsedSynced = remember(activeLyrics?.syncedLyrics, activeLyrics?.source, track.durationMs) {
+        val raw = activeLyrics?.syncedLyrics.orEmpty()
+        val source = activeLyrics?.source.orEmpty()
         // Auto-fetched lyrics may come from a shorter/longer version of
         // the song; stretch them to this track's duration. Manual, AI
         // and user-adjusted lyrics are already aligned to this track.
@@ -337,7 +354,7 @@ fun PlayerScreen(
                 LyricsPlayerLayout(
                     track = track,
                     playbackState = playbackState,
-                    lyrics = lyrics,
+                    lyrics = activeLyrics,
                     parsedSynced = parsedSynced,
                     lyricsStatus = lyricsStatus,
                     isAutoFetchingLyrics = isAutoFetchingLyrics,
@@ -660,7 +677,7 @@ fun PlayerScreen(
                         track = track,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
-                        lyrics = lyrics,
+                        lyrics = activeLyrics,
                         parsedSynced = parsedSynced,
                         translatedLyricsLines = translatedLyricsLines,
                         showTranslatedLyrics = showTranslatedLyrics,
@@ -720,7 +737,7 @@ fun PlayerScreen(
     if (showLyricsToolsSheet) {
         LyricsToolsBottomSheet(
             track = track,
-            lyrics = lyrics,
+            lyrics = activeLyrics,
             hasSyncedLyrics = parsedSynced.isNotEmpty(),
             isAiSyncingLyrics = isAiSyncingLyrics,
             onFetchOnline = { onFetchOnlineLyrics(track) },
@@ -820,7 +837,7 @@ fun PlayerScreen(
     if (showManualLyricsDialog) {
         ManualLyricsEditDialog(
             trackUri = track.uriString,
-            lyrics = lyrics,
+            lyrics = activeLyrics,
             onSave = onSaveManualLyrics,
             onDismiss = { showManualLyricsDialog = false }
         )
@@ -1142,7 +1159,7 @@ private fun LyricsPlayerLayout(
         // Main scrolling blurred word-by-word karaoke lyrics + source/translate bar
         KaraokeLyricsView(
             trackTitle = track.displayTitle(),
-            lyrics = lyrics,
+            lyrics = activeLyrics,
             parsedSynced = parsedSynced,
             lyricsStatus = lyricsStatus,
             isAutoFetchingLyrics = isAutoFetchingLyrics,
