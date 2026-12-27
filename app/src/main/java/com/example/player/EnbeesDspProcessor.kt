@@ -104,7 +104,7 @@ class EnbeesDspProcessor : AudioProcessor {
         // wet/dry mix over ~30 ms instead of switching instantly,
         // which caused a crackle.
         val target = if (EnbeesDspBus.enabled) 1.0 else 0.0
-        mix += (target - mix).coerceIn(-0.001, 0.001)
+        mix += (target - mix).coerceIn(-0.0002, 0.0002)
         return input * (1.0 - mix) + wet * mix
     }
 

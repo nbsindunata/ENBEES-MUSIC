@@ -127,7 +127,7 @@ class EqualizerManager(
             // 2 Dedicated Auto-Saving Custom Slots
             EqPresetEntity(
                 name = "Custom 1",
-                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0",
+                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0",
                 bassBoostStrength = 0,
                 virtualizerStrength = 0,
                 preAmpDb = 0f,
@@ -135,7 +135,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Custom 2",
-                bandLevelsDbCsv = "1.5,0.5,0.0,1.0,2.0",
+                bandLevelsDbCsv = "1.5,1.1,0.6,0.3,0.1,0.2,0.7,1.1,1.6,2.0",
                 bassBoostStrength = 150,
                 virtualizerStrength = 120,
                 preAmpDb = 0.5f,
@@ -144,7 +144,7 @@ class EqualizerManager(
             // Common Genre Presets
             EqPresetEntity(
                 name = "Pop",
-                bandLevelsDbCsv = "-1.0,2.0,4.0,2.0,-0.5",
+                bandLevelsDbCsv = "-1.0,0.3,1.7,2.7,3.6,3.6,2.7,1.7,0.6,-0.5",
                 bassBoostStrength = 160,
                 virtualizerStrength = 120,
                 preAmpDb = 0.5f,
@@ -152,7 +152,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Rock",
-                bandLevelsDbCsv = "4.0,2.5,-1.0,2.5,4.0",
+                bandLevelsDbCsv = "4.0,3.3,2.7,1.3,-0.2,-0.2,1.3,2.7,3.3,4.0",
                 bassBoostStrength = 280,
                 virtualizerStrength = 180,
                 preAmpDb = 1.0f,
@@ -160,7 +160,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Jazz",
-                bandLevelsDbCsv = "2.5,1.0,1.5,2.0,3.0",
+                bandLevelsDbCsv = "2.5,1.8,1.2,1.2,1.4,1.6,1.8,2.1,2.6,3.0",
                 bassBoostStrength = 120,
                 virtualizerStrength = 240,
                 preAmpDb = 0.5f,
@@ -168,7 +168,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Klasik",
-                bandLevelsDbCsv = "3.0,1.5,-0.5,2.0,3.5",
+                bandLevelsDbCsv = "3.0,2.3,1.7,0.8,-0.1,0.1,1.2,2.2,2.8,3.5",
                 bassBoostStrength = 80,
                 virtualizerStrength = 280,
                 preAmpDb = 0.5f,
@@ -176,7 +176,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Akustik",
-                bandLevelsDbCsv = "2.5,1.5,2.5,2.0,1.5",
+                bandLevelsDbCsv = "2.5,2.1,1.6,1.8,2.3,2.4,2.2,1.9,1.7,1.5",
                 bassBoostStrength = 100,
                 virtualizerStrength = 200,
                 preAmpDb = 0.5f,
@@ -184,7 +184,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "EDM / Dance",
-                bandLevelsDbCsv = "4.5,3.0,0.0,2.0,3.8",
+                bandLevelsDbCsv = "4.5,3.8,3.2,2.0,0.7,0.4,1.3,2.2,3.0,3.8",
                 bassBoostStrength = 480,
                 virtualizerStrength = 250,
                 preAmpDb = 1.5f,
@@ -192,7 +192,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "R&B / Soul",
-                bandLevelsDbCsv = "3.5,2.5,1.0,1.5,2.0",
+                bandLevelsDbCsv = "3.5,3.1,2.6,2.0,1.3,1.1,1.3,1.6,1.8,2.0",
                 bassBoostStrength = 320,
                 virtualizerStrength = 160,
                 preAmpDb = 1.0f,
@@ -200,7 +200,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Hip-Hop",
-                bandLevelsDbCsv = "5.0,3.5,0.5,1.0,2.5",
+                bandLevelsDbCsv = "5.0,4.3,3.7,2.5,1.2,0.6,0.8,1.2,1.8,2.5",
                 bassBoostStrength = 550,
                 virtualizerStrength = 150,
                 preAmpDb = 1.5f,
@@ -209,7 +209,7 @@ class EqualizerManager(
             // Audiophile Presets
             EqPresetEntity(
                 name = "Bit-Perfect (Flat)",
-                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0",
+                bandLevelsDbCsv = "0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0",
                 bassBoostStrength = 0,
                 virtualizerStrength = 0,
                 preAmpDb = 0f,
@@ -217,7 +217,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Warm Walnut",
-                bandLevelsDbCsv = "2.5,1.5,0.5,1.2,2.2",
+                bandLevelsDbCsv = "2.5,2.1,1.6,1.2,0.7,0.7,1.0,1.3,1.8,2.2",
                 bassBoostStrength = 250,
                 virtualizerStrength = 180,
                 preAmpDb = 1.0f,
@@ -225,7 +225,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Hi-Res Studio",
-                bandLevelsDbCsv = "1.0,0.0,0.5,2.2,3.4",
+                bandLevelsDbCsv = "1.0,0.6,0.1,0.2,0.4,0.9,1.6,2.3,2.9,3.4",
                 bassBoostStrength = 120,
                 virtualizerStrength = 120,
                 preAmpDb = 0.5f,
@@ -233,7 +233,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Vocal Intimate",
-                bandLevelsDbCsv = "-1.5,0.5,3.8,2.6,0.8",
+                bandLevelsDbCsv = "-1.5,-0.6,0.3,1.6,3.1,3.5,3.0,2.4,1.6,0.8",
                 bassBoostStrength = 80,
                 virtualizerStrength = 150,
                 preAmpDb = 0.5f,
@@ -241,7 +241,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "V-Shape Hi-Fi",
-                bandLevelsDbCsv = "4.2,1.0,-1.5,2.2,4.5",
+                bandLevelsDbCsv = "4.2,2.8,1.4,0.2,-0.9,-0.7,1.0,2.5,3.5,4.5",
                 bassBoostStrength = 380,
                 virtualizerStrength = 260,
                 preAmpDb = 1.5f,
@@ -249,7 +249,7 @@ class EqualizerManager(
             ),
             EqPresetEntity(
                 name = "Deep Sub-Bass",
-                bandLevelsDbCsv = "5.8,3.5,0.0,0.5,1.5",
+                bandLevelsDbCsv = "5.8,4.8,3.8,2.3,0.8,0.1,0.3,0.6,1.1,1.5",
                 bassBoostStrength = 650,
                 virtualizerStrength = 200,
                 preAmpDb = 2.0f,
@@ -511,8 +511,13 @@ class EqualizerManager(
         val gains = preset.bandLevelsDbCsv.split(",")
             .mapNotNull { it.trim().toFloatOrNull() }
         val current = _state.value
+        val expanded = if (gains.size in 1..9) (0 until 10).map { i ->
+            val pos = i * (gains.size - 1) / 9f
+            val lo = pos.toInt(); val hi = minOf(lo + 1, gains.size - 1); val f = pos - lo
+            gains[lo] * (1 - f) + gains[hi] * f
+        } else gains
         val updatedBands = current.bands.mapIndexed { idx, band ->
-            val g = gains.getOrElse(idx) { 0f }.coerceIn(current.minDb, current.maxDb)
+            val g = expanded.getOrElse(idx) { 0f }.coerceIn(current.minDb, current.maxDb)
             band.copy(gainDb = g)
         }
         _state.value = current.copy(

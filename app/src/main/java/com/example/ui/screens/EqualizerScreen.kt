@@ -610,10 +610,12 @@ private fun VerticalEqFader(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(34.dp)
+        modifier = Modifier.width(32.dp)
     ) {
         Text(
-            text = String.format("%+.1f", band.gainDb),
+            text = String.format("%+.0f", band.gainDb),
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.labelSmall,
             color = if (enabled) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -671,6 +673,8 @@ private fun VerticalEqFader(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = band.label,
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
