@@ -673,7 +673,6 @@ class OnlineStreamRepository(
         bundles: List<OnlineSearchResultBundle>,
         cleanQuery: String
     ): OnlineSearchResultBundle {
-        val allowBollywood = cleanQuery.isNotBlank() && isIndianOrBollywoodQuery(cleanQuery)
         val uniqueTracks = bundles
             .flatMap { it.tracks }
             .distinctBy { it.uriString }
@@ -689,7 +688,7 @@ class OnlineStreamRepository(
                     list.filterNot { track ->
                         isChildrensOrNoveltyTrack(track) ||
                             isGenericBackgroundBeatTrack(track) ||
-                            (!allowBollywood && isIndianOrBollywoodTrack(track))
+                            isBannedIndianDiscoveryTrack(track)
                     }
                 } else {
                     list
@@ -706,7 +705,9 @@ class OnlineStreamRepository(
                 if (cleanQuery.isBlank()) {
                     playlists.filterNot { playlist ->
                         isChildrensOrNoveltyText("${playlist.title} ${playlist.creator}") ||
-                            isGenericBackgroundBeatText("${playlist.title} ${playlist.creator}")
+                            isGenericBackgroundBeatText("${playlist.title} ${playlist.creator}") ||
+                            playlist.platform == OnlinePlatform.JIOSAAVN ||
+                            isIndianOrBollywoodText("${playlist.title} ${playlist.creator}")
                     }
                 } else {
                     playlists
@@ -946,7 +947,10 @@ class OnlineStreamRepository(
         val cached = searchCache[cacheKey]
         val now = System.currentTimeMillis()
         if (cached != null && now - cached.timestampMs < 3 * 60_000L) {
-            send(Result.success(cached.bundle))
+            send(Result.success(
+                if (cleanQuery.isBlank()) banIndianFromDiscoveryBundle(cached.bundle)
+                else cached.bundle
+            ))
             return@channelFlow
         }
 
@@ -1071,7 +1075,10 @@ class OnlineStreamRepository(
         val cached = searchCache[cacheKey]
         val now = System.currentTimeMillis()
         if (cached != null && now - cached.timestampMs < 3 * 60_000L) {
-            return@withContext Result.success(cached.bundle)
+            return@withContext Result.success(
+                if (cleanQuery.isBlank()) banIndianFromDiscoveryBundle(cached.bundle)
+                else cached.bundle
+            )
         }
 
         coroutineScope {
@@ -1096,7 +1103,9 @@ class OnlineStreamRepository(
 
             val mergedBundle = buildMergedSearchBundle(bundles, cleanQuery)
             val resultBundle = if (cleanQuery.isBlank()) {
-                enrichDiscoveryArtwork(mergedBundle, resortTrending = true)
+                banIndianFromDiscoveryBundle(
+                    enrichDiscoveryArtwork(mergedBundle, resortTrending = true)
+                )
             } else {
                 originalizeSearchResults(mergedBundle, cleanQuery)
             }
@@ -1297,7 +1306,7 @@ class OnlineStreamRepository(
             .distinctBy { it.lowercase() }
 
         if (cleanArtists.isEmpty() && cleanGenres.isEmpty() && cleanSpotifyTracks.isEmpty()) {
-            return@withContext searchUnified("", includeJioSaavn = true).map { bundle ->
+            return@withContext searchUnified("", includeJioSaavn = false).map { bundle ->
                 filterOutDislikedBundle(bundle, dislikedIds, dislikedIdentityKeys)
             }
         }
@@ -1327,14 +1336,13 @@ class OnlineStreamRepository(
             val bundles = discoveryQueries.flatMap { q ->
                 listOf(
                     async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3400L) { runCatching { fetchJioSaavn(q) }.getOrNull() } },
                     async { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } },
                     async { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
                 )
             }.awaitAll().filterNotNull()
 
             if (bundles.isEmpty()) {
-                return@coroutineScope searchUnified("", includeJioSaavn = true).map { bundle ->
+                return@coroutineScope searchUnified("", includeJioSaavn = false).map { bundle ->
                     filterOutDislikedBundle(bundle, dislikedIds, dislikedIdentityKeys)
                 }
             }
@@ -1368,15 +1376,29 @@ class OnlineStreamRepository(
         dislikedIds: Set<String>,
         dislikedIdentityKeys: Set<String>
     ): OnlineSearchResultBundle {
-        if (dislikedIds.isEmpty() && dislikedIdentityKeys.isEmpty()) return bundle
-        val filteredTracks = bundle.tracks.filterNot { track ->
+        // Discovery/home only: Indian songs never appear here, even
+        // from a bundle cached before this ban. Explicit search does
+        // not pass through this filter.
+        val banned = banIndianFromDiscoveryBundle(bundle)
+        if (dislikedIds.isEmpty() && dislikedIdentityKeys.isEmpty()) return banned
+        val filteredTracks = banned.tracks.filterNot { track ->
             val idKey = trueIdentityKeyOrNull(track)
             track.stableId in dislikedIds ||
                 track.uriString in dislikedIds ||
                 (idKey != null && idKey in dislikedIdentityKeys)
         }
-        return bundle.copy(tracks = filteredTracks)
+        return banned.copy(tracks = filteredTracks)
     }
+
+    private fun banIndianFromDiscoveryBundle(
+        bundle: OnlineSearchResultBundle
+    ): OnlineSearchResultBundle = bundle.copy(
+        tracks = bundle.tracks.filterNot { isBannedIndianDiscoveryTrack(it) },
+        playlists = bundle.playlists.filterNot { playlist ->
+            playlist.platform == OnlinePlatform.JIOSAAVN ||
+                isIndianOrBollywoodText("${playlist.title} ${playlist.creator}")
+        }
+    )
 
     suspend fun prewarmYouTubeTracks(tracks: List<TrackEntity>, maxCount: Int = 2) =
         prewarmFeaturedTracks(tracks, maxCount)
@@ -1633,7 +1655,8 @@ class OnlineStreamRepository(
     ): SmartShuffleOutcome = withContext(Dispatchers.IO) {
         val recentHistory = recentlyPlayedTracks.take(20.coerceAtLeast(recentlyPlayedTracks.size))
         val excludedTracks = (recentHistory + finishedTrack + anchorTrack).distinctBy { it.stableId }
-        val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack) || isIndianOrBollywoodTrack(finishedTrack)
+        // Recommendation queue ban: Indian songs only via explicit
+        // search, even when the seed itself is Indian.
         val parsedAnchor = MetadataParser.parse(anchorTrack)
         val genreEraProfile = detectGenreAndEraProfile(anchorTrack)
 
@@ -1713,17 +1736,14 @@ class OnlineStreamRepository(
 
         val aiPlan = aiPlanResult.getOrNull()
         val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
-        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
-        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
+        val allowIndianEffective = false
         if (aiPlan != null) {
             aiLanguageHint = aiPlan.detectedLanguage.takeIf { it.isNotBlank() }
             aiGenreHint = aiPlan.detectedGenre.takeIf { it.isNotBlank() }
             val expectedLanguage = TrackLanguage.fromLabel(aiLanguageHint)
                 .takeIf { it != TrackLanguage.UNKNOWN }
                 ?: detectTrackLanguageHint(anchorTrack)
-            val includeSaavnForPlan = allowIndianEffective ||
-                expectedLanguage == TrackLanguage.HINDI ||
-                expectedLanguage == TrackLanguage.ENGLISH
+            val includeSaavnForPlan = false
 
             val sortedByFeedback = aiPlan.recommendations
                 .filterNot { rec ->
@@ -1791,7 +1811,8 @@ class OnlineStreamRepository(
 
                 for (candidate in rankedMatches.take(2)) {
                     val resolved = withTimeoutOrNull(5000L) { resolveSingleTrack(candidate) }
-                    if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+                    if (resolved != null && !isBannedIndianDiscoveryTrack(resolved) &&
+                        resolved.uriString.startsWith("http", ignoreCase = true)) {
                         return@withContext SmartShuffleOutcome(
                             selection = SmartShuffleSelectionResult(
                                 track = resolved,
@@ -1812,9 +1833,7 @@ class OnlineStreamRepository(
         val genreHint = aiGenreHint?.takeIf { it.isNotBlank() }
             ?: genreEraProfile.genreLabel.takeIf { it.isNotBlank() }
             ?: detectGenreForTrack(anchorTrack, cleanArtist, cleanTitle)
-        val includeSaavnFallback = allowIndianEffective ||
-            detectedLang == TrackLanguage.HINDI ||
-            detectedLang == TrackLanguage.ENGLISH
+        val includeSaavnFallback = false
 
         val langQueryPrefix = detectedLang.queryKeyword
         val genreQueries = buildList {
@@ -1898,7 +1917,8 @@ class OnlineStreamRepository(
 
         for (candidate in randomizedCandidates) {
             val resolved = withTimeoutOrNull(5000L) { resolveSingleTrack(candidate) }
-            if (resolved != null && resolved.uriString.startsWith("http", ignoreCase = true)) {
+            if (resolved != null && !isBannedIndianDiscoveryTrack(resolved) &&
+                resolved.uriString.startsWith("http", ignoreCase = true)) {
                 return@withContext SmartShuffleOutcome(
                     selection = SmartShuffleSelectionResult(
                         track = resolved,
@@ -1911,18 +1931,6 @@ class OnlineStreamRepository(
             }
         }
         SmartShuffleOutcome(selection = null, aiErrorMessage = aiErrorMsg)
-    }
-
-    private fun isIndianAiClassification(detectedLanguage: String, detectedGenre: String): Boolean {
-        val lang = detectedLanguage.lowercase()
-        val genre = detectedGenre.lowercase()
-        return lang.contains("hindi") ||
-            lang.contains("punjabi") ||
-            lang.contains("tamil") ||
-            lang.contains("telugu") ||
-            lang.contains("bhojpuri") ||
-            genre.contains("bollywood") ||
-            genre.contains("bhojpuri")
     }
 
     private data class CatalogSeedMetadata(
@@ -2061,7 +2069,8 @@ class OnlineStreamRepository(
         onTrackReady: suspend (SmartShuffleSelectionResult) -> Boolean
     ): Int = withContext(Dispatchers.IO) {
         val goal = targetCount.coerceIn(1, 24)
-        val allowIndianBollywood = isIndianOrBollywoodTrack(anchorTrack)
+        // Radio/recommendation ban: see findNextSmartShuffleTrack.
+        val allowIndianBollywood = false
         val parsedAnchor = MetadataParser.parse(anchorTrack)
         val genreEraProfile = detectGenreAndEraProfile(anchorTrack)
         val expectedBaseLang = detectTrackLanguageHint(anchorTrack)
@@ -2109,6 +2118,7 @@ class OnlineStreamRepository(
         val candidateQueue = mutableListOf<Pair<TrackEntity, Pair<String, String>>>()
 
         fun tryEnqueueCandidate(cand: TrackEntity, langLabel: String, genreLabel: String, maxPerArtist: Int): Boolean {
+            if (isBannedIndianDiscoveryTrack(cand)) return false
             if (cand.stableId in seenIds) return false
             val idKey = trueIdentityKeyOrNull(cand)
             if (idKey != null && idKey in seenIdentityKeys) return false
@@ -2142,6 +2152,7 @@ class OnlineStreamRepository(
             usedAi: Boolean
         ): Boolean {
             if (resolvedTotal >= goal) return false
+            if (isBannedIndianDiscoveryTrack(cand)) return false
             if (emittedTracks.any { isSameCoreSong(it, cand) }) return false
             val lazyPlayable = cand.uriString.startsWith("http", ignoreCase = true) ||
                 cand.uriString.startsWith("enbees://youtube/", ignoreCase = true)
@@ -2172,6 +2183,7 @@ class OnlineStreamRepository(
             } else {
                 thumbnailed
             }
+            if (isBannedIndianDiscoveryTrack(withArtwork)) return false
             val accepted = onTrackReady(
                 SmartShuffleSelectionResult(
                     track = withArtwork,
@@ -2261,7 +2273,10 @@ class OnlineStreamRepository(
                 val filteredRaw = if (bypassGenreFilter) {
                     // Official YouTube Music radio, taken as-is for
                     // home clicks: YouTube already sequenced it.
-                    hits.filter { it.durationMs == 0L || it.durationMs in 60_000L..600_000L }
+                    hits.filter {
+                        (it.durationMs == 0L || it.durationMs in 60_000L..600_000L) &&
+                            !isBannedIndianDiscoveryTrack(it)
+                    }
                 } else try {
                     filterSameGenreAndLanguageCandidates(
                     candidates = hits,
@@ -2401,16 +2416,13 @@ class OnlineStreamRepository(
         setRadioDiagnostic("radio kosong, menunggu rencana AI…")
         val (aiPlan, seedReleaseYear) = aiPlanDeferred.await()
         val resolvedSeedYear = aiPlan?.detectedReleaseYear ?: seedReleaseYear
-        val aiMarksIndian = aiPlan != null && isIndianAiClassification(aiPlan.detectedLanguage, aiPlan.detectedGenre)
-        val allowIndianEffective = allowIndianBollywood || aiMarksIndian
+        val allowIndianEffective = false
         val resolvedLang = TrackLanguage.fromLabel(aiPlan?.detectedLanguage)
             .takeIf { it != TrackLanguage.UNKNOWN }
             ?: expectedBaseLang
         val resolvedGenre = aiPlan?.detectedGenre?.takeIf { it.isNotBlank() }
             ?: genreEraProfile.genreLabel
-        val includeJioSaavn = allowIndianEffective ||
-            resolvedLang == TrackLanguage.HINDI ||
-            resolvedLang == TrackLanguage.ENGLISH
+        val includeJioSaavn = false
 
         // 2. Resolve AI's curated recommendations FIRST (all 14 songs in chunks of 4),
         //    prioritizing boosted artists and closest release years, and immediately stream ready tracks!
@@ -6934,7 +6946,17 @@ class OnlineStreamRepository(
             "aarti", "chalisa", "gana", "geet", "jhankar", "chhora", "chhori",
             "pagli", "deewana", "deewani", "mastani", "jhumka", "lehenga", "chunri",
             "tum hi ho", "kesariya", "chaleya", "apna bana le", "humdard",
-            "tera ban jaunga", "pal pal dil ke paas", "kalank", "gerua", "janam"
+            "tera ban jaunga", "pal pal dil ke paas", "kalank", "gerua", "janam",
+            "india", "indian", "hindustani", "carnatic", "jiosaavn",
+            "anirudh", "armaan malik", "darshan raval", "vishal mishra",
+            "b praak", "guru randhawa", "harrdy sandhu", "dhvani bhanushali",
+            "tulsi kumar", "palak muchhal", "sunidhi chauhan",
+            "shankar mahadevan", "sid sriram", "jonita gandhi",
+            "sachet tandon", "parampara thakur", "mohammed irfan",
+            "speed records", "white hill music", "desi music factory",
+            "shemaroo", "wave music", "vyrl originals",
+            "kya hua", "kabhi jo", "zindagi", "aashiqui", "sajna", "mahiya",
+            "heeriye", "tauba", "naina", "sajni", "raataan", "ve kamleya"
         )
 
         fun isIndianOrBollywoodText(rawText: String): Boolean {
@@ -6966,8 +6988,22 @@ class OnlineStreamRepository(
         fun isIndianOrBollywoodTrack(track: TrackEntity): Boolean {
             val lang = detectTrackLanguageHint(track)
             if (lang == TrackLanguage.HINDI) return true
-            return isIndianOrBollywoodText("${track.title} ${track.artist} ${track.album}")
+            return isIndianOrBollywoodText(
+                "${track.title} ${track.artist} ${track.album} ${track.folderName}"
+            )
         }
+
+        /**
+         * Hard ban for home shelves and every recommendation queue
+         * (official radio, same-genre radio, Smart Shuffle). Indian
+         * songs stay available only through explicit search, which
+         * never calls this. JioSaavn counts as Indian catalog here:
+         * romanized Hindi titles from it often carry no marker the
+         * text check could catch.
+         */
+        fun isBannedIndianDiscoveryTrack(track: TrackEntity): Boolean =
+            OnlinePlatform.fromTrack(track) == OnlinePlatform.JIOSAAVN ||
+                isIndianOrBollywoodTrack(track)
 
         private val RELEASE_YEAR_REGEX = Regex("""\b(19[5-9]\d|20[0-2]\d)\b""")
 
@@ -7291,7 +7327,7 @@ class OnlineStreamRepository(
             recentlyPlayedCoreTitles: Set<String> = emptySet(),
             expectedLanguage: TrackLanguage = TrackLanguage.UNKNOWN,
             recentlyPlayedTracks: List<TrackEntity> = emptyList(),
-            allowIndianBollywood: Boolean = isIndianOrBollywoodTrack(finishedTrack),
+            allowIndianBollywood: Boolean = false,
             excludedIdentityKeys: Set<String> = emptySet(),
             rejectedArtists: Set<String> = emptySet(),
             rejectedGenres: Set<String> = emptySet()
@@ -7331,12 +7367,9 @@ class OnlineStreamRepository(
                 val candCoreTitles = extractCoreTrackTitles(cand)
                 val candLang = detectTrackLanguageHint(cand)
                 val candPlatform = OnlinePlatform.fromTrack(cand)
-                val blockSaavnForNonIndian = !allowIndianBollywood &&
-                    candPlatform == OnlinePlatform.JIOSAAVN &&
-                    (expectedLanguage != TrackLanguage.UNKNOWN &&
-                        expectedLanguage != TrackLanguage.HINDI &&
-                        expectedLanguage != TrackLanguage.ENGLISH ||
-                        detectTrackLanguageHint(finishedTrack) == TrackLanguage.INDONESIAN)
+                // JioSaavn is an Indian catalog: recommendation paths
+                // never take it. Explicit search still can.
+                val blockSaavnForNonIndian = candPlatform == OnlinePlatform.JIOSAAVN
                 val languageCompatible = when {
                     expectedLanguage == TrackLanguage.UNKNOWN -> true
                     candLang == expectedLanguage -> true
@@ -7352,7 +7385,7 @@ class OnlineStreamRepository(
                     candLang == TrackLanguage.UNKNOWN -> true
                     else -> false
                 }
-                val bollywoodAllowed = allowIndianBollywood || !isIndianOrBollywoodTrack(cand)
+                val bollywoodAllowed = !isBannedIndianDiscoveryTrack(cand)
                 val duplicateOfRecent = recentWindow.any { isSameCoreSong(it, cand) }
                 val rejectedMatch = (candIdKey != null && candIdKey in refIdentityKeys) ||
                     (candArtistNorm.isNotBlank() && candArtistNorm in rejectedArtists) ||
