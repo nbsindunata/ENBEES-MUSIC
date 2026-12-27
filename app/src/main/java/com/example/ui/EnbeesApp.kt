@@ -245,6 +245,8 @@ fun EnbeesApp(
                 )
             }
             val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
+            val autoEqResults by viewModel.autoEqResults.collectAsStateWithLifecycle()
+            val autoEqSearching by viewModel.autoEqSearching.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
             val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
@@ -253,6 +255,7 @@ fun EnbeesApp(
             val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
             val selectedLibraryTab by viewModel.selectedLibraryTab.collectAsStateWithLifecycle()
             val customPlaylists by viewModel.customPlaylists.collectAsStateWithLifecycle()
+            val playlistTracksById by viewModel.playlistTracksById.collectAsStateWithLifecycle()
             val last100PlayedTracks by viewModel.last100PlayedTracks.collectAsStateWithLifecycle()
             val likedOnlineTracks by viewModel.likedOnlineTracks.collectAsStateWithLifecycle()
             val longestPlayed by viewModel.longestPlayedTracks.collectAsStateWithLifecycle()
@@ -727,8 +730,7 @@ fun EnbeesApp(
                                         downloadingProgress = downloadingTrackProgress,
                                         downloadedTrackIds = downloadedTrackIds,
                                         currentTrackUri = activeTrackIdentifier,
-                                        observePlaylistTracks = viewModel::observePlaylistTracks,
-                                        observePlaylistTrackCount = viewModel::observePlaylistTrackCount,
+                                        playlistTracksById = playlistTracksById,
                                         onPlaySmartPlaylist = viewModel::playSmartPlaylist,
                                         onPlayCustomPlaylist = { playlistId ->
                                             viewModel.playCustomPlaylist(playlistId)
@@ -772,7 +774,15 @@ fun EnbeesApp(
                                         onSaveCustomPreset = viewModel::saveCustomEqPreset,
                                         onDeleteCustomPreset = viewModel::deleteCustomEqPreset,
                                         onSelectSurroundMode = viewModel::setSurroundMode,
-                                        onSelectSpatialAudioMode = viewModel::setSpatialAudioMode
+                                        onSelectSpatialAudioMode = viewModel::setSpatialAudioMode,
+                                        autoEqResults = autoEqResults,
+                                        autoEqSearching = autoEqSearching,
+                                        onSearchAutoEq = viewModel::searchAutoEqModels,
+                                        onApplyAutoEq = viewModel::applyAutoEqModel,
+                                        onToggleHeadphoneCorrection =
+                                            viewModel::setHeadphoneCorrectionEnabled,
+                                        onToggleCrossfeed = viewModel::setCrossfeedEnabled,
+                                        onSetCrossfeedStrength = viewModel::setCrossfeedStrength
                                     )
                                 }
 

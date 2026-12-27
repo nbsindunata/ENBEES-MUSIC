@@ -51,6 +51,12 @@ data class UserAudioPreferences(
     val aodStyle: String = "VINYL_SILHOUETTE",
     val surroundMode: String = "OFF",
     val spatialAudioMode: String = "OFF",
+    val crossfeedEnabled: Boolean = true,
+    val crossfeedStrength: Float = 0.22f,
+    val headphoneModel: String = "",
+    val headphoneCorrectionEnabled: Boolean = false,
+    val headphoneGainsCsv: String = "",
+    val headphoneSourcePath: String = "",
     // Music Taste & Dislikes
     val hasCompletedTasteOnboarding: Boolean = false,
     val favoriteGenresCsv: String = "",
@@ -109,6 +115,12 @@ class PreferencesRepository(private val context: Context) {
         val AOD_STYLE = stringPreferencesKey("aod_style")
         val SURROUND_MODE = stringPreferencesKey("surround_mode")
         val SPATIAL_AUDIO_MODE = stringPreferencesKey("spatial_audio_mode")
+        val CROSSFEED_ENABLED = booleanPreferencesKey("crossfeed_enabled")
+        val CROSSFEED_STRENGTH = floatPreferencesKey("crossfeed_strength")
+        val HEADPHONE_MODEL = stringPreferencesKey("headphone_model")
+        val HEADPHONE_CORRECTION_ENABLED = booleanPreferencesKey("headphone_correction_enabled")
+        val HEADPHONE_GAINS_CSV = stringPreferencesKey("headphone_gains_csv")
+        val HEADPHONE_SOURCE_PATH = stringPreferencesKey("headphone_source_path")
         val HAS_COMPLETED_TASTE_ONBOARDING = booleanPreferencesKey("has_completed_taste_onboarding")
         val FAVORITE_GENRES_CSV = stringPreferencesKey("favorite_genres_csv")
         val FAVORITE_ARTISTS_CSV = stringPreferencesKey("favorite_artists_csv")
@@ -226,6 +238,12 @@ class PreferencesRepository(private val context: Context) {
             aodStyle = prefs[Keys.AOD_STYLE] ?: "VINYL_SILHOUETTE",
             surroundMode = prefs[Keys.SURROUND_MODE] ?: "OFF",
             spatialAudioMode = prefs[Keys.SPATIAL_AUDIO_MODE] ?: "OFF",
+            crossfeedEnabled = prefs[Keys.CROSSFEED_ENABLED] ?: true,
+            crossfeedStrength = prefs[Keys.CROSSFEED_STRENGTH] ?: 0.22f,
+            headphoneModel = prefs[Keys.HEADPHONE_MODEL] ?: "",
+            headphoneCorrectionEnabled = prefs[Keys.HEADPHONE_CORRECTION_ENABLED] ?: false,
+            headphoneGainsCsv = prefs[Keys.HEADPHONE_GAINS_CSV] ?: "",
+            headphoneSourcePath = prefs[Keys.HEADPHONE_SOURCE_PATH] ?: "",
             hasCompletedTasteOnboarding = prefs[Keys.HAS_COMPLETED_TASTE_ONBOARDING] ?: false,
             favoriteGenresCsv = prefs[Keys.FAVORITE_GENRES_CSV] ?: "",
             favoriteArtistsCsv = prefs[Keys.FAVORITE_ARTISTS_CSV] ?: "",
@@ -349,6 +367,27 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSpatialAudioMode(modeKey: String) {
         context.enbeesDataStore.edit {
             it[Keys.SPATIAL_AUDIO_MODE] = modeKey
+        }
+    }
+
+    suspend fun setCrossfeed(enabled: Boolean, strength: Float) {
+        context.enbeesDataStore.edit {
+            it[Keys.CROSSFEED_ENABLED] = enabled
+            it[Keys.CROSSFEED_STRENGTH] = strength
+        }
+    }
+
+    suspend fun saveHeadphoneCorrection(
+        model: String,
+        enabled: Boolean,
+        gainsCsv: String,
+        sourcePath: String
+    ) {
+        context.enbeesDataStore.edit {
+            it[Keys.HEADPHONE_MODEL] = model
+            it[Keys.HEADPHONE_CORRECTION_ENABLED] = enabled
+            it[Keys.HEADPHONE_GAINS_CSV] = gainsCsv
+            it[Keys.HEADPHONE_SOURCE_PATH] = sourcePath
         }
     }
 

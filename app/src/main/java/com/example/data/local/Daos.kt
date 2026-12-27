@@ -1,6 +1,8 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -197,6 +199,19 @@ interface PlaylistDao {
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     fun observePlaylistTrackCount(playlistId: Long): Flow<Int>
 
+    /**
+     * One combined query for every custom-playlist card (count + mosaic
+     * covers + detail list). Replaces the old per-card
+     * observeTracksInPlaylist collection that ran one Room query per
+     * playlist while the Playlist screen opened.
+     */
+    @Query("""
+        SELECT pt.playlistId AS playlistId, t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.uriString = pt.trackUri
+        ORDER BY pt.playlistId ASC, pt.sortOrder ASC, t.title COLLATE NOCASE ASC
+    """)
+    fun observeAllPlaylistTracks(): Flow<List<PlaylistTrackRow>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
@@ -299,3 +314,9 @@ interface DeletedSongDao {
     @Query("DELETE FROM deleted_songs WHERE trackId = :trackId")
     suspend fun deleteByTrackId(trackId: String)
 }
+
+/** Row of [PlaylistDao.observeAllPlaylistTracks]: one track in one playlist. */
+data class PlaylistTrackRow(
+    @ColumnInfo(name = "playlistId") val playlistId: Long,
+    @Embedded val track: TrackEntity
+)

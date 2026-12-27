@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,11 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -99,7 +108,6 @@ fun RodaKlasikPlayerLayout(
     val bodyEdge = Color(0xFFD8D8D2)
     val ink = Color(0xFF22221F)
     val inkMuted = Color(0xFF6E6E66)
-    val screenBg = Color(0xFFEFF2EC)
 
     var seekMode by remember { mutableStateOf(false) }
     var wheelVolume by remember(track.uriString) {
@@ -107,6 +115,32 @@ fun RodaKlasikPlayerLayout(
     }
     var wheelSeek by remember(track.uriString) {
         mutableFloatStateOf(seekSliderValue.coerceIn(0f, 1f))
+    }
+
+    // Live phone battery for the screen's battery indicator.
+    val context = LocalContext.current
+    var batteryPercent by remember { mutableStateOf(-1) }
+    DisposableEffect(context) {
+        fun readBattery(intent: Intent?) {
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            batteryPercent = if (level >= 0 && scale > 0) {
+                (level * 100 / scale).coerceIn(0, 100)
+            } else {
+                -1
+            }
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                readBattery(intent)
+            }
+        }
+        val sticky = context.registerReceiver(
+            receiver,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        )
+        readBattery(sticky)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -158,29 +192,45 @@ fun RodaKlasikPlayerLayout(
                         .testTag("player_roda_klasik_body"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // --- Screen ---
+                    // --- Screen: classic Now Playing box (user's reference) ---
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(screenBg)
-                            .border(1.dp, Color(0xFFC9CDC2), RoundedCornerShape(14.dp))
-                            .padding(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFFFFFFFF), Color(0xFFF2F2EC))
+                                )
+                            )
+                            .border(2.dp, Color(0xFF1A1A18), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("player_roda_klasik_screen")
                     ) {
+                        // Top bar: play glyph, Now Playing, live battery.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                imageVector = if (playbackState.isPlaying) {
+                                    EnbeesIcons.Pause
+                                } else {
+                                    EnbeesIcons.Play
+                                },
+                                contentDescription = null,
+                                tint = ink,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
                             Text(
-                                text = "ENBEES",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
+                                text = "Now Playing",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    letterSpacing = 2.sp
+                                    fontFamily = FontFamily.SansSerif
                                 ),
-                                color = inkMuted,
+                                color = ink,
                                 modifier = Modifier.weight(1f)
                             )
                             Icon(
@@ -192,29 +242,96 @@ fun RodaKlasikPlayerLayout(
                                 contentDescription = "Favorite",
                                 tint = if (track.isFavorite) Color(0xFFC0392B) else inkMuted,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(18.dp)
                                     .clickable(onClick = onToggleFavorite)
                                     .testTag("now_playing_favorite_button")
                             )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                            Spacer(Modifier.size(8.dp))
+                            if (batteryPercent >= 0) {
+                                Text(
+                                    text = "$batteryPercent%",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = inkMuted
+                                )
+                                Spacer(Modifier.size(4.dp))
+                            }
+                            // Battery outline with live fill level.
                             Box(
                                 modifier = Modifier
-                                    .size(92.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, Color(0xFFC9CDC2), RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onTogglePlayPause)
+                                    .size(width = 26.dp, height = 12.dp)
+                                    .border(1.dp, inkMuted, RoundedCornerShape(3.dp))
+                                    .padding(1.5.dp)
+                                    .testTag("player_roda_klasik_battery")
                             ) {
-                                HighResTrackArtwork(
-                                    track = track,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                if (batteryPercent > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(batteryPercent / 100f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(
+                                                if (batteryPercent <= 15) {
+                                                    Color(0xFFC0392B)
+                                                } else {
+                                                    Color(0xFF3E7C59)
+                                                }
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            // Artwork left, with its glossy reflection below.
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(96.dp)
+                                        .shadow(4.dp, RoundedCornerShape(4.dp))
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .border(1.dp, Color(0xFFC9CDC2), RoundedCornerShape(4.dp))
+                                        .clickable(onClick = onTogglePlayPause)
+                                ) {
+                                    HighResTrackArtwork(
+                                        track = track,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 96.dp, height = 30.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                ) {
+                                    HighResTrackArtwork(
+                                        track = track,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(96.dp)
+                                            .graphicsLayer {
+                                                scaleY = -1f
+                                                alpha = 0.35f
+                                            }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        Color.Transparent,
+                                                        Color(0xFFF2F2EC)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -229,6 +346,7 @@ fun RodaKlasikPlayerLayout(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = track.displayArtist(),
                                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -239,7 +357,19 @@ fun RodaKlasikPlayerLayout(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.height(6.dp))
+                                if (track.album.isNotBlank()) {
+                                    Text(
+                                        text = track.album.trim(),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.SansSerif
+                                        ),
+                                        color = inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     text = audioSpecLine,
                                     style = MaterialTheme.typography.labelSmall.copy(
@@ -253,8 +383,8 @@ fun RodaKlasikPlayerLayout(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        // Progress line, classic thin bar.
+                        Spacer(Modifier.height(10.dp))
+                        // Blue progress bar with knob, classic screen style.
                         val progress = if (seekMode) {
                             wheelSeek
                         } else if (durationMs > 0L) {
@@ -265,18 +395,44 @@ fun RodaKlasikPlayerLayout(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFFD5DAD0))
+                                .height(14.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .height(4.dp)
-                                    .background(Color(0xFF3E7C59))
-                            )
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFD8DCE2))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progress)
+                                        .height(5.dp)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xFF5B8DEF), Color(0xFF2F6BDE))
+                                            )
+                                        )
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.coerceAtLeast(0.001f))
+                                    .height(14.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .shadow(2.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(1.dp, Color(0xFFB9C4D6), CircleShape)
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = formatDurationClock(positionMs),
@@ -306,7 +462,7 @@ fun RodaKlasikPlayerLayout(
                                 palette = palette.copy(
                                     onSurface = ink,
                                     onSurfaceMuted = inkMuted,
-                                    accentSoft = Color(0xFF3E7C59)
+                                    accentSoft = Color(0xFF2F6BDE)
                                 ),
                                 fallbackHint = fallbackLyricHint,
                                 onClick = onOpenLyrics

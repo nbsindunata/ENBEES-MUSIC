@@ -233,7 +233,11 @@ data class EqUiState(
     val carAudioBoostEnabled: Boolean = false,
     val activePresetName: String = "Warm Walnut",
     val surroundMode: com.example.player.SurroundMode = com.example.player.SurroundMode.OFF,
-    val spatialAudioMode: com.example.player.SpatialAudioMode = com.example.player.SpatialAudioMode.OFF
+    val spatialAudioMode: com.example.player.SpatialAudioMode = com.example.player.SpatialAudioMode.OFF,
+    val crossfeedEnabled: Boolean = true,
+    val crossfeedStrength: Float = 0.22f,
+    val headphoneModel: String = "",
+    val headphoneCorrectionEnabled: Boolean = false
 )
 
 enum class OnlineSearchFilterOption {
@@ -720,6 +724,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val customPlaylists: StateFlow<List<PlaylistEntity>> = playlistDao.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * All custom-playlist tracks from ONE combined DAO query, grouped by
+     * playlist id. Playlist cards read count/covers from this map instead
+     * of each collecting its own Room query.
+     */
+    val playlistTracksById: StateFlow<Map<Long, List<TrackEntity>>> =
+        playlistDao.observeAllPlaylistTracks()
+            .map { rows -> rows.groupBy({ it.playlistId }, { it.track }) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val eqPresets: StateFlow<List<EqPresetEntity>> = equalizerDao.observePresets()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -863,6 +877,61 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setPreAmp(db: Float) = equalizerManager.setPreAmp(db)
     fun setCarAudioBoostEnabled(enabled: Boolean) = equalizerManager.setCarAudioBoostEnabled(enabled)
     fun toggleCarAudioBoost() = equalizerManager.setCarAudioBoostEnabled(!equalizerManager.state.value.carAudioBoostEnabled)
+    fun setCrossfeedEnabled(enabled: Boolean) = equalizerManager.setCrossfeedEnabled(enabled)
+    fun setCrossfeedStrength(strength: Float) = equalizerManager.setCrossfeedStrength(strength)
+    fun setHeadphoneCorrectionEnabled(enabled: Boolean) =
+        equalizerManager.setHeadphoneCorrectionEnabled(enabled)
+
+    private val _autoEqResults =
+        MutableStateFlow<List<com.example.player.AutoEqModel>>(emptyList())
+    val autoEqResults: StateFlow<List<com.example.player.AutoEqModel>> =
+        _autoEqResults.asStateFlow()
+
+    private val _autoEqSearching = MutableStateFlow(false)
+    val autoEqSearching: StateFlow<Boolean> = _autoEqSearching.asStateFlow()
+
+    private var autoEqSearchJob: Job? = null
+
+    /** Searches the AutoEq model index (fetched once, then cached). */
+    fun searchAutoEqModels(query: String) {
+        autoEqSearchJob?.cancel()
+        if (query.trim().length < 2) {
+            _autoEqResults.value = emptyList()
+            _autoEqSearching.value = false
+            return
+        }
+        _autoEqSearching.value = true
+        autoEqSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            val results = runCatching {
+                com.example.player.AutoEqFetcher.search(
+                    getApplication<Application>().cacheDir,
+                    query
+                )
+            }.getOrDefault(emptyList())
+            _autoEqResults.value = results
+            _autoEqSearching.value = false
+        }
+    }
+
+    /** Fetches the chosen model's correction and applies it to the DSP. */
+    fun applyAutoEqModel(model: com.example.player.AutoEqModel) {
+        _autoEqSearching.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val gains = runCatching {
+                com.example.player.AutoEqFetcher.fetchCorrectionGains(model)
+            }.getOrNull()
+            _autoEqSearching.value = false
+            if (gains == null) {
+                _statusBanner.value =
+                    "Profil koreksi ${model.name} gagal diambil, coba lagi"
+            } else {
+                equalizerManager.applyHeadphoneCorrection(model.name, gains, model.path)
+                _autoEqResults.value = emptyList()
+                _statusBanner.value = "Koreksi headphone aktif: ${model.name}"
+            }
+        }
+    }
+
     fun setSurroundMode(mode: com.example.player.SurroundMode) = equalizerManager.setSurroundMode(mode)
     fun setSpatialAudioMode(mode: com.example.player.SpatialAudioMode) = equalizerManager.setSpatialAudioMode(mode)
     fun applyEqPreset(preset: EqPresetEntity) = equalizerManager.applyPreset(preset)
@@ -2741,9 +2810,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun observePlaylistTracks(playlistId: Long) =
         playlistDao.observeTracksInPlaylist(playlistId)
 
-    fun observePlaylistTrackCount(playlistId: Long) =
-        playlistDao.observePlaylistTrackCount(playlistId)
-
     fun createPlaylist(name: String, description: String = "") {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
@@ -4003,7 +4069,11 @@ private fun EqualizerUiState.toUi(): EqUiState = EqUiState(
     carAudioBoostEnabled = carAudioBoostEnabled,
     activePresetName = activePresetName,
     surroundMode = surroundMode,
-    spatialAudioMode = spatialAudioMode
+    spatialAudioMode = spatialAudioMode,
+    crossfeedEnabled = crossfeedEnabled,
+    crossfeedStrength = crossfeedStrength,
+    headphoneModel = headphoneModel,
+    headphoneCorrectionEnabled = headphoneCorrectionEnabled
 )
 
 private fun OnlinePlatform.toBrand(): OnlineSourceBrand = when (this) {

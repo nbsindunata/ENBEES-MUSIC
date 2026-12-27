@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DailyListeningEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.TrackEntity
@@ -62,7 +61,6 @@ import com.example.ui.formatListeningDurationReadable
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
 import com.example.viewmodel.SmartPlaylistType
-import kotlinx.coroutines.flow.Flow
 
 @Composable
 fun PlaylistsScreen(
@@ -77,8 +75,7 @@ fun PlaylistsScreen(
     downloadingProgress: Map<String, Int>,
     downloadedTrackIds: Set<String>,
     currentTrackUri: String?,
-    observePlaylistTracks: (Long) -> Flow<List<TrackEntity>>,
-    observePlaylistTrackCount: (Long) -> Flow<Int>,
+    playlistTracksById: Map<Long, List<TrackEntity>>,
     onPlaySmartPlaylist: (SmartPlaylistType) -> Unit,
     onPlayCustomPlaylist: (Long) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -169,8 +166,7 @@ fun PlaylistsScreen(
 
     if (selectedCustomPlaylist != null) {
         val pl = selectedCustomPlaylist!!
-        val tracks by observePlaylistTracks(pl.id)
-            .collectAsStateWithLifecycle(initialValue = emptyList())
+        val tracks = playlistTracksById[pl.id].orEmpty()
         PlaylistDetailContent(
             title = pl.name,
             subtitle = String.format(strings.songsCountFormat, tracks.size),
@@ -347,8 +343,7 @@ fun PlaylistsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rowPlaylists.forEach { pl ->
-                        val playlistTracks by observePlaylistTracks(pl.id)
-                            .collectAsStateWithLifecycle(initialValue = emptyList())
+                        val playlistTracks = playlistTracksById[pl.id].orEmpty()
                         val count = playlistTracks.size
                         Surface(
                             modifier = Modifier

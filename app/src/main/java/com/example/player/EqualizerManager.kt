@@ -62,7 +62,13 @@ data class EqualizerUiState(
     val activePresetName: String = "Warm Walnut",
     val carAudioBoostEnabled: Boolean = false,
     val surroundMode: SurroundMode = SurroundMode.OFF,
-    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.OFF
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.OFF,
+    val crossfeedEnabled: Boolean = true,
+    val crossfeedStrength: Float = 0.22f,
+    val headphoneModel: String = "",
+    val headphoneCorrectionEnabled: Boolean = false,
+    val headphoneGainsCsv: String = "",
+    val headphoneSourcePath: String = ""
 ) {
     companion object {
         fun defaultBands(): List<EqBandUi> = listOf(
@@ -278,7 +284,13 @@ class EqualizerManager(
             activePresetName = prefs.activePresetName,
             carAudioBoostEnabled = prefs.carAudioBoostEnabled,
             surroundMode = SurroundMode.fromKey(prefs.surroundMode),
-            spatialAudioMode = SpatialAudioMode.fromKey(prefs.spatialAudioMode)
+            spatialAudioMode = SpatialAudioMode.fromKey(prefs.spatialAudioMode),
+            crossfeedEnabled = prefs.crossfeedEnabled,
+            crossfeedStrength = prefs.crossfeedStrength.coerceIn(0f, 0.6f),
+            headphoneModel = prefs.headphoneModel,
+            headphoneCorrectionEnabled = prefs.headphoneCorrectionEnabled,
+            headphoneGainsCsv = prefs.headphoneGainsCsv,
+            headphoneSourcePath = prefs.headphoneSourcePath
         )
         applyHardwareEffectsAsync()
     }
@@ -338,17 +350,33 @@ class EqualizerManager(
         var bypassVerified = true
 
         // Enbees own DSP stage 1: 10-band parametric EQ in PCM path.
+        // Headphone correction (AutoEq) stacks on the user bands; both it
+        // and crossfeed ride eqActive, so bit-perfect/USB bypass stays total.
         EnbeesDspBus.enabled = eqActive
+        EnbeesDspBus.crossfeed =
+            if (eqActive && current.crossfeedEnabled) {
+                current.crossfeedStrength.coerceIn(0f, 0.6f)
+            } else {
+                0f
+            }
+        val correctionGains = if (current.headphoneCorrectionEnabled) {
+            current.headphoneGainsCsv.split(",")
+                .mapNotNull { it.trim().toFloatOrNull() }
+        } else {
+            emptyList()
+        }
         EnbeesDspBus.gainsDb = FloatArray(10) { band ->
             if (!eqActive) 0f else {
                 val src = current.bands
-                if (src.isEmpty()) 0f else {
+                val userGain = if (src.isEmpty()) 0f else {
                     val pos = band * (src.size - 1) / 9f
                     val lo = pos.toInt().coerceIn(0, src.size - 1)
                     val hi = (lo + 1).coerceAtMost(src.size - 1)
                     val frac = pos - lo
                     src[lo].gainDb * (1f - frac) + src[hi].gainDb * frac
                 }
+                (userGain + correctionGains.getOrElse(band) { 0f })
+                    .coerceIn(-12f, 12f)
             }
         }
 
@@ -436,6 +464,61 @@ class EqualizerManager(
         applyHardwareEffectsAsync()
         scope.launch(Dispatchers.IO) {
             preferencesRepository.setSpatialAudioMode(mode.key)
+        }
+    }
+
+    fun setCrossfeedEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(crossfeedEnabled = enabled)
+        applyHardwareEffectsAsync()
+        persistCrossfeed()
+    }
+
+    fun setCrossfeedStrength(strength: Float) {
+        _state.value = _state.value.copy(
+            crossfeedStrength = strength.coerceIn(0f, 0.6f)
+        )
+        applyHardwareEffectsAsync()
+        persistCrossfeed()
+    }
+
+    private fun persistCrossfeed() {
+        val current = _state.value
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setCrossfeed(
+                current.crossfeedEnabled,
+                current.crossfeedStrength
+            )
+        }
+    }
+
+    /** Applies a fetched AutoEq profile and turns correction on. */
+    fun applyHeadphoneCorrection(model: String, gainsDb: FloatArray, sourcePath: String) {
+        val csv = gainsDb.joinToString(",") { String.format(Locale.US, "%.1f", it) }
+        _state.value = _state.value.copy(
+            headphoneModel = model,
+            headphoneCorrectionEnabled = true,
+            headphoneGainsCsv = csv,
+            headphoneSourcePath = sourcePath
+        )
+        applyHardwareEffectsAsync()
+        persistHeadphoneCorrection()
+    }
+
+    fun setHeadphoneCorrectionEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(headphoneCorrectionEnabled = enabled)
+        applyHardwareEffectsAsync()
+        persistHeadphoneCorrection()
+    }
+
+    private fun persistHeadphoneCorrection() {
+        val current = _state.value
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.saveHeadphoneCorrection(
+                model = current.headphoneModel,
+                enabled = current.headphoneCorrectionEnabled,
+                gainsCsv = current.headphoneGainsCsv,
+                sourcePath = current.headphoneSourcePath
+            )
         }
     }
 

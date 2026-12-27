@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.EqPresetEntity
+import com.example.player.AutoEqModel
 import com.example.player.SpatialAudioMode
 import com.example.player.SurroundMode
 import com.example.ui.components.EnbeesSurfaceCard
@@ -91,12 +92,20 @@ fun EqualizerScreen(
     onSaveCustomPreset: (String) -> Unit,
     onDeleteCustomPreset: (Long) -> Unit,
     onSelectSurroundMode: (SurroundMode) -> Unit = {},
-    onSelectSpatialAudioMode: (SpatialAudioMode) -> Unit = {}
+    onSelectSpatialAudioMode: (SpatialAudioMode) -> Unit = {},
+    autoEqResults: List<AutoEqModel> = emptyList(),
+    autoEqSearching: Boolean = false,
+    onSearchAutoEq: (String) -> Unit = {},
+    onApplyAutoEq: (AutoEqModel) -> Unit = {},
+    onToggleHeadphoneCorrection: (Boolean) -> Unit = {},
+    onToggleCrossfeed: (Boolean) -> Unit = {},
+    onSetCrossfeedStrength: (Float) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetsExpanded by remember { mutableStateOf(true) }
+    var headphoneQuery by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -239,6 +248,163 @@ fun EqualizerScreen(
                             onGainChange = { newGain -> onUpdateBandGain(band.index, newGain) }
                         )
                     }
+                }
+            }
+        }
+
+        // Headphone correction (AutoEq) + crossfeed controls, above presets.
+        item {
+            EnbeesSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Profil Koreksi Headphone",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            Text(
+                                text = when {
+                                    eqState.bitPerfectMode -> "Bit-Perfect aktif, koreksi bypass"
+                                    eqState.headphoneModel.isBlank() ->
+                                        "Cari model headphone/TWS kamu"
+                                    eqState.headphoneCorrectionEnabled ->
+                                        "Aktif: ${eqState.headphoneModel}"
+                                    else -> "Nonaktif: ${eqState.headphoneModel}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = eqState.headphoneCorrectionEnabled &&
+                                eqState.headphoneModel.isNotBlank() &&
+                                !eqState.bitPerfectMode,
+                            onCheckedChange = onToggleHeadphoneCorrection,
+                            enabled = eqState.headphoneModel.isNotBlank() &&
+                                !eqState.bitPerfectMode,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("headphone_correction_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = headphoneQuery,
+                            onValueChange = { headphoneQuery = it },
+                            label = { Text("Model headphone / TWS") },
+                            singleLine = true,
+                            enabled = !eqState.bitPerfectMode,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("headphone_search_field")
+                        )
+                        Button(
+                            onClick = { onSearchAutoEq(headphoneQuery) },
+                            enabled = headphoneQuery.trim().length >= 2 &&
+                                !autoEqSearching && !eqState.bitPerfectMode,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("headphone_search_button")
+                        ) {
+                            Text(
+                                if (autoEqSearching) "Mencari…" else "Cari",
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                    if (!autoEqSearching && autoEqResults.isEmpty() &&
+                        headphoneQuery.trim().length >= 2
+                    ) {
+                        Text(
+                            text = "Belum ada hasil, ketuk Cari. Model yang tidak " +
+                                "ada di database AutoEq tidak akan muncul.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    autoEqResults.forEach { model ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onApplyAutoEq(model) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("autoeq_result_${model.name}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = model.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = model.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            EnbeesSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Crossfeed",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accents.goldSoft
+                            )
+                            Text(
+                                text = if (eqState.bitPerfectMode) {
+                                    "Bit-Perfect aktif, crossfeed bypass"
+                                } else {
+                                    "Suara kiri-kanan menyatu seperti speaker"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = eqState.crossfeedEnabled && !eqState.bitPerfectMode,
+                            onCheckedChange = onToggleCrossfeed,
+                            enabled = !eqState.bitPerfectMode,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accents.goldAccent
+                            ),
+                            modifier = Modifier.testTag("crossfeed_switch")
+                        )
+                    }
+                    DspEffectSlider(
+                        title = "Kekuatan Crossfeed",
+                        valueLabel = "${(eqState.crossfeedStrength / 0.6f * 100f).roundToInt()}%",
+                        value = eqState.crossfeedStrength,
+                        valueRange = 0f..0.6f,
+                        enabled = eqState.crossfeedEnabled && !eqState.bitPerfectMode,
+                        onValueChange = onSetCrossfeedStrength
+                    )
                 }
             }
         }
