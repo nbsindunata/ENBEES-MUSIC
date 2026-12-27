@@ -519,7 +519,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val playbackState: StateFlow<PlayerUiState> = audioPlayerManager.state
         .map { it.copy(positionMs = 0L, sessionListenedMs = 0L) }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, PlayerUiState())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, audioPlayerManager.state.value.copy(positionMs = 0L, sessionListenedMs = 0L))
     val playbackPosition: StateFlow<PlayerUiState> = audioPlayerManager.state
         .map { it.toUi() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackUiState().toUi())
