@@ -1240,13 +1240,37 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
             if (track == null || lyrics == null || lyrics.trackUri != track.uriString ||
                 lyrics.syncedLyrics.isBlank()
             ) {
-                PcmTapBus.lyricsSyncEnabled = false
                 if (track == null) {
+                    PcmTapBus.lyricsSyncEnabled = false
                     localLyricsSyncSessionKey = null
                     localLyricsSyncTrackUri = null
                     localLyricsSyncLines = emptyList()
                     synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.clear() }
                     _localLyricsCalibration.value = null
+                } else {
+                    // Lyrics often arrive seconds after playback
+                    // starts (auto-fetch competing with the home
+                    // load). Listening only started once lyrics
+                    // existed, so the intro was already gone and
+                    // the first-vocal lock could never engage for
+                    // that play. Buffer feature frames from the
+                    // start of the track instead; the session
+                    // below reuses them when lyrics land. Bounded
+                    // to the intro window so a track without
+                    // lyrics does not keep the tap running.
+                    if (localLyricsSyncTrackUri != track.uriString) {
+                        localLyricsSyncTrackUri = track.uriString
+                        localLyricsSyncSessionKey = null
+                        localLyricsSyncLines = emptyList()
+                        synchronized(localLyricsVocalFrames) {
+                            localLyricsVocalFrames.clear()
+                        }
+                        localLyricsLastFramePositionMs = -1L
+                        localLyricsLockApplied = false
+                    }
+                    PcmTapBus.lyricsSyncEnabled = playback.isPlaying &&
+                        !playback.isBuffering && !powerSaverEnabled &&
+                        playback.positionMs < 75_000L
                 }
                 return@collect
             }
@@ -1262,6 +1286,7 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
                 lyrics.syncedLyrics.hashCode().toString()
             ).joinToString("|")
             if (sessionKey != localLyricsSyncSessionKey) {
+                val sameTrack = localLyricsSyncTrackUri == track.uriString
                 localLyricsSyncSessionKey = sessionKey
                 localLyricsSyncTrackUri = track.uriString
                 localLyricsSyncDurationMs = durationMs
@@ -1269,8 +1294,14 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
                 // against the supplied timestamps themselves, with
                 // no resync pre-stretching them first.
                 localLyricsSyncLines = LrcParser.parseSyncedLrc(lyrics.syncedLyrics)
-                synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.clear() }
-                localLyricsLastFramePositionMs = -1L
+                if (!sameTrack) {
+                    synchronized(localLyricsVocalFrames) {
+                        localLyricsVocalFrames.clear()
+                    }
+                    localLyricsLastFramePositionMs = -1L
+                }
+                // Same track: frames buffered while lyrics were
+                // still fetching are the intro the lock needs.
                 localLyricsLastEstimateAtMs = 0L
                 localLyricsListeningSinceMs = SystemClock.elapsedRealtime()
                 localLyricsLockApplied = false
@@ -1313,7 +1344,25 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
 }
 
 private fun MusicViewModel.onLocalLyricsVocalFrame(frame: PcmVocalFrame) {
-    if (frame.trackUri != localLyricsSyncTrackUri || localLyricsSyncLines.size < 4) return
+    if (frame.trackUri != localLyricsSyncTrackUri) return
+    // No lyrics yet: buffer intro frames only, estimate nothing.
+    if (localLyricsSyncLines.size < 4) {
+        if (frame.positionMs > 90_000L) return
+        synchronized(localLyricsVocalFrames) {
+            val last = localLyricsLastFramePositionMs
+            if (last >= 0L && (frame.positionMs < last - 1_000L ||
+                    frame.positionMs > last + 2_500L)
+            ) {
+                localLyricsVocalFrames.clear()
+            }
+            localLyricsLastFramePositionMs = frame.positionMs
+            localLyricsVocalFrames += frame
+            while (localLyricsVocalFrames.size > 2_000) {
+                localLyricsVocalFrames.removeAt(0)
+            }
+        }
+        return
+    }
     val shouldEstimate: Boolean
     synchronized(localLyricsVocalFrames) {
         val last = localLyricsLastFramePositionMs
@@ -1393,13 +1442,22 @@ private fun MusicViewModel.loadLocalLyricsCalibration(
     val key = sessionKey.hashCode().toString()
     // Fit keys are versioned: a shift saved by the old whole-song
     // correlation must not be reused now that sync locks the first
-    // vocal only. The manual offset key is not versioned, so the
-    // user's own offset survives the change.
+    // vocal only. The manual offset is the user's preference for
+    // the song, so it is keyed by track alone: keying it by lyric
+    // source and text hash lost it whenever Fetch Online Lyrics
+    // replaced the lyrics. The old session key is read once as a
+    // migration fallback.
+    val manualKey = "manual_${trackUri.hashCode()}"
+    val manualOffsetMs = if (prefs.contains(manualKey)) {
+        prefs.getLong(manualKey, 0L)
+    } else {
+        prefs.getLong("${key}_manual", 0L)
+    }
     val hasFit = prefs.contains("${key}_v2_shift")
     return LocalLyricsCalibration(
         trackUri = trackUri,
         shiftMs = prefs.getLong("${key}_v2_shift", 0L),
-        manualOffsetMs = prefs.getLong("${key}_manual", 0L),
+        manualOffsetMs = manualOffsetMs,
         scale = prefs.getFloat("${key}_v2_scale", 1f).toDouble(),
         confidence = prefs.getFloat("${key}_v2_confidence", 0f),
         observedMs = prefs.getLong("${key}_v2_observed", 0L),
@@ -1410,21 +1468,20 @@ private fun MusicViewModel.loadLocalLyricsCalibration(
 /**
  * Manual lyric offset, kept beside the automatic local sync. It is a
  * display transform layered on top of the automatic fit and saved per
- * track and lyric text, so a listener who likes the line earlier or
+ * track, so a listener who likes the line earlier or
  * later keeps that preference on the next play. The stored LRC and the
  * automatic calibration are untouched.
  */
 internal fun MusicViewModel.shiftManualLyricsOffsetImpl(deltaMs: Long) {
-    val sessionKey = localLyricsSyncSessionKey ?: return
     val trackUri = localLyricsSyncTrackUri ?: return
     val current = _localLyricsCalibration.value
         ?.takeIf { it.trackUri == trackUri }
         ?: LocalLyricsCalibration(trackUri = trackUri)
     val manualOffsetMs = (current.manualOffsetMs + deltaMs).coerceIn(-10_000L, 10_000L)
     _localLyricsCalibration.value = current.copy(manualOffsetMs = manualOffsetMs)
-    val key = sessionKey.hashCode().toString()
+    // Per track, not per lyric text: see loadLocalLyricsCalibration.
     localLyricsSyncPrefs().edit()
-        .putLong("${key}_manual", manualOffsetMs)
+        .putLong("manual_${trackUri.hashCode()}", manualOffsetMs)
         .apply()
 }
 

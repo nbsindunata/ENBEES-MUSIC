@@ -500,16 +500,19 @@ internal suspend fun OnlineStreamRepository.searchUnifiedImpl(
  *    (skit/speech/intro/outro) are filtered here and again in
  *    [filterOutDislikedBundleImpl] for cached bundles.
  *
- * A cached bundle paints first. Fresh results emit once the
- * queries land (or after 2.5s, whichever is sooner, so one slow
- * query never blocks the home), then again when stragglers and
- * artwork enrichment finish.
+ * A cached bundle (memory, then disk) paints first; a fresh
+ * complete bundle skips the refresh. Fresh results emit as soon
+ * as the first source lands, again when the plan completes, and
+ * again after artwork enrichment. A partial paint without the
+ * first source is never emitted, because first-paint order is
+ * frozen in the ViewModel.
  */
 internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     favoriteGenres: List<String>,
     favoriteArtists: List<String>,
     dislikedIds: Set<String> = emptySet(),
-    dislikedIdentityKeys: Set<String> = emptySet()
+    dislikedIdentityKeys: Set<String> = emptySet(),
+    forceRefresh: Boolean = false
 ): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
     val plan = OnlineStreamHelpers.buildTasteHomeQueries(
         favoriteGenres, favoriteArtists
@@ -526,14 +529,26 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             it.query.lowercase() + if (it.globalLocale) "@en" else "@id"
         }
     } else "yt-home-v4"
+    // Paint first, refresh behind it. A fresh complete bundle
+    // (official charts delivered) younger than the TTL needs no
+    // refresh at all: reopening the home used to refetch charts,
+    // fallback searches and artwork enrichment every single time,
+    // even seconds after the same bundle had painted. A fallback
+    // bundle paints too but always refreshes, so the chart is
+    // retried. The disk copy makes the same paint survive process
+    // death, which the in-memory map never did.
     val cached = searchCache[cacheKey]
-    if (cached != null &&
-        System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
-        cached.bundle.tracks.isNotEmpty()
-    ) {
+        ?: readHomeDiskCache(cacheKey)?.let { disk ->
+            OnlineStreamRepository.CachedSearchEntry(
+                disk.timestampMs, disk.bundle, disk.homeComplete
+            ).also { searchCache[cacheKey] = it }
+        }
+    if (cached != null && cached.bundle.tracks.isNotEmpty()) {
         send(Result.success(
             filterOutDislikedBundleImpl(cached.bundle, dislikedIds, dislikedIdentityKeys)
         ))
+        val fresh = System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L
+        if (fresh && cached.homeComplete && !forceRefresh) return@channelFlow
     }
 
     fun present(
@@ -600,6 +615,7 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     val mutex = Mutex()
     val collected = mutableListOf<Pair<Int, List<TrackEntity>>>()
     var lastEmitted: OnlineSearchResultBundle? = null
+    var earlyEmitted = false
     suspend fun emitCollected() {
         val merged = mutex.withLock {
             present(collected.toList()).also { lastEmitted = it }
@@ -610,11 +626,27 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             ))
         }
     }
+    // First fresh paint as soon as the first source (global chart,
+    // or the first Taste pick) lands, instead of waiting out the
+    // whole plan or a fixed 2.5 s. A partial paint without source
+    // zero is never emitted: the ViewModel freezes first-paint
+    // order, so an Indonesian-only or second-pick-only paint used
+    // to own Featured for the whole session (the ngawur first home
+    // that only a restart fixed).
+    suspend fun emitEarlyIfFirstSourceLanded() {
+        val shouldEmit = mutex.withLock {
+            val landed = collected.any { it.first == 0 }
+            if (landed && !earlyEmitted) {
+                earlyEmitted = true
+                true
+            } else false
+        }
+        if (shouldEmit) emitCollected()
+    }
 
     // Charts sources that actually delivered; a fallback-only
-    // bundle is emitted but never cached, so the next home open
-    // retries the official chart instead of painting search
-    // results for half an hour.
+    // bundle is cached for instant paint but marked incomplete,
+    // so the next home open still retries the official chart.
     val chartSources = plan.count { it.chartCountry != null }
     val chartDelivered = AtomicInteger(0)
     val jobs = plan.mapIndexed { queryIndex, tasteQuery ->
@@ -672,14 +704,15 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             if (songs.isNotEmpty()) {
                 mutex.withLock { collected.add(queryIndex to songs) }
             }
+            emitEarlyIfFirstSourceLanded()
         }
     }
-    // First fresh paint waits briefly for the whole plan so the
-    // round-robin order is coherent, never for a straggler.
-    val allLandedEarly = withTimeoutOrNull(2500L) { jobs.joinAll() } != null
-    emitCollected()
-    if (!allLandedEarly) {
-        jobs.joinAll()
+    jobs.joinAll()
+    // Final paint only when it adds a source the early paint did
+    // not have; re-emitting the identical bundle just churns the
+    // list under the user's finger.
+    val finalSources = mutex.withLock { collected.map { it.first }.toSet() }
+    if (!earlyEmitted || finalSources.size > 1) {
         emitCollected()
     }
 
@@ -692,6 +725,18 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
         }
         return@channelFlow
     }
+    // Cache before enrichment, fallback bundles included: the
+    // cache write used to sit behind up to ~7 s of artwork
+    // lookups and was skipped entirely for fallback bundles, so
+    // closing the app during enrichment (or a chart that kept
+    // failing) meant the next open started from the network
+    // again. homeComplete=false keeps the refresh-and-retry-chart
+    // behaviour for fallback paints.
+    val homeComplete = chartDelivered.get() >= chartSources
+    searchCache[cacheKey] = OnlineStreamRepository.CachedSearchEntry(
+        System.currentTimeMillis(), finalBundle, homeComplete
+    )
+    writeHomeDiskCache(cacheKey, finalBundle, homeComplete)
     // Artwork enrichment last, order preserved: it must never
     // reshuffle songs under the user's finger.
     val enrichedRaw = runCatching {
@@ -709,10 +754,11 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             )
         }.filter { it.tracks.isNotEmpty() }
     )
-    if (enriched.tracks.isNotEmpty() &&
-        chartDelivered.get() >= chartSources
-    ) {
-        searchCache[cacheKey] = OnlineStreamRepository.CachedSearchEntry(System.currentTimeMillis(), enriched)
+    if (enriched.tracks.isNotEmpty() && enriched != finalBundle) {
+        searchCache[cacheKey] = OnlineStreamRepository.CachedSearchEntry(
+            System.currentTimeMillis(), enriched, homeComplete
+        )
+        writeHomeDiskCache(cacheKey, enriched, homeComplete)
     }
     if (enriched != finalBundle) {
         send(Result.success(

@@ -1262,7 +1262,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _onlineSearchSuggestions.value = emptyList()
     }
 
-    fun searchOnlineMusic(queryOverride: String? = null) {
+    fun searchOnlineMusic(queryOverride: String? = null, forceRefresh: Boolean = false) {
         val query = (queryOverride ?: _onlineQuery.value).trim()
         onlineSuggestJob?.cancel()
         _onlineSearchSuggestions.value = emptyList()
@@ -1286,7 +1286,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         favoriteGenres = parseCsvList(prefs.favoriteGenresCsv),
                         favoriteArtists = parseCsvList(prefs.favoriteArtistsCsv),
                         dislikedIds = dislikedIds,
-                        dislikedIdentityKeys = dislikedKeys
+                        dislikedIdentityKeys = dislikedKeys,
+                        forceRefresh = forceRefresh
                     ).collect { res ->
                         res.onSuccess { bundle ->
                             if (_onlineQuery.value.trim().isNotBlank()) return@onSuccess
@@ -1344,7 +1345,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 _isSearchingOnline.value = false
                                 if (firstPaint && !prewarmLaunched) {
                                     prewarmLaunched = true
-                                    viewModelScope.launch {
+                                    // Delayed, and tied to this search
+                                    // job: prewarming eight stream
+                                    // resolves plus identity revisions
+                                    // the instant the home painted used
+                                    // to compete with the remaining
+                                    // home sources, artwork enrichment
+                                    // and the lyrics fetch for the same
+                                    // network, making the home itself
+                                    // feel slow. A tap before the delay
+                                    // ends still resolves on click.
+                                    launch {
+                                        delay(3_000L)
                                         val featured = bundle.tracks
                                             .distinctBy { it.stableId }
                                             .filter {

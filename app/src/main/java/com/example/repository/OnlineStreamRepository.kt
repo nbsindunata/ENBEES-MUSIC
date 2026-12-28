@@ -82,7 +82,7 @@ class OnlineStreamRepository(
     internal val visitorDataProvider: VisitorDataProvider = VisitorDataProvider.shared,
     private val streamResolver: StreamResolver? = context?.let { StreamResolver.getInstance(it) }
 ) {
-    private val appContext: Context? = context?.applicationContext
+    internal val appContext: Context? = context?.applicationContext
     private val newPipeDownloader by lazy {
         NewPipeOkHttpDownloader(newPipeHttpClient, cookieProvider, visitorDataProvider)
     }
@@ -132,7 +132,11 @@ class OnlineStreamRepository(
 
     internal data class CachedSearchEntry(
         val timestampMs: Long,
-        val bundle: OnlineSearchResultBundle
+        val bundle: OnlineSearchResultBundle,
+        // Home only: false when a chart source fell back to search.
+        // Such a bundle may paint instantly but must still refresh
+        // in the background so the official chart is retried.
+        val homeComplete: Boolean = true
     )
 
     internal val searchCache = ConcurrentHashMap<String, CachedSearchEntry>()
@@ -570,12 +574,14 @@ class OnlineStreamRepository(
         favoriteGenres: List<String>,
         favoriteArtists: List<String>,
         dislikedIds: Set<String> = emptySet(),
-        dislikedIdentityKeys: Set<String> = emptySet()
+        dislikedIdentityKeys: Set<String> = emptySet(),
+        forceRefresh: Boolean = false
     ): Flow<Result<OnlineSearchResultBundle>> = searchDiscoveryStreamingImpl(
         favoriteGenres = favoriteGenres,
         favoriteArtists = favoriteArtists,
         dislikedIds = dislikedIds,
-        dislikedIdentityKeys = dislikedIdentityKeys
+        dislikedIdentityKeys = dislikedIdentityKeys,
+        forceRefresh = forceRefresh
     )
 
     suspend fun prewarmYouTubeTracks(tracks: List<TrackEntity>, maxCount: Int = 2) =
@@ -1875,10 +1881,18 @@ class OnlineStreamRepository(
             .take(21)
 
         if (prioritized.isNotEmpty()) {
+            // No batch barrier: chunked batches waited for the
+            // slowest lookup in each group of seven before starting
+            // the next, so one 2.2 s timeout stalled enrichment
+            // (and the home cache write behind it) three times over.
+            // A semaphore keeps the same concurrency without the
+            // barrier.
+            val gate = kotlinx.coroutines.sync.Semaphore(7)
             coroutineScope {
-                prioritized.chunked(7).forEach { batch ->
-                    batch.map { indexed ->
+                prioritized.map { indexed ->
                         async {
+                            gate.acquire()
+                            try {
                             val track = indexed.value
                             val key = artworkIdentityKey(track)
                             val found = try {
@@ -1894,11 +1908,13 @@ class OnlineStreamRepository(
                             }
                             officialArtworkCache[key] = System.currentTimeMillis() to found
                             key to found
+                            } finally {
+                                gate.release()
+                            }
                         }
-                    }.awaitAll().forEach { (key, artwork) ->
+                }.awaitAll().forEach { (key, artwork) ->
                         if (artwork.isNotBlank()) artworkByKey[key] = artwork
                     }
-                }
             }
         }
 
@@ -3147,11 +3163,16 @@ class OnlineStreamRepository(
             put("Referer", "https://music.youtube.com/")
             if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
         }
+        // fast client: its callTimeout bounds the blocking socket
+        // read, which a coroutine timeout cannot interrupt. The
+        // slow client (8 s read, no call timeout, retries) let one
+        // home query hold the whole first paint hostage.
         val body = httpPostJson(
             url = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
             jsonBody = payload.toString(),
             headers = headers,
-            fast = false
+            fast = true,
+            maxRetries = 0
         ) ?: return emptyList()
         val tracks = mutableListOf<TrackEntity>()
         runCatching { collectMusicHomeItems(JSONObject(body), tracks) }
@@ -4769,14 +4790,15 @@ class OnlineStreamRepository(
         url: String,
         jsonBody: String,
         headers: Map<String, String> = emptyMap(),
-        fast: Boolean = true
+        fast: Boolean = true,
+        maxRetries: Int = 2
     ): String? {
         val reqBuilder = Request.Builder().url(url).post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         val req = reqBuilder.build()
         val httpClient = if (fast) fastClient else client
         return runCatching {
-            SharedYouTubeHttpClient.executeWithRetry(maxRetries = 2) {
+            SharedYouTubeHttpClient.executeWithRetry(maxRetries = maxRetries) {
                 httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         resp.body?.string()

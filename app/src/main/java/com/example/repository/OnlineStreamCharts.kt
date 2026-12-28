@@ -134,6 +134,17 @@ internal suspend fun OnlineStreamRepository.fetchYouTubeMusicCharts(
     country: String
 ): List<TrackEntity> {
     val global = country.equals("ZZ", ignoreCase = true)
+    // The chart playlist id changes rarely. Remembering it turns
+    // the usual chart load from two sequential browse POSTs (page,
+    // then playlist) into one, which is the single biggest home
+    // latency saving available here. A remembered id that stops
+    // delivering is forgotten and the full page is read again.
+    val remembered = readRememberedChartPlaylist(country)
+    if (remembered != null) {
+        val tracks = fetchChartPlaylist(remembered, global)
+        if (tracks.size >= 20) return tracks
+        forgetRememberedChartPlaylist(country)
+    }
     val chartsBody = browseYouTubeMusic(
         payload = JSONObject().apply {
             put("browseId", "FEmusic_charts")
@@ -147,15 +158,51 @@ internal suspend fun OnlineStreamRepository.fetchYouTubeMusicCharts(
         OnlineStreamChartsParser.bestChartPlaylist(JSONObject(chartsBody))
     }.getOrNull() ?: return emptyList()
 
+    val tracks = fetchChartPlaylist(candidate.browseId, global)
+    if (tracks.size >= 20) {
+        rememberChartPlaylist(country, candidate.browseId)
+    }
+    return tracks
+}
+
+private suspend fun OnlineStreamRepository.fetchChartPlaylist(
+    browseId: String,
+    global: Boolean
+): List<TrackEntity> {
     val playlistBody = browseYouTubeMusic(
         payload = JSONObject().apply {
-            put("browseId", candidate.browseId)
+            put("browseId", browseId)
         },
         globalLocale = global
     ) ?: return emptyList()
     val tracks = mutableListOf<TrackEntity>()
     runCatching { collectMusicHomeItems(JSONObject(playlistBody), tracks) }
     return tracks.distinctBy { it.uriString }.take(50)
+}
+
+private fun OnlineStreamRepository.chartPlaylistFile(country: String) =
+    appContext?.let {
+        java.io.File(it.filesDir, "chart_playlist_${country.uppercase()}.txt")
+    }
+
+private fun OnlineStreamRepository.readRememberedChartPlaylist(
+    country: String
+): String? = runCatching {
+    chartPlaylistFile(country)?.takeIf { it.isFile }
+        ?.readText()?.trim()?.takeIf { it.startsWith("VL") }
+}.getOrNull()
+
+private fun OnlineStreamRepository.rememberChartPlaylist(
+    country: String,
+    browseId: String
+) {
+    runCatching { chartPlaylistFile(country)?.writeText(browseId) }
+}
+
+private fun OnlineStreamRepository.forgetRememberedChartPlaylist(
+    country: String
+) {
+    runCatching { chartPlaylistFile(country)?.delete() }
 }
 
 /** One WEB_REMIX browse POST, same client shape as song search. */
@@ -180,10 +227,14 @@ internal suspend fun OnlineStreamRepository.browseYouTubeMusic(
         put("Referer", "https://music.youtube.com/")
         if (!vData.isNullOrBlank()) put("X-Goog-Visitor-Id", vData)
     }
+    // fast client + no retry: see fetchYouTubeMusicSongs. A home
+    // browse must fail over to the search fallback quickly, not
+    // retry a hung socket while the home spinner waits.
     return httpPostJson(
         url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
         jsonBody = payload.toString(),
         headers = headers,
-        fast = false
+        fast = true,
+        maxRetries = 0
     )
 }

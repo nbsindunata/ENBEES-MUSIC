@@ -695,7 +695,7 @@ fun EnbeesApp(
                                         onSetOnlineMode = viewModel::setOnlineMode,
                                         onOnlineQueryChange = viewModel::updateOnlineQuery,
                                         onSearchOnline = { viewModel.searchOnlineMusic() },
-                                        onLoadTrendingOnline = { viewModel.searchOnlineMusic("") },
+                                        onLoadTrendingOnline = { viewModel.searchOnlineMusic("", forceRefresh = true) },
                                         onSelectOnlineSearchFilter = viewModel::setOnlineSearchFilter,
                                         onToggleOnlinePlatformFilter = viewModel::toggleOnlinePlatformFilter,
                                         onResetOnlineFilters = viewModel::clearOnlineFilters,
