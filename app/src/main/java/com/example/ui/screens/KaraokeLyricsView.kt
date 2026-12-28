@@ -5,7 +5,6 @@ import com.example.ui.components.EnbeesLoadingIndicator
 import android.os.Build
 import com.example.player.PowerDataSaverConfig
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -397,10 +396,14 @@ fun KaraokeLyricsView(
                 listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
                 hasInitialCentered = true
             } else {
+                // LazyListState.animateScrollToItem takes only
+                // index + scrollOffset; there is no animationSpec
+                // parameter in Compose Foundation, so the built-in
+                // scroll animation runs as-is. Do not re-add a spec
+                // argument here or at the Sync chip below.
                 listState.animateScrollToItem(
                     index = effectiveCenterIndex,
-                    scrollOffset = centerOffset,
-                    animationSpec = tween(480, easing = FastOutSlowInEasing)
+                    scrollOffset = centerOffset
                 )
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -663,8 +666,7 @@ fun KaraokeLyricsView(
                                         runCatching {
                                             listState.animateScrollToItem(
                                                 effectiveCenterIndex,
-                                                centerOffset,
-                                                tween(480, easing = FastOutSlowInEasing)
+                                                centerOffset
                                             )
                                         }
                                     }
