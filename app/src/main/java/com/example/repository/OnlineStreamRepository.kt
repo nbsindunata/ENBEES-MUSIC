@@ -2120,6 +2120,7 @@ class OnlineStreamRepository(
         fun tryEnqueueCandidate(cand: TrackEntity, langLabel: String, genreLabel: String, maxPerArtist: Int): Boolean {
             if (isBannedIndianDiscoveryTrack(cand)) return false
             if (cand.stableId in seenIds) return false
+            if (isUnoriginalVersion(cand, anchorTrack)) return false
             val idKey = trueIdentityKeyOrNull(cand)
             if (idKey != null && idKey in seenIdentityKeys) return false
             val coreTitles = extractCoreTrackTitles(cand)
@@ -2271,11 +2272,20 @@ class OnlineStreamRepository(
                 if (hits.isEmpty()) return 0
                 setRadioDiagnostic("$sourceLabel: ${hits.size} hasil, menyaring genre…")
                 val filteredRaw = if (bypassGenreFilter) {
-                    // Official YouTube Music radio, taken as-is for
-                    // home clicks: YouTube already sequenced it.
-                    hits.filter {
-                        (it.durationMs == 0L || it.durationMs in 60_000L..600_000L) &&
-                            !isBannedIndianDiscoveryTrack(it)
+                    // Official YouTube Music radio: YouTube already matched
+                    // the vibe, so no keyword genre guessing. Only drop
+                    // repeats, rejected artists and obvious non-songs.
+                    val anchorIsKids = isChildrensOrNoveltyTrack(anchorTrack)
+                    hits.filter { cand ->
+                        val artist = MetadataParser.normalize(MetadataParser.parse(cand).trueArtist)
+                        val idKey = trueIdentityKeyOrNull(cand)
+                        (cand.durationMs == 0L || cand.durationMs in 60_000L..600_000L) &&
+                            !isBannedIndianDiscoveryTrack(cand) &&
+                            cand.stableId !in excludedStableIds &&
+                            (idKey == null || idKey !in excludedIdentityKeys) &&
+                            (artist.isBlank() || artist !in normRejectedArtists) &&
+                            (anchorIsKids || !isChildrensOrNoveltyTrack(cand)) &&
+                            excludedTracks.none { isSameCoreSong(it, cand) }
                     }
                 } else try {
                     filterSameGenreAndLanguageCandidates(
@@ -2311,7 +2321,7 @@ class OnlineStreamRepository(
                                 cand,
                                 expectedBaseLang.displayName,
                                 genreEraProfile.genreLabel,
-                                maxPerArtist = if (bypassGenreFilter) 99 else 2
+                                maxPerArtist = if (officialRadioOnly) 99 else 2
                             )
                         ) {
                             if (emitCandidate(
@@ -2349,7 +2359,7 @@ class OnlineStreamRepository(
             runCatching {
                 emitFiltered(
                     radioHits, "youtube-radio", preserveOrder = true,
-                    bypassGenreFilter = officialRadioOnly,
+                    bypassGenreFilter = true,
                     emitGoal = if (officialRadioOnly) goal else quickGoal
                 )
             }
@@ -6828,6 +6838,19 @@ class OnlineStreamRepository(
         fun isChildrensOrNoveltyTrack(track: TrackEntity): Boolean =
             isChildrensOrNoveltyText("${track.title} ${track.artist} ${track.album}")
 
+        private val UNORIGINAL_TITLE_PATTERNS = listOf(
+            "\\bviral\\b", "\\btik ?tok\\b", "\\bremix\\b", "^dj\\b", "\\bjedag ?jedug\\b",
+            "\\bfull ?bass\\b", "\\bsped ?up\\b", "\\bslowed\\b", "\\breverb\\b", "\\bnightcore\\b",
+            "\\bmashup\\b", "\\bkaraoke\\b", "\\bcover (by|version)\\b", "[(\\[]cover\\b",
+            "\\bfull album\\b", "\\bkumpulan\\b", "\\bnonstop\\b"
+        ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+        /** Remix/cover/"viral TikTok" uploads, unless the seed is the same kind. */
+        fun isUnoriginalVersion(cand: TrackEntity, seed: TrackEntity): Boolean =
+            UNORIGINAL_TITLE_PATTERNS.any {
+                it.containsMatchIn(cand.title.trim()) && !it.containsMatchIn(seed.title.trim())
+            }
+
         fun isGenericBackgroundBeatTrack(track: TrackEntity): Boolean =
             isGenericBackgroundBeatText("${track.title} ${track.artist} ${track.album}")
 
@@ -7393,6 +7416,7 @@ class OnlineStreamRepository(
 
                 val kidsAllowed = anchorIsKids || !isChildrensOrNoveltyTrack(cand)
                 val beatAllowed = anchorWantsBeat || !isGenericBackgroundBeatTrack(cand)
+                if (isUnoriginalVersion(cand, finishedTrack)) return@filter false
                 val genreCompatible = when {
                     anchorIsIndoSlowRock ->
                         matchesKnownArtistSet(candArtistNorm, candTextLower, INDO_SLOW_ROCK_ARTISTS) ||
