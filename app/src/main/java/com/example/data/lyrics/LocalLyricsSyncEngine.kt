@@ -1,7 +1,6 @@
 package com.example.data.lyrics
 
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -39,30 +38,37 @@ data class LocalLyricsCalibration(
 )
 
 /**
- * Local lyric timing calibration.
+ * Local lyric timing calibration: lock the first vocal, nothing else.
  *
  * This is deliberately not presented as a trained neural network: it is
  * a small on-device signal model. The PCM tap scores likely vocal
  * activity from centre-channel dominance, vocal-band energy, zero
- * crossings and spectral attacks. This engine then cross-correlates that
- * activity with the expected vocal windows and line onsets in the LRC.
- * It estimates a constant shift first and, after enough of the song has
- * been heard, a proportional scale as well. That covers a late vocal
- * entry and a single-versus-music-video duration mismatch without any
- * cloud request. A separate manual offset can still be layered on top.
+ * crossings and spectral attacks. This engine looks only for the first
+ * sustained vocal attack near the intro, compares it with the first
+ * lyric line, and shifts every timestamp by that one difference. The
+ * LRC already carries its own timing after the first line, so later
+ * verses are never re-matched: a repeated or similar verse cannot be
+ * mistaken for the first one and pull the whole song onto the wrong
+ * line, which a whole-song correlation could do.
+ *
+ * Proportional scaling is not inferred from the vocal pattern at all.
+ * It is applied only when the track duration is far from the lyric
+ * body's end (a genuinely different-length version, e.g. single
+ * lyrics on a much longer music video). This engine is the only
+ * automatic timing adjustment: no fetch-time or display-time resync
+ * pre-stretches the lines. A separate manual offset can still be
+ * layered on top. The stored LRC is never rewritten.
  */
 object LocalLyricsSyncEngine {
-    private const val BIN_MS = 100L
     private const val MAX_SHIFT_MS = 20_000L
-    private const val MIN_OBSERVED_MS = 18_000L
-    // The first-vocal estimate may still rescue an early full
-    // correlation that cannot pass yet (see estimate below), but only
-    // while playback is still near the start of the song. After this
-    // much listening, a rejected full fit stays rejected instead of
-    // falling back to the weaker provisional signal.
-    private const val PROVISIONAL_MAX_OBSERVED_MS = 60_000L
-    private const val MIN_LINE_STARTS = 4
-    private const val AFFINE_MIN_OBSERVED_MS = 75_000L
+    // Below this the supplied timing already fits the first vocal;
+    // onset detection latency alone is worth a few hundred ms, so a
+    // smaller move would be chasing noise.
+    private const val IDENTITY_SHIFT_MS = 400L
+    // First-vocal lock confidence. Deliberately below the persistence
+    // threshold in the ViewModel: the lock is re-derived from the
+    // intro on every play instead of being saved and trusted blindly.
+    private const val LOCK_CONFIDENCE = 0.58f
 
     fun transformLines(
         lines: List<LrcLine>,
@@ -88,279 +94,97 @@ object LocalLyricsSyncEngine {
         }
     }
 
+    /**
+     * Estimate the one constant shift from the first vocal attack.
+     * Returns null when playback did not begin near the intro (a seek
+     * or mid-song start must never re-lock onto a later, similar
+     * verse), when no sustained attack after quieter audio is heard,
+     * or when the first line has not been heard long enough yet.
+     */
     fun estimate(
         trackUri: String,
         lines: List<LrcLine>,
         frames: List<PcmVocalFrame>,
         trackDurationMs: Long
     ): LocalLyricsCalibration? {
-        val result = estimateInternal(trackUri, lines, frames, trackDurationMs)
-        if (result != null) return result
-        // Early-playback gap: crossing MIN_OBSERVED_MS switches from
-        // the provisional first-vocal path to the full correlation,
-        // but the full fit also needs MIN_LINE_STARTS observed line
-        // starts. With lines ~8 s apart, 24 s of listening contains
-        // only two sung starts, so every candidate is rejected and
-        // the provisional estimate that would have succeeded a few
-        // seconds earlier is never tried. While still early, fall
-        // back to it; it keeps its own guards (playback must have
-        // begun near the intro, sustained attack after quieter audio,
-        // shifted windows must beat the unshifted ones) and its low
-        // confidence, so it is never persisted.
-        if (lines.size < MIN_LINE_STARTS) return null
+        if (lines.isEmpty() || frames.size < 40) return null
         val sortedFrames = frames
             .filter { it.trackUri == trackUri && it.positionMs >= 0L }
             .sortedBy { it.positionMs }
         if (sortedFrames.size < 40) return null
-        val observedMs = sortedFrames.last().positionMs - sortedFrames.first().positionMs
-        if (observedMs !in MIN_OBSERVED_MS..PROVISIONAL_MAX_OBSERVED_MS) return null
-        return estimateFromFirstVocal(trackUri, lines, sortedFrames, observedMs)
-    }
-
-    private fun estimateInternal(
-        trackUri: String,
-        lines: List<LrcLine>,
-        frames: List<PcmVocalFrame>,
-        trackDurationMs: Long
-    ): LocalLyricsCalibration? {
-        if (lines.size < MIN_LINE_STARTS || frames.size < 40) return null
-        val sortedFrames = frames
-            .filter { it.trackUri == trackUri && it.positionMs >= 0L }
-            .sortedBy { it.positionMs }
-        if (sortedFrames.size < 40) return null
-        val firstObserved = sortedFrames.first().positionMs
-        val lastObserved = sortedFrames.last().positionMs
-        val observedMs = lastObserved - firstObserved
-        if (observedMs < MIN_OBSERVED_MS) {
-            return estimateFromFirstVocal(trackUri, lines, sortedFrames, observedMs)
-        }
-
-        val binCount = ((max(lastObserved, trackDurationMs.coerceAtLeast(lastObserved)) / BIN_MS) + 2)
-            .toInt().coerceIn(2, 12_000)
-        val vocal = FloatArray(binCount)
-        val onset = FloatArray(binCount)
-        val observed = BooleanArray(binCount)
-        for (frame in sortedFrames) {
-            val bin = (frame.positionMs / BIN_MS).toInt()
-            if (bin !in 0 until binCount) continue
-            observed[bin] = true
-            vocal[bin] = max(vocal[bin], frame.vocalScore.coerceIn(0f, 1f))
-            onset[bin] = max(onset[bin], frame.onsetScore.coerceIn(0f, 1f))
-        }
-        val observedBins = observed.count { it }
-        if (observedBins < MIN_OBSERVED_MS / BIN_MS * 0.55) return null
-
-        val vocalPrefix = DoubleArray(binCount + 1)
-        val observedPrefix = IntArray(binCount + 1)
-        for (i in 0 until binCount) {
-            vocalPrefix[i + 1] = vocalPrefix[i] + if (observed[i]) vocal[i].toDouble() else 0.0
-            observedPrefix[i + 1] = observedPrefix[i] + if (observed[i]) 1 else 0
-        }
-        val totalVocal = vocalPrefix[binCount]
-        if (totalVocal < 18.0) return null
-
-        val anchorMs = lines.first().timeMs
-        val windows = lines.mapIndexed { index, line ->
-            val nextStart = lines.getOrNull(index + 1)?.timeMs
-            val estimatedEnd = line.endTimeMs ?: nextStart?.let { next ->
-                val gap = (next - line.timeMs).coerceAtLeast(500L)
-                line.timeMs + min((gap * 0.88).toLong(), 6_500L).coerceAtLeast(500L)
-            } ?: (line.timeMs + 3_500L)
-            LineWindow(line.timeMs, estimatedEnd.coerceAtLeast(line.timeMs + 400L))
-        }
-        val onsetLineStarts = lines.mapIndexedNotNull { index, line ->
-            val previousEnd = if (index == 0) 0L else windows[index - 1].endMs
-            if (index == 0 || line.timeMs - previousEnd >= 1_200L) line.timeMs else null
-        }
-
-        fun transformed(timeMs: Long, shiftMs: Long, scale: Double): Long =
-            (anchorMs + (timeMs - anchorMs) * scale + shiftMs).toLong()
-
-        fun score(shiftMs: Long, scale: Double): Candidate? {
-            var expectedObservedBins = 0
-            var expectedVocal = 0.0
-            var startsObserved = 0
-            for (window in windows) {
-                val startBin = (transformed(window.startMs, shiftMs, scale) / BIN_MS).toInt()
-                val endBin = (transformed(window.endMs, shiftMs, scale) / BIN_MS).toInt()
-                val from = startBin.coerceIn(0, binCount)
-                val to = endBin.coerceIn(from, binCount)
-                if (to > from) {
-                    val count = observedPrefix[to] - observedPrefix[from]
-                    expectedObservedBins += count
-                    expectedVocal += vocalPrefix[to] - vocalPrefix[from]
-                    if (count >= 3) startsObserved++
-                }
-            }
-            if (startsObserved < MIN_LINE_STARTS || expectedObservedBins < 60) return null
-
-            var onsetReward = 0.0
-            var onsetStartsObserved = 0
-            for (startMs in onsetLineStarts) {
-                val centreBin = (transformed(startMs, shiftMs, scale) / BIN_MS).toInt()
-                var best = 0f
-                var anyObserved = false
-                for (bin in (centreBin - 3)..(centreBin + 3)) {
-                    if (bin in 0 until binCount && observed[bin]) {
-                        anyObserved = true
-                        best = max(best, onset[bin])
-                    }
-                }
-                if (anyObserved) {
-                    onsetStartsObserved++
-                    onsetReward += best.toDouble()
-                }
-            }
-
-            val expectedMean = expectedVocal / expectedObservedBins.toDouble()
-            val gapObservedBins = (observedBins - expectedObservedBins).coerceAtLeast(1)
-            val gapMean = (totalVocal - expectedVocal).coerceAtLeast(0.0) / gapObservedBins
-            val onsetMean = if (onsetStartsObserved == 0) 0.0 else onsetReward / onsetStartsObserved
-            // Vocal windows should be active, gaps comparatively quiet,
-            // and fresh attacks should land on line starts after gaps.
-            // A tiny identity prior prevents needless movement when the
-            // supplied LRC already fits.
-            val identityPenalty = abs(shiftMs) / 400_000.0 + abs(scale - 1.0) * 0.08
-            val value = expectedMean * 1.45 - gapMean * 0.75 + onsetMean * 0.55 - identityPenalty
-            return Candidate(shiftMs, scale, value, expectedMean, gapMean, onsetMean, startsObserved)
-        }
-
-        val scales = if (observedMs >= AFFINE_MIN_OBSERVED_MS) {
-            generateSequence(0.90) { it + 0.01 }.takeWhile { it <= 1.451 }.toList()
-        } else {
-            listOf(1.0)
-        }
-        val coarse = mutableListOf<Candidate>()
-        for (scale in scales) {
-            var shift = -MAX_SHIFT_MS
-            while (shift <= MAX_SHIFT_MS) {
-                score(shift, scale)?.let(coarse::add)
-                shift += 250L
-            }
-        }
-        val coarseBest = coarse.maxByOrNull { it.score } ?: return null
-
-        val fine = mutableListOf<Candidate>()
-        val fineScales = if (scales.size == 1) {
-            listOf(1.0)
-        } else {
-            generateSequence(coarseBest.scale - 0.01) { it + 0.002 }
-                .takeWhile { it <= coarseBest.scale + 0.0101 }
-                .map { it.coerceIn(0.90, 1.45) }
-                .distinct()
-                .toList()
-        }
-        for (scale in fineScales) {
-            var shift = coarseBest.shiftMs - 250L
-            while (shift <= coarseBest.shiftMs + 250L) {
-                score(shift.coerceIn(-MAX_SHIFT_MS, MAX_SHIFT_MS), scale)?.let(fine::add)
-                shift += 50L
-            }
-        }
-        val best = fine.maxByOrNull { it.score } ?: coarseBest
-        val identity = score(0L, 1.0)
-        val runnerUp = coarse
-            .filter { abs(it.shiftMs - best.shiftMs) > 1_000L || abs(it.scale - best.scale) > 0.03 }
-            .maxByOrNull { it.score }
-        val margin = best.score - (runnerUp?.score ?: best.score)
-        val improvement = best.score - (identity?.score ?: best.score)
-        val separation = (best.expectedMean - best.gapMean).coerceIn(-1.0, 1.0)
-        val confidence = (
-            0.30 +
-                separation * 0.55 +
-                best.onsetMean * 0.25 +
-                margin.coerceIn(0.0, 0.35) * 0.75 +
-                min(observedMs / 120_000.0, 1.0) * 0.12
-            ).toFloat().coerceIn(0f, 1f)
-
-        // Do not move lyrics on a weak or ambiguous fit. An identity
-        // result is still useful: it confirms the supplied timing.
-        val isIdentity = abs(best.shiftMs) <= 150L && abs(best.scale - 1.0) <= 0.005
-        if (confidence < 0.55f) return null
-        if (!isIdentity && improvement < 0.035) return null
-        // Periodic line spacing aliases: shifting by one line period
-        // can score almost as well as the true shift, especially when
-        // listening started mid-song and only a few starts are
-        // observed. Confidence saturates on separation/onset alone,
-        // so require a real margin over the best distant candidate
-        // before moving lyrics; more listening separates the alias.
-        if (!isIdentity && runnerUp != null && margin < 0.035) return null
-        if (separation < 0.08 && best.onsetMean < 0.35) return null
-
-        return LocalLyricsCalibration(
-            trackUri = trackUri,
-            shiftMs = if (isIdentity) 0L else best.shiftMs,
-            scale = if (isIdentity) 1.0 else best.scale,
-            confidence = confidence,
-            observedMs = observedMs,
-            phase = LocalLyricsSyncPhase.CALIBRATED
-        )
-    }
-
-
-    /**
-     * Provisional first-vocal estimate for playback that really began
-     * near the intro. A sustained vocal-like attack after quieter audio
-     * is compared with the first lyric line, then checked against the
-     * next few line windows. It is intentionally low-confidence and is
-     * replaced by the full correlation once enough song has been heard;
-     * starting mid-song never uses this path.
-     */
-    private fun estimateFromFirstVocal(
-        trackUri: String,
-        lines: List<LrcLine>,
-        frames: List<PcmVocalFrame>,
-        observedMs: Long
-    ): LocalLyricsCalibration? {
         val firstLineMs = lines.first().timeMs
-        if (frames.first().positionMs > min(5_000L, firstLineMs + 2_000L)) return null
-        val onsetIndex = frames.indices.firstOrNull { index ->
-            val frame = frames[index]
-            if (frame.vocalScore < 0.62f) return@firstOrNull false
-            val sustained = frames.drop(index).takeWhile { it.positionMs <= frame.positionMs + 600L }
-                .count { it.vocalScore >= 0.55f } >= 3
-            val quietBefore = frames.take(index)
-                .filter { it.positionMs >= frame.positionMs - 2_000L }
-                .let { before ->
-                    before.isEmpty() || before.map { it.vocalScore }.average() < 0.38
-                }
-            sustained && quietBefore && (frame.onsetScore >= 0.30f || frame.positionMs <= 1_000L)
-        } ?: return null
-        val onsetMs = frames[onsetIndex].positionMs
-        if (frames.last().positionMs < onsetMs + 4_000L) return null
-        val shiftMs = onsetMs - firstLineMs
-        if (abs(shiftMs) !in 400L..MAX_SHIFT_MS) return null
+        // Playback must really have begun near the intro. Starting or
+        // seeking into the middle of the song keeps whatever shift was
+        // already locked (or none); it never locks onto a later verse.
+        if (sortedFrames.first().positionMs > min(5_000L, firstLineMs + 2_000L)) return null
 
-        fun windowMean(shift: Long): Double {
-            val scores = mutableListOf<Float>()
-            for (line in lines.take(4)) {
-                val start = line.timeMs + shift
-                val end = (line.endTimeMs ?: (line.timeMs + 4_500L)) + shift
-                frames.filter { it.positionMs in start until end }
-                    .forEach { scores += it.vocalScore }
+        // The first vocal can only land within one shift window of the
+        // first line, so later verses are not even scanned. This also
+        // keeps the scan bounded however long the song has played.
+        val scanUntilMs = firstLineMs + MAX_SHIFT_MS
+        val onsetIndex = sortedFrames.indices.firstOrNull { index ->
+            val frame = sortedFrames[index]
+            if (frame.positionMs > scanUntilMs) return@firstOrNull false
+            if (frame.vocalScore < 0.62f) return@firstOrNull false
+            var sustainedCount = 0
+            var j = index
+            while (j < sortedFrames.size &&
+                sortedFrames[j].positionMs <= frame.positionMs + 600L
+            ) {
+                if (sortedFrames[j].vocalScore >= 0.55f) sustainedCount++
+                j++
             }
-            return if (scores.isEmpty()) 0.0 else scores.average()
-        }
-        if (windowMean(shiftMs) < windowMean(0L) + 0.12) return null
+            if (sustainedCount < 3) return@firstOrNull false
+            var quietSum = 0.0
+            var quietCount = 0
+            var k = index - 1
+            while (k >= 0 && sortedFrames[k].positionMs >= frame.positionMs - 2_000L) {
+                quietSum += sortedFrames[k].vocalScore
+                quietCount++
+                k--
+            }
+            val quietBefore = quietCount == 0 || quietSum / quietCount < 0.38
+            quietBefore && (frame.onsetScore >= 0.30f || frame.positionMs <= 1_000L)
+        } ?: return null
+
+        val onsetMs = sortedFrames[onsetIndex].positionMs
+        // Hear the first line actually being sung before trusting the
+        // attack; a lone blip in the intro must not move every line.
+        if (sortedFrames.last().positionMs < onsetMs + 4_000L) return null
+        val rawShiftMs = onsetMs - firstLineMs
+        if (abs(rawShiftMs) > MAX_SHIFT_MS) return null
+        val shiftMs = if (abs(rawShiftMs) <= IDENTITY_SHIFT_MS) 0L else rawShiftMs
+
         return LocalLyricsCalibration(
             trackUri = trackUri,
             shiftMs = shiftMs,
-            scale = 1.0,
-            confidence = 0.58f,
-            observedMs = observedMs,
+            scale = durationScale(lines, trackDurationMs),
+            confidence = LOCK_CONFIDENCE,
+            observedMs = sortedFrames.last().positionMs - sortedFrames.first().positionMs,
             phase = LocalLyricsSyncPhase.CALIBRATED
         )
     }
 
-    private data class LineWindow(val startMs: Long, val endMs: Long)
-
-    private data class Candidate(
-        val shiftMs: Long,
-        val scale: Double,
-        val score: Double,
-        val expectedMean: Double,
-        val gapMean: Double,
-        val onsetMean: Double,
-        val startsObserved: Int
-    )
+    /**
+     * Proportional scale from durations only, never from matching
+     * later verses: a normal outro (up to ~40 s after the last line,
+     * or lyrics running up to 15 s past the track end) means the same
+     * version, so no scaling. Only a clearly different-length
+     * version stretches, anchored at the first line.
+     */
+    private fun durationScale(lines: List<LrcLine>, trackDurationMs: Long): Double {
+        if (trackDurationMs <= 0L || lines.size < 8) return 1.0
+        val firstStart = lines.first().timeMs
+        val gaps = lines.zipWithNext { a, b -> b.timeMs - a.timeMs }
+            .filter { it in 500L..30_000L }.sorted()
+        val medianGap = if (gaps.isEmpty()) 3_500L else gaps[gaps.size / 2]
+        val lastEnd = lines.maxOf { it.endTimeMs ?: (it.timeMs + medianGap) }
+        if (lastEnd <= firstStart + 30_000L) return 1.0
+        val outroGap = trackDurationMs - lastEnd
+        if (outroGap in -15_000L..40_000L) return 1.0
+        val targetLastEnd = trackDurationMs - 15_000L
+        if (targetLastEnd <= firstStart + 30_000L) return 1.0
+        val scale = (targetLastEnd - firstStart).toDouble() / (lastEnd - firstStart).toDouble()
+        return if (scale in 0.70..1.50) scale else 1.0
+    }
 }

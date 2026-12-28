@@ -1291,35 +1291,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun lyricsResync_singleLyricsOnLongerMusicVideo_stretchesProportionally() {
-        // Negoro Angin: 5:12 single lyrics on the 6:55 MV track. The
-        // old 1.20 scale cap returned raw timestamps, leaving the
-        // active line ~20s ahead of the vocal by the first chorus.
-        val lrc = (0..9).joinToString("\n") { i ->
-            val t = 18 + i * 30
-            "[%02d:%02d.00] Line $i".format(t / 60, t % 60)
-        }
-        val displayResync = LrcParser.parseSyncedLrc(
-            LrcParser.resyncSyncedLrcToTrackDuration(lrc, 415_000L)
-        )
-        assertTrue(displayResync[2].timeMs > 90_000L)
-
-        val fetchResync = LrcParser.parseSyncedLrc(
-            LrcParser.resyncSyncedLrcBetweenDurations(lrc, 312_000L, 415_000L)
-        )
-        // Anchored at the first line, scaled by 415/312.
-        assertEquals(18_000L, fetchResync[0].timeMs)
-        assertTrue(fetchResync[2].timeMs in 95_000L..100_000L)
-
-        // Near-identical durations are left untouched.
-        assertEquals(
-            lrc,
-            LrcParser.resyncSyncedLrcBetweenDurations(lrc, 312_000L, 318_000L)
-        )
-    }
-
-    @Test
-    fun localLyricsSyncEngine_detectsVocalShiftScaleAndRejectsAmbiguousAudio() {
+    fun localLyricsSyncEngine_locksFirstVocalOnlyAndScalesOnlyOnFarDuration() {
         fun framesFor(
             lines: List<LrcLine>,
             shiftMs: Long,
@@ -1347,6 +1319,8 @@ class ExampleUnitTest {
             val start = 10_000L + i * 8_000L
             LrcLine(timeMs = start, text = "Line $i", endTimeMs = start + 4_500L)
         }
+        // One constant shift from the first vocal; every later line
+        // keeps the LRC's own timing plus that same difference.
         val shifted = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
             lines = shiftLines,
@@ -1356,19 +1330,55 @@ class ExampleUnitTest {
         assertTrue(shifted != null)
         assertTrue(shifted!!.shiftMs in 5_500L..6_500L)
         assertEquals(1.0, shifted.scale, 0.01)
+        assertTrue(shifted.confidence < 0.72f)
 
+        // Similar repeated verses are never re-matched: even when
+        // only the first line is ever heard sung and the rest of the
+        // song is instrumental, the lock still comes from that first
+        // vocal alone. A whole-song correlation rejected this, and
+        // with periodic similar verses it could alias onto the wrong
+        // verse instead.
+        val firstOnlyFrames = framesFor(
+            shiftLines.take(1), shiftMs = 6_000L, scale = 1.0, endMs = 130_000L
+        )
+        val firstOnly = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = shiftLines,
+            frames = firstOnlyFrames,
+            trackDurationMs = 140_000L
+        )
+        assertTrue(firstOnly != null)
+        assertTrue(firstOnly!!.shiftMs in 5_500L..6_500L)
+        assertEquals(1.0, firstOnly.scale, 0.01)
+
+        // A stretched vocal pattern alone never creates a scale:
+        // when the track duration is not far from the lyric body,
+        // later verses are not matched to infer one.
         val scaleLines = (0 until 16).map { i ->
             val start = 10_000L + i * 10_000L
             LrcLine(timeMs = start, text = "Scale $i", endTimeMs = start + 5_000L)
         }
+        val stretchedButSameDuration = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = scaleLines,
+            frames = framesFor(scaleLines, shiftMs = 2_000L, scale = 1.30, endMs = 230_000L),
+            trackDurationMs = 180_000L
+        )
+        assertTrue(stretchedButSameDuration != null)
+        assertTrue(stretchedButSameDuration!!.shiftMs in 1_500L..2_500L)
+        assertEquals(1.0, stretchedButSameDuration.scale, 0.01)
+
+        // Proportional scale only when the version duration is far
+        // from the lyric body (single lyrics on a longer video):
+        // last line ends 165s, track 226.5s, scale from durations.
         val scaled = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
             lines = scaleLines,
             frames = framesFor(scaleLines, shiftMs = 2_000L, scale = 1.30, endMs = 230_000L),
-            trackDurationMs = 240_000L
+            trackDurationMs = 226_500L
         )
         assertTrue(scaled != null)
-        assertTrue(scaled!!.shiftMs in 1_000L..3_000L)
+        assertTrue(scaled!!.shiftMs in 1_500L..2_500L)
         assertEquals(1.30, scaled.scale, 0.03)
 
         val identity = LocalLyricsSyncEngine.estimate(
@@ -1381,6 +1391,8 @@ class ExampleUnitTest {
         assertEquals(0L, identity!!.shiftMs)
         assertEquals(1.0, identity.scale, 0.01)
 
+        // The lock is available early, as soon as the first line has
+        // been heard being sung.
         val early = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
             lines = shiftLines,
@@ -1391,10 +1403,8 @@ class ExampleUnitTest {
         assertTrue(early!!.shiftMs in 5_500L..6_500L)
         assertTrue(early.confidence < 0.72f)
 
-        // The provisional rescue must not loosen the other guards:
-        // constant ambiguous audio early on stays uncalibrated, and
-        // starting mid-song never uses the first-vocal path (the
-        // periodic alias a full fit finds there is also rejected).
+        // Guards stay: constant ambiguous audio never locks, and
+        // starting mid-song never locks onto a later similar verse.
         assertNull(
             LocalLyricsSyncEngine.estimate(
                 trackUri = "track",
@@ -1414,7 +1424,6 @@ class ExampleUnitTest {
                 trackDurationMs = 140_000L
             )
         )
-
         val ambiguousFrames = (0L..130_000L step 100L).map { position ->
             PcmVocalFrame("track", position, vocalScore = 0.55f, onsetScore = 0f, energy = 0.2f)
         }

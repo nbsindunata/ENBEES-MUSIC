@@ -218,12 +218,13 @@ fun PlayerScreen(
     // seeks (>2s either way) and pause still snap immediately.
     var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(livePositionMs) }
     LaunchedEffect(livePositionMs, track.uriString) {
-        // Samples are already slightly stale when they arrive, so aim
-        // a touch past the sampled value instead of converging late.
-        val errorMs = livePositionMs + 60L - smoothPositionMs
+        // No position bias: lyric timing is adjusted only by the
+        // local first-vocal lock and the manual offset, never by
+        // aiming the clock past the sampled position.
+        val errorMs = livePositionMs - smoothPositionMs
         smoothPositionMs = when {
             !playbackState.isPlaying -> livePositionMs
-            errorMs > 2_060L || errorMs < -1_940L -> livePositionMs
+            errorMs > 2_000L || errorMs < -2_000L -> livePositionMs
             errorMs in -30L..30L -> smoothPositionMs
             else -> smoothPositionMs + (errorMs / 4L).coerceIn(-50L, 50L)
         }
@@ -264,17 +265,14 @@ fun PlayerScreen(
     val calibrationForTrack = localLyricsCalibration?.takeIf { it.trackUri == track.uriString }
     val parsedSynced = remember(
         activeLyrics?.syncedLyrics,
-        activeLyrics?.source,
-        track.durationMs,
         calibrationForTrack?.shiftMs,
         calibrationForTrack?.manualOffsetMs,
         calibrationForTrack?.scale
     ) {
-        val baseLines = LrcParser.displayBaseLines(
-            rawLrc = activeLyrics?.syncedLyrics.orEmpty(),
-            source = activeLyrics?.source.orEmpty(),
-            trackDurationMs = track.durationMs
-        )
+        // Raw LRC timing only: no display-time resync pre-stretches
+        // the lines. The local first-vocal lock (plus the manual
+        // offset) is the only timing adjustment.
+        val baseLines = LrcParser.parseSyncedLrc(activeLyrics?.syncedLyrics.orEmpty())
         LocalLyricsSyncEngine.transformLines(baseLines, calibrationForTrack)
     }
     val audioSpecLine = remember(track.uriString, track.formatLabel, track.sampleRateHz, track.bitrateKbps, track.bitDepth, track.isLossless) {

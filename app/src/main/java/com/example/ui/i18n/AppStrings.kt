@@ -268,8 +268,8 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var aiOptimizationDoneBanner: String = "AI power & data profile applied"
     // Automatic local lyric sync (PCM tap) plus manual offset
     var localLyricsSyncTitle: String = "Automatic Local Sync"
-    var localLyricsSyncListening: String = "Listening to the vocal locally and aligning the lyrics automatically."
-    var localLyricsSyncCalibrated: String = "Lyrics aligned locally from the vocal. Manual offset still applies on top."
+    var localLyricsSyncListening: String = "Listening for the first vocal locally to align the lyrics."
+    var localLyricsSyncCalibrated: String = "Lyrics aligned locally from the first vocal. Manual offset still applies on top."
     var localLyricsSyncUnavailable: String = "Local sync is unavailable while Power & Data Saver is on or the audio path bypasses the PCM tap."
     var manualLyricsOffsetTitle: String = "Manual Offset"
     var manualLyricsOffsetEarlier: String = "0.5s earlier"

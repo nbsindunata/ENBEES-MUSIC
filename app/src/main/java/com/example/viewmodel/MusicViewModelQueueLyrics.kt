@@ -1214,11 +1214,12 @@ internal fun MusicViewModel.dismissLyricsStatusImpl() {
 /**
  * Automatic local lyric sync, with the user's manual offset layered on
  * top and no cloud resync: while synced lyrics are playing, the PCM tap
- * publishes vocal
- * feature frames and [LocalLyricsSyncEngine] correlates them with the
- * expected line pattern. The stored LRC is never rewritten; the result
- * is a display transform, saved per track and lyric text only when the
- * fit is confident enough to reuse on the next play.
+ * publishes vocal feature frames and [LocalLyricsSyncEngine] locks
+ * onto the first vocal attack only, then shifts every timestamp by
+ * that one difference. Later verses are never re-matched, so a
+ * repeated or similar verse cannot pull the lyrics onto the wrong
+ * line. The stored LRC is never rewritten; the result is a display
+ * transform, re-derived from the intro on each play.
  */
 internal fun MusicViewModel.observeLocalLyricsSync() {
     PcmTapBus.vocalFrameListener = { frame -> onLocalLyricsVocalFrame(frame) }
@@ -1261,11 +1262,10 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
                 localLyricsSyncSessionKey = sessionKey
                 localLyricsSyncTrackUri = track.uriString
                 localLyricsSyncDurationMs = durationMs
-                localLyricsSyncLines = LrcParser.displayBaseLines(
-                    rawLrc = lyrics.syncedLyrics,
-                    source = lyrics.source,
-                    trackDurationMs = durationMs
-                )
+                // Raw LRC timing: the engine locks the first vocal
+                // against the supplied timestamps themselves, with
+                // no resync pre-stretching them first.
+                localLyricsSyncLines = LrcParser.parseSyncedLrc(lyrics.syncedLyrics)
                 synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.clear() }
                 localLyricsLastFramePositionMs = -1L
                 localLyricsLastEstimateAtMs = 0L
@@ -1396,14 +1396,18 @@ private fun MusicViewModel.loadLocalLyricsCalibration(
 ): LocalLyricsCalibration {
     val prefs = localLyricsSyncPrefs()
     val key = sessionKey.hashCode().toString()
-    val hasFit = prefs.contains("${key}_shift")
+    // Fit keys are versioned: a shift saved by the old whole-song
+    // correlation must not be reused now that sync locks the first
+    // vocal only. The manual offset key is not versioned, so the
+    // user's own offset survives the change.
+    val hasFit = prefs.contains("${key}_v2_shift")
     return LocalLyricsCalibration(
         trackUri = trackUri,
-        shiftMs = prefs.getLong("${key}_shift", 0L),
+        shiftMs = prefs.getLong("${key}_v2_shift", 0L),
         manualOffsetMs = prefs.getLong("${key}_manual", 0L),
-        scale = prefs.getFloat("${key}_scale", 1f).toDouble(),
-        confidence = prefs.getFloat("${key}_confidence", 0f),
-        observedMs = prefs.getLong("${key}_observed", 0L),
+        scale = prefs.getFloat("${key}_v2_scale", 1f).toDouble(),
+        confidence = prefs.getFloat("${key}_v2_confidence", 0f),
+        observedMs = prefs.getLong("${key}_v2_observed", 0L),
         phase = if (hasFit) LocalLyricsSyncPhase.CALIBRATED else idlePhase
     )
 }
@@ -1435,10 +1439,10 @@ private fun MusicViewModel.saveLocalLyricsCalibration(
 ) {
     val key = sessionKey.hashCode().toString()
     localLyricsSyncPrefs().edit()
-        .putLong("${key}_shift", calibration.shiftMs)
-        .putFloat("${key}_scale", calibration.scale.toFloat())
-        .putFloat("${key}_confidence", calibration.confidence)
-        .putLong("${key}_observed", calibration.observedMs)
+        .putLong("${key}_v2_shift", calibration.shiftMs)
+        .putFloat("${key}_v2_scale", calibration.scale.toFloat())
+        .putFloat("${key}_v2_confidence", calibration.confidence)
+        .putLong("${key}_v2_observed", calibration.observedMs)
         .apply()
 }
 
