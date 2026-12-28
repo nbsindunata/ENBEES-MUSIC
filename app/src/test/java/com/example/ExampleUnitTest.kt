@@ -1391,6 +1391,30 @@ class ExampleUnitTest {
         assertTrue(early!!.shiftMs in 5_500L..6_500L)
         assertTrue(early.confidence < 0.72f)
 
+        // The provisional rescue must not loosen the other guards:
+        // constant ambiguous audio early on stays uncalibrated, and
+        // starting mid-song never uses the first-vocal path (the
+        // periodic alias a full fit finds there is also rejected).
+        assertNull(
+            LocalLyricsSyncEngine.estimate(
+                trackUri = "track",
+                lines = shiftLines,
+                frames = (0L..24_000L step 100L).map { position ->
+                    PcmVocalFrame("track", position, vocalScore = 0.55f, onsetScore = 0f, energy = 0.2f)
+                },
+                trackDurationMs = 140_000L
+            )
+        )
+        assertNull(
+            LocalLyricsSyncEngine.estimate(
+                trackUri = "track",
+                lines = shiftLines,
+                frames = framesFor(shiftLines, shiftMs = 6_000L, scale = 1.0, endMs = 36_000L)
+                    .filter { it.positionMs >= 12_000L },
+                trackDurationMs = 140_000L
+            )
+        )
+
         val ambiguousFrames = (0L..130_000L step 100L).map { position ->
             PcmVocalFrame("track", position, vocalScore = 0.55f, onsetScore = 0f, energy = 0.2f)
         }

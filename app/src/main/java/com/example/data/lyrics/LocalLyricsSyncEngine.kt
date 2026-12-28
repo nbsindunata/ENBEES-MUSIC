@@ -55,6 +55,12 @@ object LocalLyricsSyncEngine {
     private const val BIN_MS = 100L
     private const val MAX_SHIFT_MS = 20_000L
     private const val MIN_OBSERVED_MS = 18_000L
+    // The first-vocal estimate may still rescue an early full
+    // correlation that cannot pass yet (see estimate below), but only
+    // while playback is still near the start of the song. After this
+    // much listening, a rejected full fit stays rejected instead of
+    // falling back to the weaker provisional signal.
+    private const val PROVISIONAL_MAX_OBSERVED_MS = 60_000L
     private const val MIN_LINE_STARTS = 4
     private const val AFFINE_MIN_OBSERVED_MS = 75_000L
 
@@ -83,6 +89,35 @@ object LocalLyricsSyncEngine {
     }
 
     fun estimate(
+        trackUri: String,
+        lines: List<LrcLine>,
+        frames: List<PcmVocalFrame>,
+        trackDurationMs: Long
+    ): LocalLyricsCalibration? {
+        val result = estimateInternal(trackUri, lines, frames, trackDurationMs)
+        if (result != null) return result
+        // Early-playback gap: crossing MIN_OBSERVED_MS switches from
+        // the provisional first-vocal path to the full correlation,
+        // but the full fit also needs MIN_LINE_STARTS observed line
+        // starts. With lines ~8 s apart, 24 s of listening contains
+        // only two sung starts, so every candidate is rejected and
+        // the provisional estimate that would have succeeded a few
+        // seconds earlier is never tried. While still early, fall
+        // back to it; it keeps its own guards (playback must have
+        // begun near the intro, sustained attack after quieter audio,
+        // shifted windows must beat the unshifted ones) and its low
+        // confidence, so it is never persisted.
+        if (lines.size < MIN_LINE_STARTS) return null
+        val sortedFrames = frames
+            .filter { it.trackUri == trackUri && it.positionMs >= 0L }
+            .sortedBy { it.positionMs }
+        if (sortedFrames.size < 40) return null
+        val observedMs = sortedFrames.last().positionMs - sortedFrames.first().positionMs
+        if (observedMs !in MIN_OBSERVED_MS..PROVISIONAL_MAX_OBSERVED_MS) return null
+        return estimateFromFirstVocal(trackUri, lines, sortedFrames, observedMs)
+    }
+
+    private fun estimateInternal(
         trackUri: String,
         lines: List<LrcLine>,
         frames: List<PcmVocalFrame>,
@@ -243,6 +278,13 @@ object LocalLyricsSyncEngine {
         val isIdentity = abs(best.shiftMs) <= 150L && abs(best.scale - 1.0) <= 0.005
         if (confidence < 0.55f) return null
         if (!isIdentity && improvement < 0.035) return null
+        // Periodic line spacing aliases: shifting by one line period
+        // can score almost as well as the true shift, especially when
+        // listening started mid-song and only a few starts are
+        // observed. Confidence saturates on separation/onset alone,
+        // so require a real margin over the best distant candidate
+        // before moving lyrics; more listening separates the alias.
+        if (!isIdentity && runnerUp != null && margin < 0.035) return null
         if (separation < 0.08 && best.onsetMean < 0.35) return null
 
         return LocalLyricsCalibration(
