@@ -9,7 +9,12 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -72,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -915,6 +921,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var autoEqSearchJob: Job? = null
 
+    /**
+     * Clears AutoEq results and cancels a search still running, used when
+     * the search text is edited or deleted so stale rows cannot linger or
+     * arrive late under the new text.
+     */
+    fun clearAutoEqResults() {
+        autoEqSearchJob?.cancel()
+        autoEqSearchJob = null
+        _autoEqResults.value = emptyList()
+        _autoEqSearching.value = false
+    }
+
     /** Searches the AutoEq model index (fetched once, then cached). */
     fun searchAutoEqModels(query: String) {
         autoEqSearchJob?.cancel()
@@ -931,6 +949,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     query
                 )
             }.getOrDefault(emptyList())
+            // The blocking search above cannot be interrupted, so a job
+            // cancelled by editing/deleting the text (or a newer search)
+            // must not publish its now-stale results when it returns.
+            ensureActive()
             _autoEqResults.value = results
             _autoEqSearching.value = false
         }
@@ -949,8 +971,140 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     "Profil koreksi ${model.name} gagal diambil, coba lagi"
             } else {
                 equalizerManager.applyHeadphoneCorrection(model.name, gains, model.path)
-                _autoEqResults.value = emptyList()
+                // Keep the result list on screen after choosing a model so
+                // the card does not collapse and another model can be
+                // picked without searching again. Editing or deleting the
+                // search text is what clears it.
                 _statusBanner.value = "Koreksi headphone aktif: ${model.name}"
+            }
+        }
+    }
+
+    // Auto-detected headphone/TWS and the AutoEq profile offered for it.
+    // The user only chooses "pakai" or "tidak"; nothing is applied
+    // without that choice, and a declined offer is remembered.
+    private val _headphoneSuggestion =
+        MutableStateFlow<com.example.player.AutoEqSuggestion?>(null)
+    val headphoneSuggestion: StateFlow<com.example.player.AutoEqSuggestion?> =
+        _headphoneSuggestion.asStateFlow()
+
+    private val _detectedHeadphoneLabel = MutableStateFlow("")
+    val detectedHeadphoneLabel: StateFlow<String> =
+        _detectedHeadphoneLabel.asStateFlow()
+
+    private var headphoneDetectJob: Job? = null
+
+    private val headphoneDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshHeadphoneDetection()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshHeadphoneDetection()
+        }
+    }
+
+    private var headphoneCallbackRegistered = false
+
+    private fun registerHeadphoneDetection() {
+        if (headphoneCallbackRegistered) return
+        headphoneCallbackRegistered = true
+        runCatching {
+            (getApplication<Application>()
+                .getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.registerAudioDeviceCallback(
+                    headphoneDeviceCallback,
+                    Handler(Looper.getMainLooper())
+                )
+        }
+    }
+
+    /**
+     * Detects the connected headphone/TWS and looks up its AutoEq
+     * profile: exact model when the database has it, nearest same-brand
+     * profile otherwise. No offer is made when that profile is already
+     * active, when a different profile is already active and this is
+     * only a nearest guess, or when the user already declined it.
+     */
+    fun refreshHeadphoneDetection() {
+        // Registered lazily here, not in init: the callback property is
+        // declared below the init block and is not initialized yet then.
+        registerHeadphoneDetection()
+        headphoneDetectJob?.cancel()
+        headphoneDetectJob = viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val detected = com.example.player.HeadphoneDetector.detect(app)
+            if (detected == null) {
+                _detectedHeadphoneLabel.value = ""
+                _headphoneSuggestion.value = null
+                return@launch
+            }
+            _detectedHeadphoneLabel.value = if (detected.hasUsableName) {
+                "${detected.name} (${detected.kindLabel})"
+            } else {
+                "Headphone ${detected.kindLabel}"
+            }
+            if (!detected.hasUsableName) {
+                _headphoneSuggestion.value = null
+                return@launch
+            }
+            val suggestion = runCatching {
+                com.example.player.AutoEqMatcher.suggestForDevice(
+                    app.cacheDir,
+                    detected.name,
+                    detected.kindLabel
+                )
+            }.getOrNull()
+            ensureActive()
+            if (suggestion == null) {
+                _headphoneSuggestion.value = null
+                return@launch
+            }
+            val eq = equalizerManager.state.value
+            val alreadyActive = eq.headphoneCorrectionEnabled &&
+                eq.headphoneModel.equals(suggestion.model.name, ignoreCase = true)
+            val otherProfileActive = eq.headphoneCorrectionEnabled &&
+                eq.headphoneModel.isNotBlank() && !alreadyActive
+            val dismissedFor = runCatching {
+                preferencesRepository.preferencesFlow.first()
+                    .headphoneSuggestionDismissedFor
+            }.getOrDefault("")
+            ensureActive()
+            _headphoneSuggestion.value = when {
+                alreadyActive -> null
+                otherProfileActive && !suggestion.exactMatch -> null
+                headphoneSuggestionKey(suggestion) in
+                    dismissedFor.split('\n') -> null
+                else -> suggestion
+            }
+        }
+    }
+
+    private fun headphoneSuggestionKey(
+        suggestion: com.example.player.AutoEqSuggestion
+    ): String = suggestion.deviceName.lowercase() + "|" + suggestion.model.path
+
+    /** User chose "pakai" on the detected-device offer. */
+    fun applyHeadphoneSuggestion() {
+        val suggestion = _headphoneSuggestion.value ?: return
+        _headphoneSuggestion.value = null
+        applyAutoEqModel(suggestion.model)
+    }
+
+    /** User chose "tidak"; remember it so the offer does not nag. */
+    fun dismissHeadphoneSuggestion() {
+        val suggestion = _headphoneSuggestion.value ?: return
+        _headphoneSuggestion.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val existing = preferencesRepository.preferencesFlow.first()
+                    .headphoneSuggestionDismissedFor
+                val key = headphoneSuggestionKey(suggestion)
+                if (key !in existing.split('\n')) {
+                    preferencesRepository.setHeadphoneSuggestionDismissedFor(
+                        if (existing.isBlank()) key else existing + "\n" + key
+                    )
+                }
             }
         }
     }
@@ -4111,6 +4265,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        headphoneDetectJob?.cancel()
+        runCatching {
+            (getApplication<Application>()
+                .getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.unregisterAudioDeviceCallback(headphoneDeviceCallback)
+        }
         rapidSkipJob?.cancel()
         translateLyricsJob?.cancel()
         audioOutputHelper.stopMonitoring()

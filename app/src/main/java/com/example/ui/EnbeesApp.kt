@@ -247,6 +247,8 @@ fun EnbeesApp(
             val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
             val autoEqResults by viewModel.autoEqResults.collectAsStateWithLifecycle()
             val autoEqSearching by viewModel.autoEqSearching.collectAsStateWithLifecycle()
+            val headphoneSuggestion by viewModel.headphoneSuggestion.collectAsStateWithLifecycle()
+            val detectedHeadphoneLabel by viewModel.detectedHeadphoneLabel.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
             val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
@@ -778,9 +780,18 @@ fun EnbeesApp(
                                         autoEqResults = autoEqResults,
                                         autoEqSearching = autoEqSearching,
                                         onSearchAutoEq = viewModel::searchAutoEqModels,
+                                        onClearAutoEqResults = viewModel::clearAutoEqResults,
                                         onApplyAutoEq = viewModel::applyAutoEqModel,
                                         onToggleHeadphoneCorrection =
                                             viewModel::setHeadphoneCorrectionEnabled,
+                                        headphoneSuggestion = headphoneSuggestion,
+                                        detectedHeadphoneLabel = detectedHeadphoneLabel,
+                                        onDetectHeadphone =
+                                            viewModel::refreshHeadphoneDetection,
+                                        onApplyHeadphoneSuggestion =
+                                            viewModel::applyHeadphoneSuggestion,
+                                        onDismissHeadphoneSuggestion =
+                                            viewModel::dismissHeadphoneSuggestion,
                                         onToggleCrossfeed = viewModel::setCrossfeedEnabled,
                                         onSetCrossfeedStrength = viewModel::setCrossfeedStrength
                                     )

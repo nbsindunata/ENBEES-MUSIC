@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +28,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -50,13 +55,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,11 +75,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.data.local.EqPresetEntity
 import com.example.player.AutoEqModel
+import com.example.player.AutoEqSuggestion
 import com.example.player.SpatialAudioMode
 import com.example.player.SurroundMode
+import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.EnbeesSurfaceCard
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
@@ -96,8 +108,14 @@ fun EqualizerScreen(
     autoEqResults: List<AutoEqModel> = emptyList(),
     autoEqSearching: Boolean = false,
     onSearchAutoEq: (String) -> Unit = {},
+    onClearAutoEqResults: () -> Unit = {},
     onApplyAutoEq: (AutoEqModel) -> Unit = {},
     onToggleHeadphoneCorrection: (Boolean) -> Unit = {},
+    headphoneSuggestion: AutoEqSuggestion? = null,
+    detectedHeadphoneLabel: String = "",
+    onDetectHeadphone: () -> Unit = {},
+    onApplyHeadphoneSuggestion: () -> Unit = {},
+    onDismissHeadphoneSuggestion: () -> Unit = {},
     onToggleCrossfeed: (Boolean) -> Unit = {},
     onSetCrossfeedStrength: (Float) -> Unit = {}
 ) {
@@ -105,7 +123,24 @@ fun EqualizerScreen(
     val strings = LocalAppStrings.current
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetsExpanded by remember { mutableStateOf(true) }
-    var headphoneQuery by remember { mutableStateOf("") }
+    var headphoneQuery by rememberSaveable { mutableStateOf("") }
+    // Query the visible AutoEq results belong to. Editing the text away
+    // from it (including deleting it) hides and clears those results, so
+    // stale rows never linger under a different or empty search box.
+    var headphoneSearchedQuery by rememberSaveable { mutableStateOf("") }
+    // The search slot stays hidden behind a magnifier button until tapped,
+    // keeping the card icon-first; tapping it reveals the writable field.
+    var headphoneSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val headphoneSearchFocus = remember { FocusRequester() }
+    LaunchedEffect(headphoneSearchExpanded) {
+        if (headphoneSearchExpanded) {
+            runCatching { headphoneSearchFocus.requestFocus() }
+        }
+    }
+
+    // Re-detect the connected headphone/TWS whenever this screen opens,
+    // so plugging one in and coming here offers its profile right away.
+    LaunchedEffect(Unit) { onDetectHeadphone() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -254,8 +289,19 @@ fun EqualizerScreen(
 
         // Headphone correction (AutoEq) + crossfeed controls, above presets.
         item {
+            val trimmedHeadphoneQuery = headphoneQuery.trim()
+            val isCurrentHeadphoneSearch = headphoneSearchExpanded &&
+                headphoneSearchedQuery.isNotEmpty() &&
+                trimmedHeadphoneQuery == headphoneSearchedQuery
+            val visibleAutoEqResults =
+                if (isCurrentHeadphoneSearch) autoEqResults else emptyList()
             EnbeesSurfaceCard(contentPadding = 16.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Animate the card height when results arrive or are
+                // cleared instead of snapping the whole page in one frame.
+                Column(
+                    modifier = Modifier.animateContentSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -294,6 +340,116 @@ fun EqualizerScreen(
                             modifier = Modifier.testTag("headphone_correction_switch")
                         )
                     }
+                    // Detected device offer: the app finds the profile,
+                    // the user only chooses pakai or tidak. A nearest
+                    // profile is labelled an estimate, never exact.
+                    val suggestion = headphoneSuggestion
+                    if (suggestion != null && !eqState.bitPerfectMode) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.5.dp, accents.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("headphone_suggestion_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Terdeteksi: ${suggestion.deviceName} " +
+                                        "(${suggestion.deviceKindLabel})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (suggestion.exactMatch) {
+                                        "Profil AutoEq cocok: " +
+                                            suggestion.model.name
+                                    } else {
+                                        "Model ini tidak ada di database " +
+                                            "AutoEq. Terdekat: " +
+                                            "${suggestion.model.name} " +
+                                            "(perkiraan, bukan koreksi " +
+                                            "persis model kamu)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                                Row(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = onApplyHeadphoneSuggestion,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = accents.goldAccent
+                                        ),
+                                        modifier = Modifier.testTag(
+                                            "headphone_suggestion_apply"
+                                        )
+                                    ) {
+                                        Text(
+                                            "Pakai",
+                                            color = MaterialTheme.colorScheme
+                                                .onPrimary
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onDismissHeadphoneSuggestion,
+                                        modifier = Modifier.testTag(
+                                            "headphone_suggestion_dismiss"
+                                        )
+                                    ) {
+                                        Text("Tidak")
+                                    }
+                                }
+                            }
+                        }
+                    } else if (detectedHeadphoneLabel.isNotBlank() &&
+                        !eqState.bitPerfectMode
+                    ) {
+                        Text(
+                            text = "Terdeteksi: $detectedHeadphoneLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("headphone_detected_label")
+                        )
+                    }
+                    if (!headphoneSearchExpanded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            IconButton(
+                                onClick = { headphoneSearchExpanded = true },
+                                enabled = !eqState.bitPerfectMode,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .surfaceContainerLow
+                                    )
+                                    .testTag("headphone_search_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = EnbeesIcons.SearchLens,
+                                    contentDescription =
+                                        "Cari model headphone / TWS",
+                                    tint = if (eqState.bitPerfectMode) {
+                                        MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                            .copy(alpha = 0.38f)
+                                    } else {
+                                        accents.goldAccent
+                                    }
+                                )
+                            }
+                        }
+                    } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -301,40 +457,111 @@ fun EqualizerScreen(
                     ) {
                         OutlinedTextField(
                             value = headphoneQuery,
-                            onValueChange = { headphoneQuery = it },
+                            onValueChange = { newQuery ->
+                                headphoneQuery = newQuery
+                                // Results belong to the searched text only.
+                                // Changing or deleting that text clears them
+                                // (and cancels any search still running), so
+                                // they cannot stay on screen or reappear.
+                                if (newQuery.trim() != headphoneSearchedQuery &&
+                                    (headphoneSearchedQuery.isNotEmpty() ||
+                                        autoEqResults.isNotEmpty() || autoEqSearching)
+                                ) {
+                                    headphoneSearchedQuery = ""
+                                    onClearAutoEqResults()
+                                }
+                            },
                             label = { Text("Model headphone / TWS") },
                             singleLine = true,
                             enabled = !eqState.bitPerfectMode,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        // Closing the slot also clears the
+                                        // text and its results, so nothing
+                                        // stale is left behind hidden.
+                                        headphoneSearchExpanded = false
+                                        headphoneQuery = ""
+                                        headphoneSearchedQuery = ""
+                                        onClearAutoEqResults()
+                                    },
+                                    modifier = Modifier.testTag(
+                                        "headphone_search_close"
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription =
+                                            "Tutup pencarian model"
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Search
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (!autoEqSearching &&
+                                        trimmedHeadphoneQuery.length >= 2 &&
+                                        !eqState.bitPerfectMode
+                                    ) {
+                                        headphoneSearchedQuery =
+                                            trimmedHeadphoneQuery
+                                        onSearchAutoEq(trimmedHeadphoneQuery)
+                                    }
+                                }
+                            ),
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(headphoneSearchFocus)
                                 .testTag("headphone_search_field")
                         )
                         Button(
-                            onClick = { onSearchAutoEq(headphoneQuery) },
-                            enabled = headphoneQuery.trim().length >= 2 &&
-                                !autoEqSearching && !eqState.bitPerfectMode,
+                            onClick = {
+                                // Keep the button label, width and colour
+                                // identical while searching; swapping them
+                                // for a wider disabled state flickered the
+                                // whole row. Progress shows in the status
+                                // line below instead, extra taps are ignored.
+                                if (!autoEqSearching) {
+                                    headphoneSearchedQuery = trimmedHeadphoneQuery
+                                    onSearchAutoEq(trimmedHeadphoneQuery)
+                                }
+                            },
+                            enabled = trimmedHeadphoneQuery.length >= 2 &&
+                                !eqState.bitPerfectMode,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accents.goldAccent
                             ),
-                            modifier = Modifier.testTag("headphone_search_button")
+                            modifier = Modifier
+                                .width(88.dp)
+                                .testTag("headphone_search_button")
                         ) {
                             Text(
-                                if (autoEqSearching) "Mencari…" else "Cari",
+                                "Cari",
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }
-                    if (!autoEqSearching && autoEqResults.isEmpty() &&
-                        headphoneQuery.trim().length >= 2
-                    ) {
+                    }
+                    // One stable status line for the current search only.
+                    // It never appears before searching or after the text is
+                    // edited, and searching/empty share a minimum height so
+                    // the card does not shrink and grow between the two.
+                    if (isCurrentHeadphoneSearch && visibleAutoEqResults.isEmpty()) {
                         Text(
-                            text = "Belum ada hasil, ketuk Cari. Model yang tidak " +
-                                "ada di database AutoEq tidak akan muncul.",
+                            text = if (autoEqSearching) {
+                                "Mencari model…"
+                            } else {
+                                "Tidak ada hasil. Model yang tidak ada di " +
+                                    "database AutoEq tidak akan muncul."
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.heightIn(min = 32.dp)
                         )
                     }
-                    autoEqResults.forEach { model ->
+                    visibleAutoEqResults.forEach { model ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

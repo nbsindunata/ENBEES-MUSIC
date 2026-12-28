@@ -66,6 +66,7 @@ data class UserAudioPreferences(
     val headphoneCorrectionEnabled: Boolean = false,
     val headphoneGainsCsv: String = "",
     val headphoneSourcePath: String = "",
+    val headphoneSuggestionDismissedFor: String = "",
     // Music Taste & Dislikes
     val hasCompletedTasteOnboarding: Boolean = false,
     val favoriteGenresCsv: String = "",
@@ -130,6 +131,8 @@ class PreferencesRepository(private val context: Context) {
         val HEADPHONE_CORRECTION_ENABLED = booleanPreferencesKey("headphone_correction_enabled")
         val HEADPHONE_GAINS_CSV = stringPreferencesKey("headphone_gains_csv")
         val HEADPHONE_SOURCE_PATH = stringPreferencesKey("headphone_source_path")
+        val HEADPHONE_SUGGESTION_DISMISSED_FOR =
+            stringPreferencesKey("headphone_suggestion_dismissed_for")
         val HAS_COMPLETED_TASTE_ONBOARDING = booleanPreferencesKey("has_completed_taste_onboarding")
         val FAVORITE_GENRES_CSV = stringPreferencesKey("favorite_genres_csv")
         val FAVORITE_ARTISTS_CSV = stringPreferencesKey("favorite_artists_csv")
@@ -315,6 +318,8 @@ class PreferencesRepository(private val context: Context) {
                 headphoneCorrectionEnabled = prefs[Keys.HEADPHONE_CORRECTION_ENABLED] ?: false,
                 headphoneGainsCsv = prefs[Keys.HEADPHONE_GAINS_CSV] ?: "",
                 headphoneSourcePath = prefs[Keys.HEADPHONE_SOURCE_PATH] ?: "",
+                headphoneSuggestionDismissedFor =
+                    prefs[Keys.HEADPHONE_SUGGESTION_DISMISSED_FOR] ?: "",
                 hasCompletedTasteOnboarding = prefs[Keys.HAS_COMPLETED_TASTE_ONBOARDING] ?: false,
                 favoriteGenresCsv = prefs[Keys.FAVORITE_GENRES_CSV] ?: "",
                 favoriteArtistsCsv = prefs[Keys.FAVORITE_ARTISTS_CSV] ?: "",
@@ -445,6 +450,12 @@ class PreferencesRepository(private val context: Context) {
         context.enbeesDataStore.edit {
             it[Keys.CROSSFEED_ENABLED] = enabled
             it[Keys.CROSSFEED_STRENGTH] = strength
+        }
+    }
+
+    suspend fun setHeadphoneSuggestionDismissedFor(key: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.HEADPHONE_SUGGESTION_DISMISSED_FOR] = key
         }
     }
 
