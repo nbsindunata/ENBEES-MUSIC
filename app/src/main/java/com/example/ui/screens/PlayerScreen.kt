@@ -77,7 +77,8 @@ import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LrcParser
-import com.example.data.lyrics.LyricsSyncHint
+import com.example.data.lyrics.LocalLyricsCalibration
+import com.example.data.lyrics.LocalLyricsSyncEngine
 import com.example.player.AudioOutputState
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.displayArtist
@@ -126,9 +127,8 @@ fun PlayerScreen(
     downloadProgress: Int? = null,
     isDownloaded: Boolean = false,
     onDownloadTrack: ((TrackEntity) -> Unit)? = null,
-    isAiSyncingLyrics: Boolean = false,
-    onAiResyncLyrics: (TrackEntity, LyricsSyncHint) -> Unit = { _, _ -> },
-    onShiftLyricsTiming: (TrackEntity, Long) -> Unit = { _, _ -> },
+    localLyricsCalibration: LocalLyricsCalibration? = null,
+    onShiftManualLyricsOffset: (Long) -> Unit = {},
     onSuggestLyricsQuery: (TrackEntity) -> String = { it.title },
     onSelectQueueIndex: (Int) -> Unit = {},
     onAcceptSmartRecommendation: (TrackEntity) -> Unit = {},
@@ -256,51 +256,26 @@ fun PlayerScreen(
     // previous track's entity for a beat; never show it against the
     // new song.
     val activeLyrics = lyrics?.takeIf { it.trackUri == track.uriString }
-    // Bluetooth output latency: the position clock tracks decoded
-    // audio, but a TWS like the soundcore A20i plays it roughly
-    // 150-300ms later (A2DP AAC/SBC), so unshifted lyrics visibly run
-    // ahead of the vocal. Shift only the displayed timestamps by a
-    // conservative 200ms while Bluetooth is the output; stored
-    // lyrics (manual, AI, user-adjusted included) are never rewritten,
-    // and wired, USB and phone speaker get no shift.
-    val lyricsOutputDelayMs = if (audioOutputState.isBluetooth) 200L else 0L
+    // Local PCM lyric sync plus the user's manual offset layered on
+    // top. The stored LRC is untouched;
+    // calibration is only a display transform for this track. It
+    // aligns to decoded audio, so it cannot know the extra delay a
+    // particular Bluetooth earbud adds after the PCM tap.
+    val calibrationForTrack = localLyricsCalibration?.takeIf { it.trackUri == track.uriString }
     val parsedSynced = remember(
         activeLyrics?.syncedLyrics,
         activeLyrics?.source,
         track.durationMs,
-        lyricsOutputDelayMs
+        calibrationForTrack?.shiftMs,
+        calibrationForTrack?.manualOffsetMs,
+        calibrationForTrack?.scale
     ) {
-        val raw = activeLyrics?.syncedLyrics.orEmpty()
-        val source = activeLyrics?.source.orEmpty()
-        // Auto-fetched lyrics may come from a shorter/longer version of
-        // the song; stretch them to this track's duration. Manual, AI
-        // and user-adjusted lyrics are already aligned to this track.
-        val isAutoLyrics = listOf("LRCLIB", "YouLyPlus", "Lyrics.ovh", "LyricsPlus")
-            .any { source.contains(it, ignoreCase = true) } &&
-            !source.contains("Adjusted", ignoreCase = true)
-        val parsed = LrcParser.parseSyncedLrc(
-            if (isAutoLyrics) {
-                LrcParser.resyncSyncedLrcToTrackDuration(raw, track.durationMs)
-            } else {
-                raw
-            }
+        val baseLines = LrcParser.displayBaseLines(
+            rawLrc = activeLyrics?.syncedLyrics.orEmpty(),
+            source = activeLyrics?.source.orEmpty(),
+            trackDurationMs = track.durationMs
         )
-        if (lyricsOutputDelayMs == 0L) {
-            parsed
-        } else {
-            parsed.map { line ->
-                line.copy(
-                    timeMs = line.timeMs + lyricsOutputDelayMs,
-                    endTimeMs = line.endTimeMs?.plus(lyricsOutputDelayMs),
-                    words = line.words.map { word ->
-                        word.copy(
-                            startMs = word.startMs + lyricsOutputDelayMs,
-                            endMs = word.endMs + lyricsOutputDelayMs
-                        )
-                    }
-                )
-            }
-        }
+        LocalLyricsSyncEngine.transformLines(baseLines, calibrationForTrack)
     }
     val audioSpecLine = remember(track.uriString, track.formatLabel, track.sampleRateHz, track.bitrateKbps, track.bitDepth, track.isLossless) {
         "${track.technicalSummary()} • Stereo"
@@ -820,13 +795,12 @@ fun PlayerScreen(
             track = track,
             lyrics = activeLyrics,
             hasSyncedLyrics = parsedSynced.isNotEmpty(),
-            isAiSyncingLyrics = isAiSyncingLyrics,
+            localLyricsCalibration = calibrationForTrack,
+            onShiftManualLyricsOffset = onShiftManualLyricsOffset,
             onFetchOnline = { onFetchOnlineLyrics(track) },
             onOpenSearchDialog = { showOnlineSearchDialog = true },
             onImportLrc = onImportLrcFile,
             onOpenManualEdit = { showManualLyricsDialog = true },
-            onShiftTiming = { delta -> onShiftLyricsTiming(track, delta) },
-            onAiResync = { hint -> onAiResyncLyrics(track, hint) },
             onDismiss = { showLyricsToolsSheet = false }
         )
     }

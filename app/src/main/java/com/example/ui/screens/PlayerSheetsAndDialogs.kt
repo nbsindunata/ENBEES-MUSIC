@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import com.example.ui.components.EnbeesLoadingIndicator
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BluetoothAudio
@@ -46,14 +44,12 @@ import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -80,7 +76,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
-import com.example.data.lyrics.LyricsSyncHint
+import com.example.data.lyrics.LocalLyricsCalibration
+import com.example.data.lyrics.LocalLyricsSyncPhase
 import com.example.player.AudioOutputState
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.EnbeesIcons
@@ -103,13 +100,12 @@ fun LyricsToolsBottomSheet(
     track: TrackEntity,
     lyrics: LyricsEntity?,
     hasSyncedLyrics: Boolean,
-    isAiSyncingLyrics: Boolean,
+    localLyricsCalibration: LocalLyricsCalibration?,
+    onShiftManualLyricsOffset: (Long) -> Unit = {},
     onFetchOnline: () -> Unit,
     onOpenSearchDialog: () -> Unit,
     onImportLrc: () -> Unit,
     onOpenManualEdit: () -> Unit,
-    onShiftTiming: (Long) -> Unit,
-    onAiResync: (LyricsSyncHint) -> Unit,
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
@@ -187,85 +183,73 @@ fun LyricsToolsBottomSheet(
             if (hasSyncedLyrics) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
-                    text = "Sinkronisasi Waktu",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onShiftTiming(-500L) },
-                        enabled = !isAiSyncingLyrics,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("lyrics_shift_earlier_button")
-                    ) {
-                        Text("-0.5s")
-                    }
-                    OutlinedButton(
-                        onClick = { onShiftTiming(500L) },
-                        enabled = !isAiSyncingLyrics,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("lyrics_shift_later_button")
-                    ) {
-                        Text("+0.5s")
-                    }
-                }
-            }
-
-            if (hasSyncedLyrics || !lyrics?.plainLyrics.isNullOrBlank()) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Text(
-                    text = strings.aiSyncLyricsAction,
+                    text = strings.localLyricsSyncTitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = accents.goldAccent
                 )
+                Text(
+                    text = when (localLyricsCalibration?.phase) {
+                        LocalLyricsSyncPhase.CALIBRATED -> strings.localLyricsSyncCalibrated
+                        LocalLyricsSyncPhase.UNAVAILABLE -> strings.localLyricsSyncUnavailable
+                        else -> strings.localLyricsSyncListening
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("lyrics_local_sync_status")
+                )
+                val manualOffsetMs = localLyricsCalibration?.manualOffsetMs ?: 0L
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.manualLyricsOffsetTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.goldAccent
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "%+.1fs",
+                            manualOffsetMs / 1000f
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lyrics_manual_offset_value")
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onAiResync(LyricsSyncHint.AUTO_CALIBRATE)
-                        },
-                        enabled = !isAiSyncingLyrics,
+                    TextButton(
+                        onClick = { onShiftManualLyricsOffset(-500L) },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("lyrics_ai_resync_button")
+                            .testTag("lyrics_manual_offset_earlier")
                     ) {
-                        if (isAiSyncingLyrics) {
-                            EnbeesLoadingIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Filled.Remove, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.manualLyricsOffsetEarlier)
+                    }
+                    TextButton(
+                        onClick = { onShiftManualLyricsOffset(500L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyrics_manual_offset_later")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.manualLyricsOffsetLater)
+                    }
+                    if (manualOffsetMs != 0L) {
+                        TextButton(
+                            onClick = { onShiftManualLyricsOffset(-manualOffsetMs) },
+                            modifier = Modifier.testTag("lyrics_manual_offset_reset")
+                        ) {
+                            Text(strings.manualLyricsOffsetReset)
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Auto", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onAiResync(LyricsSyncHint.LYRICS_TOO_EARLY)
-                        },
-                        enabled = !isAiSyncingLyrics,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Lebih Lambat", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onAiResync(LyricsSyncHint.LYRICS_TOO_LATE)
-                        },
-                        enabled = !isAiSyncingLyrics,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Lebih Cepat", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

@@ -233,7 +233,7 @@ object LrcParser {
      * so every timestamp is stretched proportionally, anchored at the
      * first line (the intro offset the singer actually starts at stays).
      * Lyrics running past the track end are compressed the same way.
-     * Manual/AI/user-adjusted lyrics must not pass through here.
+     * Manual/imported lyrics must not pass through here.
      */
     fun resyncSyncedLrcToTrackDuration(rawLrc: String, trackDurationMs: Long): String {
         if (trackDurationMs <= 0L) return rawLrc
@@ -259,10 +259,42 @@ object LrcParser {
         val targetLastEnd = trackDurationMs - 15_000L
         if (targetLastEnd <= firstStart + 30_000L) return rawLrc
         val scale = (targetLastEnd - firstStart).toDouble() / (lastEnd - firstStart).toDouble()
-        if (scale !in 0.85..1.20) return rawLrc
+        // The cap must cover a single's lyrics on its much longer music
+        // video: Negoro Angin is a 5:12 single but the played MV track
+        // runs 6:55, needing scale ~1.38. The old 1.20 cap rejected
+        // that case and returned the raw timestamps, so the active
+        // line ran ~20s ahead of the vocal by the first chorus.
+        if (scale !in 0.70..1.50) return rawLrc
+        return formatLrc(scaleLines(parsed, firstStart, scale))
+    }
+
+    /**
+     * Proportional re-sync when both version durations are known at
+     * fetch time (the candidate's catalog duration and this track's):
+     * more trustworthy than guessing from the outro gap at display
+     * time, and it stops the display-time resync from stretching a
+     * second time. Anchored at the first line, like the outro-gap
+     * variant. Small differences are left alone.
+     */
+    fun resyncSyncedLrcBetweenDurations(
+        rawLrc: String,
+        fromDurationMs: Long,
+        toDurationMs: Long
+    ): String {
+        if (fromDurationMs <= 0L || toDurationMs <= 0L) return rawLrc
+        if (kotlin.math.abs(toDurationMs - fromDurationMs) <= 20_000L) return rawLrc
+        val parsed = parseSyncedLrc(rawLrc)
+        if (parsed.size < 8) return rawLrc
+        val firstStart = parsed.first().timeMs
+        val scale = toDurationMs.toDouble() / fromDurationMs.toDouble()
+        if (scale !in 0.70..1.50) return rawLrc
+        return formatLrc(scaleLines(parsed, firstStart, scale))
+    }
+
+    private fun scaleLines(lines: List<LrcLine>, anchorMs: Long, scale: Double): List<LrcLine> {
         fun mapTime(t: Long): Long =
-            (firstStart + (t - firstStart) * scale).toLong().coerceAtLeast(0L)
-        val scaled = parsed.map { line ->
+            (anchorMs + (t - anchorMs) * scale).toLong().coerceAtLeast(0L)
+        return lines.map { line ->
             val newStart = mapTime(line.timeMs)
             val newEnd = line.endTimeMs?.let { mapTime(it).coerceAtLeast(newStart) }
             val newWords = line.words.map { w ->
@@ -272,23 +304,23 @@ object LrcParser {
             }
             line.copy(timeMs = newStart, endTimeMs = newEnd, words = newWords)
         }
-        return formatLrc(scaled)
     }
 
-    fun shiftSyncedLrc(rawLrc: String, deltaMs: Long): String {
-        val parsed = parseSyncedLrc(rawLrc)
-        if (parsed.isEmpty()) return rawLrc
-        val shifted = parsed.map { line ->
-            val newStart = (line.timeMs + deltaMs).coerceAtLeast(0L)
-            val newEnd = line.endTimeMs?.let { (it + deltaMs).coerceAtLeast(newStart) }
-            val newWords = line.words.map { w ->
-                val ws = (w.startMs + deltaMs).coerceAtLeast(0L)
-                val we = (w.endMs + deltaMs).coerceAtLeast(ws + 40L)
-                w.copy(startMs = ws, endMs = we)
-            }
-            line.copy(timeMs = newStart, endTimeMs = newEnd, words = newWords)
-        }
-        return formatLrc(shifted)
+    /**
+     * The timing the local sync engine starts from. Auto-fetched lyrics
+     * may belong to a shorter or longer version, so they keep the
+     * proportional duration resync; manual and imported lyrics are used
+     * exactly as supplied. There is no user offset: the local PCM
+     * calibration is applied on top of these lines at display time.
+     */
+    fun displayBaseLines(rawLrc: String, source: String, trackDurationMs: Long): List<LrcLine> {
+        val isAutoLyrics = listOf("LRCLIB", "YouLyPlus", "Lyrics.ovh", "LyricsPlus")
+            .any { source.contains(it, ignoreCase = true) } &&
+            !source.contains("Adjusted", ignoreCase = true) &&
+            !rawLrc.contains("[re:EnbeesResync]")
+        return parseSyncedLrc(
+            if (isAutoLyrics) resyncSyncedLrcToTrackDuration(rawLrc, trackDurationMs) else rawLrc
+        )
     }
 
     /**

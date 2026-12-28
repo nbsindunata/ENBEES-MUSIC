@@ -792,16 +792,15 @@ enum class LyricsStyle(private val baseSpec: LyricsStyleSpec) {
 
 /**
  * Read-only FFT spectrum tap fed by the in-pipeline PCM tap (no microphone permission), active strictly when the Poster UI
- * is in the foreground (or auto-sync explicitly needs audio energy). Never modifies audio samples,
+ * is in the foreground. Never modifies audio samples,
  * keeping DSP bypass and Bit-Perfect USB output completely untouched.
  */
 class PosterSpectrumTap(private val binCount: Int = 24) {
     @Volatile var active: Boolean = false
     @Volatile var uiForeground: Boolean = false
-    @Volatile var autoSyncActive: Boolean = false
 
     val observing: Boolean
-        get() = (active && uiForeground) || autoSyncActive
+        get() = active && uiForeground
 
     /** True only when the PCM tap is really hearing samples. */
     val audible: Boolean
@@ -811,7 +810,7 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
     fun attachIfObserving(audioSessionId: Int) {
         // PCM tap inside our own pipeline: no Visualizer, no
         // RECORD_AUDIO permission. Session id no longer needed.
-        com.example.player.PcmTapBus.enabled = observing
+        com.example.player.PcmTapBus.visualEnabled = observing
     }
 
     fun read(): FloatArray {
@@ -845,22 +844,8 @@ class PosterSpectrumTap(private val binCount: Int = 24) {
         return if (end >= 0) (sum / (end + 1)).coerceIn(0f, 1f) else 0f
     }
 
-    fun readVocalEnergy(): Float {
-        if (!observing) return 0f
-        val snap = read()
-        if (snap.size <= 5) return 0f
-        val end = minOf(16, snap.lastIndex)
-        var sum = 0f
-        var count = 0
-        for (i in 5..end) {
-            sum += snap[i]
-            count++
-        }
-        return if (count > 0) (sum / count).coerceIn(0f, 1f) else 0f
-    }
-
     fun release() {
-        com.example.player.PcmTapBus.enabled = false
+        com.example.player.PcmTapBus.visualEnabled = false
     }
 }
 

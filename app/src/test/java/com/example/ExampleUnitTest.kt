@@ -3,7 +3,11 @@ package com.example
 import com.example.data.local.EnbeesDatabase
 import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
+import com.example.data.lyrics.LocalLyricsCalibration
+import com.example.data.lyrics.LocalLyricsSyncEngine
+import com.example.data.lyrics.LrcLine
 import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.PcmVocalFrame
 import com.example.data.lyrics.LyricsTranslatorService
 import com.example.data.online.FailureDiagnosis
 import com.example.data.online.YouTubeResolutionStrategy
@@ -1258,62 +1262,146 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun lrcParser_formatsAndShiftsSyncedLyricsSafely() {
+    fun lrcParser_formatsAndLocalCalibrationTransformsSyncedLyricsSafely() {
         val raw = "[00:01.00] First line\n[00:10.50] Second line"
-        val shiftedEarlier = LrcParser.shiftSyncedLrc(raw, -2_000L)
-        val parsedEarlier = LrcParser.parseSyncedLrc(shiftedEarlier)
-        assertEquals(0L, parsedEarlier[0].timeMs)
-        assertEquals(8_500L, parsedEarlier[1].timeMs)
+        val parsed = LrcParser.parseSyncedLrc(raw)
+        val transformed = LocalLyricsSyncEngine.transformLines(
+            parsed,
+            LocalLyricsCalibration(trackUri = "track", shiftMs = -2_000L)
+        )
+        assertEquals(0L, transformed[0].timeMs)
+        assertEquals(8_500L, transformed[1].timeMs)
 
-        val formatted = LrcParser.formatLrc(parsedEarlier)
+        // Manual offset layers on top of the automatic fit: a listener
+        // who likes the line earlier keeps both adjustments.
+        val manual = LocalLyricsSyncEngine.transformLines(
+            parsed,
+            LocalLyricsCalibration(
+                trackUri = "track",
+                shiftMs = 1_000L,
+                manualOffsetMs = -500L
+            )
+        )
+        assertEquals(1_500L, manual[0].timeMs)
+        assertEquals(11_000L, manual[1].timeMs)
+
+        val formatted = LrcParser.formatLrc(transformed)
         assertTrue(formatted.contains("[00:00.00] First line"))
         assertTrue(formatted.contains("[00:08.50] Second line"))
     }
 
     @Test
-    fun lyricsAiSyncService_parsesJsonAndRealignsSyncedAndPlainLyrics() {
-        val json = """
-            {
-              "offsetMs": 2500,
-              "scaleFactor": 1.0,
-              "confidenceNote": "Shifted +2.5s to match vocal entry",
-              "repairedTimestampsMs": []
-            }
-        """.trimIndent()
-        val syncResult = com.example.data.lyrics.LyricsAiSyncService.parseSyncResultJson(json)
-        assertTrue(syncResult != null)
-        assertEquals(2500L, syncResult!!.offsetMs)
-        assertEquals(1.0, syncResult.scaleFactor, 0.001)
-
-        val parsed = LrcParser.parseSyncedLrc("[00:10.00] Hello\n[00:15.00] World")
-        val rebuilt = com.example.data.lyrics.LyricsAiSyncService.buildRealignedLrc(
-            parsedLines = parsed,
-            plainLines = emptyList(),
-            trackDurationMs = 180_000L,
-            result = syncResult
+    fun lyricsResync_singleLyricsOnLongerMusicVideo_stretchesProportionally() {
+        // Negoro Angin: 5:12 single lyrics on the 6:55 MV track. The
+        // old 1.20 scale cap returned raw timestamps, leaving the
+        // active line ~20s ahead of the vocal by the first chorus.
+        val lrc = (0..9).joinToString("\n") { i ->
+            val t = 18 + i * 30
+            "[%02d:%02d.00] Line $i".format(t / 60, t % 60)
+        }
+        val displayResync = LrcParser.parseSyncedLrc(
+            LrcParser.resyncSyncedLrcToTrackDuration(lrc, 415_000L)
         )
-        val reparsed = LrcParser.parseSyncedLrc(rebuilt)
-        assertEquals(12_500L, reparsed[0].timeMs)
-        assertEquals(17_500L, reparsed[1].timeMs)
+        assertTrue(displayResync[2].timeMs > 90_000L)
 
-        val plainJson = """
-            {
-              "offsetMs": 0,
-              "scaleFactor": 1.0,
-              "confidenceNote": "Timed plain lyrics",
-              "repairedTimestampsMs": [8000, 14000]
-            }
-        """.trimIndent()
-        val plainRes = com.example.data.lyrics.LyricsAiSyncService.parseSyncResultJson(plainJson)!!
-        val timedFromPlain = com.example.data.lyrics.LyricsAiSyncService.buildRealignedLrc(
-            parsedLines = emptyList(),
-            plainLines = listOf("Line one", "Line two"),
-            trackDurationMs = 120_000L,
-            result = plainRes
+        val fetchResync = LrcParser.parseSyncedLrc(
+            LrcParser.resyncSyncedLrcBetweenDurations(lrc, 312_000L, 415_000L)
         )
-        val reparsedPlain = LrcParser.parseSyncedLrc(timedFromPlain)
-        assertEquals(8_000L, reparsedPlain[0].timeMs)
-        assertEquals(14_000L, reparsedPlain[1].timeMs)
+        // Anchored at the first line, scaled by 415/312.
+        assertEquals(18_000L, fetchResync[0].timeMs)
+        assertTrue(fetchResync[2].timeMs in 95_000L..100_000L)
+
+        // Near-identical durations are left untouched.
+        assertEquals(
+            lrc,
+            LrcParser.resyncSyncedLrcBetweenDurations(lrc, 312_000L, 318_000L)
+        )
+    }
+
+    @Test
+    fun localLyricsSyncEngine_detectsVocalShiftScaleAndRejectsAmbiguousAudio() {
+        fun framesFor(
+            lines: List<LrcLine>,
+            shiftMs: Long,
+            scale: Double,
+            endMs: Long
+        ): List<PcmVocalFrame> {
+            val anchor = lines.first().timeMs
+            fun map(timeMs: Long): Long =
+                (anchor + (timeMs - anchor) * scale + shiftMs).toLong()
+            val windows = lines.map { map(it.timeMs) to map(it.endTimeMs ?: (it.timeMs + 4_000L)) }
+            return (0L..endMs step 100L).map { position ->
+                val inVocal = windows.any { position in it.first until it.second }
+                val onset = windows.any { kotlin.math.abs(position - it.first) <= 100L }
+                PcmVocalFrame(
+                    trackUri = "track",
+                    positionMs = position,
+                    vocalScore = if (inVocal) 0.92f else 0.06f,
+                    onsetScore = if (onset) 1f else 0f,
+                    energy = if (inVocal) 0.2f else 0.02f
+                )
+            }
+        }
+
+        val shiftLines = (0 until 14).map { i ->
+            val start = 10_000L + i * 8_000L
+            LrcLine(timeMs = start, text = "Line $i", endTimeMs = start + 4_500L)
+        }
+        val shifted = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = shiftLines,
+            frames = framesFor(shiftLines, shiftMs = 6_000L, scale = 1.0, endMs = 130_000L),
+            trackDurationMs = 140_000L
+        )
+        assertTrue(shifted != null)
+        assertTrue(shifted!!.shiftMs in 5_500L..6_500L)
+        assertEquals(1.0, shifted.scale, 0.01)
+
+        val scaleLines = (0 until 16).map { i ->
+            val start = 10_000L + i * 10_000L
+            LrcLine(timeMs = start, text = "Scale $i", endTimeMs = start + 5_000L)
+        }
+        val scaled = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = scaleLines,
+            frames = framesFor(scaleLines, shiftMs = 2_000L, scale = 1.30, endMs = 230_000L),
+            trackDurationMs = 240_000L
+        )
+        assertTrue(scaled != null)
+        assertTrue(scaled!!.shiftMs in 1_000L..3_000L)
+        assertEquals(1.30, scaled.scale, 0.03)
+
+        val identity = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = shiftLines,
+            frames = framesFor(shiftLines, shiftMs = 0L, scale = 1.0, endMs = 130_000L),
+            trackDurationMs = 140_000L
+        )
+        assertTrue(identity != null)
+        assertEquals(0L, identity!!.shiftMs)
+        assertEquals(1.0, identity.scale, 0.01)
+
+        val early = LocalLyricsSyncEngine.estimate(
+            trackUri = "track",
+            lines = shiftLines,
+            frames = framesFor(shiftLines, shiftMs = 6_000L, scale = 1.0, endMs = 24_000L),
+            trackDurationMs = 140_000L
+        )
+        assertTrue(early != null)
+        assertTrue(early!!.shiftMs in 5_500L..6_500L)
+        assertTrue(early.confidence < 0.72f)
+
+        val ambiguousFrames = (0L..130_000L step 100L).map { position ->
+            PcmVocalFrame("track", position, vocalScore = 0.55f, onsetScore = 0f, energy = 0.2f)
+        }
+        assertNull(
+            LocalLyricsSyncEngine.estimate(
+                trackUri = "track",
+                lines = shiftLines,
+                frames = ambiguousFrames,
+                trackDurationMs = 140_000L
+            )
+        )
     }
 
     @Test
@@ -1764,7 +1852,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun lrcParser_enhancedLrcRoundTripAndShiftPreservesWordTiming() {
+    fun lrcParser_enhancedLrcRoundTripAndLocalTransformPreservesWordTiming() {
         val elrc = "[00:10.00]<00:10.00>Don't <00:10.50>cry <00:11.00>snowman<00:12.00>"
         val parsed = LrcParser.parseSyncedLrc(elrc)
         assertEquals(1, parsed.size)
@@ -1774,8 +1862,10 @@ class ExampleUnitTest {
         assertEquals(12_000L, line.endTimeMs)
         assertEquals(3, line.words.size)
 
-        val shiftedRaw = LrcParser.shiftSyncedLrc(elrc, 500L)
-        val shifted = LrcParser.parseSyncedLrc(shiftedRaw)
+        val shifted = LocalLyricsSyncEngine.transformLines(
+            parsed,
+            LocalLyricsCalibration(trackUri = "track", shiftMs = 500L)
+        )
         assertEquals(10_500L, shifted[0].timeMs)
         assertEquals(10_500L, shifted[0].words[0].startMs)
         assertEquals(11_000L, shifted[0].words[1].startMs)

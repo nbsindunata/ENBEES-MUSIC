@@ -32,9 +32,10 @@ import com.example.data.local.PublicBackupManager
 import com.example.data.local.TrackEntity
 import com.example.data.local.UserAudioPreferences
 import com.example.data.lyrics.LrcLibTrackDto
-import com.example.data.lyrics.LyricsAiSyncService
+import com.example.data.lyrics.LocalLyricsCalibration
+import com.example.data.lyrics.LrcLine
+import com.example.data.lyrics.PcmVocalFrame
 import com.example.data.lyrics.LyricsRepository
-import com.example.data.lyrics.LyricsSyncHint
 import com.example.data.lyrics.LyricsTranslatorService
 import com.example.data.online.GoogleAccountState
 import com.example.data.online.GoogleAuthManager
@@ -137,7 +138,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val onlineStreamRepository = OnlineStreamRepository.getInstance(application)
     private val trackDownloader = OnlineTrackDownloader(application, onlineStreamRepository)
     private val powerDataOptimizerAiService = PowerDataOptimizerAiService()
-    internal val lyricsAiSyncService = LyricsAiSyncService()
     internal val lyricsTranslatorService = LyricsTranslatorService()
     private val audioOutputHelper = AudioOutputHelper(application)
     private val googleAuthManager = GoogleAuthManager(application)
@@ -301,8 +301,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val _isAutoFetchingLyrics = MutableStateFlow(false)
     val isAutoFetchingLyrics: StateFlow<Boolean> = _isAutoFetchingLyrics.asStateFlow()
 
-    internal val _isAiSyncingLyrics = MutableStateFlow(false)
-    val isAiSyncingLyrics: StateFlow<Boolean> = _isAiSyncingLyrics.asStateFlow()
+    internal val _localLyricsCalibration = MutableStateFlow<LocalLyricsCalibration?>(null)
+    val localLyricsCalibration: StateFlow<LocalLyricsCalibration?> =
+        _localLyricsCalibration.asStateFlow()
+
+    // Local lyric-sync session. Frames are feature scores only, never
+    // stored audio. A seek clears the heard pattern but keeps a saved
+    // calibration for the same track and lyric text.
+    internal var localLyricsSyncSessionKey: String? = null
+    internal var localLyricsSyncTrackUri: String? = null
+    internal var localLyricsSyncLines: List<LrcLine> = emptyList()
+    internal var localLyricsSyncDurationMs: Long = 0L
+    internal val localLyricsVocalFrames = mutableListOf<PcmVocalFrame>()
+    internal var localLyricsLastFramePositionMs: Long = -1L
+    internal var localLyricsLastEstimateAtMs: Long = 0L
+    internal var localLyricsListeningSinceMs: Long = 0L
+    internal var localLyricsEstimateJob: Job? = null
 
     internal val _translatedLyricsLines = MutableStateFlow<Map<Int, String>>(emptyMap())
     val translatedLyricsLines: StateFlow<Map<Int, String>> = _translatedLyricsLines.asStateFlow()
@@ -681,6 +695,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         observeListeningReminder()
         observeAutoFetchLyrics()
+        observeLocalLyricsSync()
         observeSmartShuffleLookahead()
         observeSmartShuffleTransitionBanners()
     }
@@ -2083,11 +2098,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissLyricsStatus() = dismissLyricsStatusImpl()
 
-    fun shiftLyricsTiming(track: TrackEntity, deltaMs: Long) =
-        shiftLyricsTimingImpl(track = track, deltaMs = deltaMs)
-
-    fun aiResyncLyrics(track: TrackEntity, hint: LyricsSyncHint = LyricsSyncHint.AUTO_CALIBRATE) =
-        aiResyncLyricsImpl(track = track, hint = hint)
+    fun shiftManualLyricsOffset(deltaMs: Long) =
+        shiftManualLyricsOffsetImpl(deltaMs = deltaMs)
 
     fun startAudioOutputMonitoring() {
         audioOutputHelper.startMonitoring(if (isIndonesianLocale()) "Perangkat ini" else "This phone")
@@ -2437,6 +2449,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         rapidSkipJob?.cancel()
         translateLyricsJob?.cancel()
+        localLyricsEstimateJob?.cancel()
+        com.example.player.PcmTapBus.lyricsSyncEnabled = false
+        com.example.player.PcmTapBus.vocalFrameListener = null
+        com.example.player.PcmTapBus.updatePlaybackAnchor(null, 0L, false)
         audioOutputHelper.stopMonitoring()
         googleAuthManager.release()
         audioPlayerManager.disconnect()

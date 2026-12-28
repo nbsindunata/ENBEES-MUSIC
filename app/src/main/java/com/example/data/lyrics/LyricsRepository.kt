@@ -42,7 +42,7 @@ class LyricsRepository(
     /**
      * Lyrics auto-saved by the old loose matcher (no "•2" marker) may be a
      * different song/version with the same title. They are refetched once
-     * under the strict matcher; manual/AI/adjusted lyrics are never touched.
+     * under the strict matcher; manual/imported/adjusted lyrics are never touched.
      */
     private fun isLegacyAutoLyrics(entity: LyricsEntity): Boolean {
         val src = entity.source.trim()
@@ -71,7 +71,7 @@ class LyricsRepository(
         versionMarkerPatterns.filter { it.second.containsMatchIn(text) }
             .map { it.first }.toSet()
 
-    /** Manual, AI and user-adjusted lyrics are the user's own; never touched. */
+    /** Manual, imported and previously adjusted lyrics are the user's own; never touched. */
     private fun isUserLyrics(entity: LyricsEntity): Boolean {
         val src = entity.source
         return src.contains("Manual", ignoreCase = true) ||
@@ -161,6 +161,27 @@ class LyricsRepository(
             return false
         }
         return true
+    }
+
+    /**
+     * Auto-fetched synced lyrics timed for a different-length version
+     * (a 5:12 single's LRCLIB entry on its 6:55 music-video track)
+     * run ahead of the vocal from the first chorus. When the
+     * candidate's own duration is known, stretch proportionally to
+     * this track before saving; unknown durations fall back to the
+     * display-time outro-gap resync in the player.
+     */
+    private fun resyncAutoSynced(
+        synced: String,
+        candidateDurationSec: Double?,
+        trackDurationMs: Long
+    ): String {
+        val fromMs = candidateDurationSec?.takeIf { it > 0.0 }
+            ?.let { (it * 1000.0).toLong() } ?: return synced
+        val resynced = LrcParser.resyncSyncedLrcBetweenDurations(synced, fromMs, trackDurationMs)
+        // Marker so the player's display-time outro-gap resync does not
+        // stretch these a second time; the parser ignores the tag line.
+        return if (resynced != synced) "[re:EnbeesResync]\n$resynced" else synced
     }
 
     /** Synced lines running far past the track end mean a wrong version. */
@@ -274,7 +295,7 @@ class LyricsRepository(
                     val entity = LyricsEntity(
                         trackUri = track.uriString,
                         plainLyrics = youly.plainLyrics,
-                        syncedLyrics = youly.syncedElrc,
+                        syncedLyrics = resyncAutoSynced(youly.syncedElrc, youly.metadataDurationSec, track.durationMs),
                         source = "${youly.sourceLabel} •2"
                     )
                     if (youly.syncedElrc.isNotBlank()) {
@@ -318,7 +339,7 @@ class LyricsRepository(
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
-                    syncedLyrics = exact.syncedLyrics.orEmpty(),
+                    syncedLyrics = resyncAutoSynced(exact.syncedLyrics.orEmpty(), exact.duration, track.durationMs),
                     source = "LRCLIB •2"
                 )
                 if (!exact.syncedLyrics.isNullOrBlank()) {
@@ -400,7 +421,7 @@ class LyricsRepository(
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = bestCandidate.plainLyrics.orEmpty(),
-                    syncedLyrics = bestCandidate.syncedLyrics.orEmpty(),
+                    syncedLyrics = resyncAutoSynced(bestCandidate.syncedLyrics.orEmpty(), bestCandidate.duration, track.durationMs),
                     source = "LRCLIB •2"
                 )
                 if (!bestCandidate.syncedLyrics.isNullOrBlank()) {
@@ -511,7 +532,7 @@ class LyricsRepository(
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = youly.plainLyrics,
-                    syncedLyrics = youly.syncedElrc,
+                    syncedLyrics = resyncAutoSynced(youly.syncedElrc, youly.metadataDurationSec, track.durationMs),
                     source = "${youly.sourceLabel} •2",
                     updatedAtMs = System.currentTimeMillis()
                 )
@@ -552,7 +573,7 @@ class LyricsRepository(
                 val entity = LyricsEntity(
                     trackUri = track.uriString,
                     plainLyrics = exact.plainLyrics.orEmpty(),
-                    syncedLyrics = exact.syncedLyrics.orEmpty(),
+                    syncedLyrics = resyncAutoSynced(exact.syncedLyrics.orEmpty(), exact.duration, track.durationMs),
                     source = "LRCLIB •2"
                 )
                 lyricsDao.saveLyrics(entity)
@@ -732,36 +753,6 @@ class LyricsRepository(
             )
         )
         true
-    }
-
-    suspend fun saveAiSyncedLyrics(
-        trackUri: String,
-        syncedLrc: String,
-        sourceLabel: String = "AI Time-Sync"
-    ): LyricsEntity = withContext(Dispatchers.IO) {
-        val existing = lyricsDao.getLyricsForTrack(trackUri)
-        val entity = LyricsEntity(
-            trackUri = trackUri,
-            plainLyrics = existing?.plainLyrics.orEmpty(),
-            syncedLyrics = syncedLrc.trim(),
-            source = sourceLabel,
-            updatedAtMs = System.currentTimeMillis()
-        )
-        lyricsDao.saveLyrics(entity)
-        entity
-    }
-
-    suspend fun shiftSavedLyrics(trackUri: String, deltaMs: Long): LyricsEntity? = withContext(Dispatchers.IO) {
-        val existing = lyricsDao.getLyricsForTrack(trackUri) ?: return@withContext null
-        if (existing.syncedLyrics.isBlank()) return@withContext null
-        val shifted = LrcParser.shiftSyncedLrc(existing.syncedLyrics, deltaMs)
-        val updated = existing.copy(
-            syncedLyrics = shifted,
-            source = if (existing.source.contains("Sync", ignoreCase = true)) existing.source else "${existing.source} (Adjusted)",
-            updatedAtMs = System.currentTimeMillis()
-        )
-        lyricsDao.saveLyrics(updated)
-        updated
     }
 
     suspend fun deleteLyrics(trackUri: String) = withContext(Dispatchers.IO) {

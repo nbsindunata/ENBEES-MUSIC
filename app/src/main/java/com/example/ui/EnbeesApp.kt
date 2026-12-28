@@ -295,7 +295,7 @@ fun EnbeesApp(
             val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
             val downloadingTrackProgress by viewModel.downloadingTrackProgress.collectAsStateWithLifecycle()
             val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
-            val isAiSyncingLyrics by viewModel.isAiSyncingLyrics.collectAsStateWithLifecycle()
+            val localLyricsCalibration by viewModel.localLyricsCalibration.collectAsStateWithLifecycle()
             val translatedLyricsLines by viewModel.translatedLyricsLines.collectAsStateWithLifecycle()
             val isTranslatingLyrics by viewModel.isTranslatingLyrics.collectAsStateWithLifecycle()
             val showTranslatedLyrics by viewModel.showTranslatedLyrics.collectAsStateWithLifecycle()
@@ -900,9 +900,8 @@ fun EnbeesApp(
                         downloadProgress = playbackState.currentTrack?.let { downloadingTrackProgress[it.stableId] },
                         isDownloaded = playbackState.currentTrack?.let { it.stableId in downloadedTrackIds } == true,
                         onDownloadTrack = viewModel::downloadOnlineTrack,
-                        isAiSyncingLyrics = isAiSyncingLyrics,
-                        onAiResyncLyrics = viewModel::aiResyncLyrics,
-                        onShiftLyricsTiming = viewModel::shiftLyricsTiming,
+                        localLyricsCalibration = localLyricsCalibration,
+                        onShiftManualLyricsOffset = viewModel::shiftManualLyricsOffset,
                         onSuggestLyricsQuery = viewModel::suggestLyricsSearchQuery,
                         onSelectQueueIndex = viewModel::seekToQueueIndex,
                         onAcceptSmartRecommendation = viewModel::acceptSmartRecommendation,

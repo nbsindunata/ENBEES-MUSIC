@@ -1,14 +1,22 @@
 package com.example.viewmodel
 
+import android.app.Application
+import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.PlaylistTrackCrossRef
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LyricsFetchResult
-import com.example.data.lyrics.LyricsSyncHint
+import com.example.data.lyrics.LocalLyricsCalibration
+import com.example.data.lyrics.LocalLyricsSyncEngine
+import com.example.data.lyrics.LocalLyricsSyncPhase
+import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.PcmVocalFrame
 import com.example.data.lyrics.LyricsTranslatorService
+import com.example.player.PcmTapBus
 import com.example.player.ShuffleModeOption
 import com.example.repository.MetadataParser
 import com.example.repository.OnlineStreamRepository
@@ -27,7 +35,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
 
 internal fun MusicViewModel.suggestLyricsSearchQueryImpl(track: TrackEntity): String {
     val parsed = MetadataParser.parse(track)
@@ -1204,67 +1211,235 @@ internal fun MusicViewModel.dismissLyricsStatusImpl() {
     _lyricsStatus.value = LyricsUiStatus.Idle
 }
 
-internal fun MusicViewModel.shiftLyricsTimingImpl(track: TrackEntity, deltaMs: Long) {
+/**
+ * Automatic local lyric sync, with the user's manual offset layered on
+ * top and no cloud resync: while synced lyrics are playing, the PCM tap
+ * publishes vocal
+ * feature frames and [LocalLyricsSyncEngine] correlates them with the
+ * expected line pattern. The stored LRC is never rewritten; the result
+ * is a display transform, saved per track and lyric text only when the
+ * fit is confident enough to reuse on the next play.
+ */
+internal fun MusicViewModel.observeLocalLyricsSync() {
+    PcmTapBus.vocalFrameListener = { frame -> onLocalLyricsVocalFrame(frame) }
     viewModelScope.launch {
-        val updated = lyricsRepository.shiftSavedLyrics(track.uriString, deltaMs)
-        val strings = activeStrings()
-        _lyricsStatus.value = if (updated != null) {
-            val sec = abs(deltaMs) / 1000.0
-            val msg = if (deltaMs < 0L) {
-                String.format(strings.lyricsShiftedEarlierFormat, sec)
-            } else {
-                String.format(strings.lyricsShiftedLaterFormat, sec)
+        combine(
+            playbackPosition,
+            currentLyrics,
+            preferences.map { it.powerDataSaverEnabled }.distinctUntilChanged()
+        ) { playback, lyrics, powerSaverEnabled ->
+            Triple(playback, lyrics, powerSaverEnabled)
+        }.collect { (playback, lyrics, powerSaverEnabled) ->
+            val track = playback.currentTrack
+            PcmTapBus.updatePlaybackAnchor(
+                trackUri = track?.uriString,
+                positionMs = playback.positionMs,
+                isPlaying = playback.isPlaying && !playback.isBuffering
+            )
+            if (track == null || lyrics == null || lyrics.trackUri != track.uriString ||
+                lyrics.syncedLyrics.isBlank()
+            ) {
+                PcmTapBus.lyricsSyncEnabled = false
+                if (track == null) {
+                    localLyricsSyncSessionKey = null
+                    localLyricsSyncTrackUri = null
+                    localLyricsSyncLines = emptyList()
+                    synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.clear() }
+                    _localLyricsCalibration.value = null
+                }
+                return@collect
             }
-            LyricsUiStatus.Message(msg)
-        } else {
-            LyricsUiStatus.Message(strings.lyricsNone)
+
+            val durationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs
+            val sessionKey = listOf(
+                track.uriString,
+                durationMs.toString(),
+                lyrics.source,
+                lyrics.syncedLyrics.hashCode().toString()
+            ).joinToString("|")
+            if (sessionKey != localLyricsSyncSessionKey) {
+                localLyricsSyncSessionKey = sessionKey
+                localLyricsSyncTrackUri = track.uriString
+                localLyricsSyncDurationMs = durationMs
+                localLyricsSyncLines = LrcParser.displayBaseLines(
+                    rawLrc = lyrics.syncedLyrics,
+                    source = lyrics.source,
+                    trackDurationMs = durationMs
+                )
+                synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.clear() }
+                localLyricsLastFramePositionMs = -1L
+                localLyricsLastEstimateAtMs = 0L
+                localLyricsListeningSinceMs = SystemClock.elapsedRealtime()
+                localLyricsEstimateJob?.cancel()
+                _localLyricsCalibration.value = loadLocalLyricsCalibration(
+                    sessionKey,
+                    track.uriString,
+                    if (powerSaverEnabled) {
+                        LocalLyricsSyncPhase.UNAVAILABLE
+                    } else {
+                        LocalLyricsSyncPhase.LISTENING
+                    }
+                )
+            }
+
+            val canListen = localLyricsSyncLines.size >= 4 &&
+                playback.isPlaying && !playback.isBuffering && !powerSaverEnabled
+            PcmTapBus.lyricsSyncEnabled = canListen
+            if (canListen && PcmTapBus.isHearing()) {
+                localLyricsListeningSinceMs = SystemClock.elapsedRealtime()
+            }
+            val tapUnavailable = canListen &&
+                SystemClock.elapsedRealtime() - localLyricsListeningSinceMs > 10_000L &&
+                !PcmTapBus.isHearing()
+            val current = _localLyricsCalibration.value
+            if (current != null && current.trackUri == track.uriString &&
+                current.phase != LocalLyricsSyncPhase.CALIBRATED
+            ) {
+                _localLyricsCalibration.value = current.copy(
+                    phase = if (powerSaverEnabled || localLyricsSyncLines.size < 4 || tapUnavailable) {
+                        LocalLyricsSyncPhase.UNAVAILABLE
+                    } else {
+                        LocalLyricsSyncPhase.LISTENING
+                    }
+                )
+            }
         }
     }
 }
 
-internal fun MusicViewModel.aiResyncLyricsImpl(track: TrackEntity, hint: LyricsSyncHint = LyricsSyncHint.AUTO_CALIBRATE) {
-    if (_isAiSyncingLyrics.value) return
-    val activeLyrics = currentLyrics.value
-    val synced = activeLyrics?.syncedLyrics.orEmpty()
-    val plain = activeLyrics?.plainLyrics.orEmpty()
-    if (synced.isBlank() && plain.isBlank()) return
+private fun MusicViewModel.onLocalLyricsVocalFrame(frame: PcmVocalFrame) {
+    if (frame.trackUri != localLyricsSyncTrackUri || localLyricsSyncLines.size < 4) return
+    val shouldEstimate: Boolean
+    synchronized(localLyricsVocalFrames) {
+        val last = localLyricsLastFramePositionMs
+        // A seek invalidates the heard pattern. Pause/resume does not:
+        // frames simply stop and continue near the same position.
+        if (last >= 0L && (frame.positionMs < last - 1_000L || frame.positionMs > last + 2_500L)) {
+            localLyricsVocalFrames.clear()
+        }
+        localLyricsLastFramePositionMs = frame.positionMs
+        localLyricsVocalFrames += frame
+        // Keep at most about fifteen minutes of 100 ms-scale features.
+        while (localLyricsVocalFrames.size > 18_000) {
+            localLyricsVocalFrames.removeAt(0)
+        }
+        val observedMs = if (localLyricsVocalFrames.size < 2) {
+            0L
+        } else {
+            localLyricsVocalFrames.last().positionMs - localLyricsVocalFrames.first().positionMs
+        }
+        val now = SystemClock.elapsedRealtime()
+        shouldEstimate = observedMs >= 8_000L &&
+            now - localLyricsLastEstimateAtMs >= 2_000L &&
+            localLyricsEstimateJob?.isActive != true
+        if (shouldEstimate) localLyricsLastEstimateAtMs = now
+    }
+    if (!shouldEstimate) return
 
-    viewModelScope.launch {
-        _isAiSyncingLyrics.value = true
-        val strings = activeStrings()
-        _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncingLyricsHint)
-        try {
-            val posMs = playbackState.value.positionMs
-            val durMs = playbackState.value.durationMs.takeIf { it > 0L } ?: track.durationMs
-            val res = withContext(Dispatchers.IO) {
-                lyricsAiSyncService.resyncLyricsTiming(
-                    track = track,
-                    syncedLrc = synced,
-                    plainLyrics = plain,
-                    currentPositionMs = posMs,
-                    trackDurationMs = durMs,
-                    hint = hint,
-                    appLanguageCode = preferences.value.appLanguageCode
-                )
-            }
-            res.onSuccess { newLrc ->
-                lyricsRepository.saveAiSyncedLyrics(
-                    trackUri = track.uriString,
-                    syncedLrc = newLrc,
-                    sourceLabel = "AI Time-Sync"
-                )
-                _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncCompleteMsg)
-            }.onFailure { err ->
-                _lyricsStatus.value = LyricsUiStatus.Message(
-                    err.localizedMessage ?: "AI lyrics sync failed"
-                )
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } finally {
-            _isAiSyncingLyrics.value = false
+    val sessionKey = localLyricsSyncSessionKey ?: return
+    val trackUri = localLyricsSyncTrackUri ?: return
+    val lines = localLyricsSyncLines
+    val durationMs = localLyricsSyncDurationMs
+    localLyricsEstimateJob = viewModelScope.launch(Dispatchers.Default) {
+        // Copy off the audio thread; the frame callback only appends.
+        val frames = synchronized(localLyricsVocalFrames) { localLyricsVocalFrames.toList() }
+        val estimate = LocalLyricsSyncEngine.estimate(
+            trackUri = trackUri,
+            lines = lines,
+            frames = frames,
+            trackDurationMs = durationMs
+        ) ?: return@launch
+        if (sessionKey != localLyricsSyncSessionKey) return@launch
+        val smoothed = smoothLocalLyricsCalibration(estimate)
+        _localLyricsCalibration.value = smoothed
+        if (smoothed.confidence >= 0.72f && smoothed.observedMs >= 30_000L) {
+            saveLocalLyricsCalibration(sessionKey, smoothed)
         }
     }
+}
+
+private fun MusicViewModel.smoothLocalLyricsCalibration(
+    estimate: LocalLyricsCalibration
+): LocalLyricsCalibration {
+    val current = _localLyricsCalibration.value
+        ?.takeIf { it.trackUri == estimate.trackUri && it.phase == LocalLyricsSyncPhase.CALIBRATED }
+        ?: return estimate.copy(
+            // A first automatic fit must not wipe a manual offset the
+            // listener already set while sync was still listening.
+            manualOffsetMs = _localLyricsCalibration.value
+                ?.takeIf { it.trackUri == estimate.trackUri }
+                ?.manualOffsetMs ?: 0L
+        )
+    // Never let one new estimate yank the active line across the song.
+    // Repeated estimates converge in bounded steps instead.
+    val shiftStep = (estimate.shiftMs - current.shiftMs).coerceIn(-1_000L, 1_000L)
+    val scaleStep = (estimate.scale - current.scale).coerceIn(-0.025, 0.025)
+    return estimate.copy(
+        manualOffsetMs = current.manualOffsetMs,
+        shiftMs = current.shiftMs + shiftStep,
+        scale = current.scale + scaleStep,
+        confidence = maxOf(current.confidence, estimate.confidence),
+        observedMs = maxOf(current.observedMs, estimate.observedMs)
+    )
+}
+
+private fun MusicViewModel.localLyricsSyncPrefs() =
+    getApplication<Application>().getSharedPreferences(
+        "enbees_local_lyrics_sync",
+        Context.MODE_PRIVATE
+    )
+
+private fun MusicViewModel.loadLocalLyricsCalibration(
+    sessionKey: String,
+    trackUri: String,
+    idlePhase: LocalLyricsSyncPhase
+): LocalLyricsCalibration {
+    val prefs = localLyricsSyncPrefs()
+    val key = sessionKey.hashCode().toString()
+    val hasFit = prefs.contains("${key}_shift")
+    return LocalLyricsCalibration(
+        trackUri = trackUri,
+        shiftMs = prefs.getLong("${key}_shift", 0L),
+        manualOffsetMs = prefs.getLong("${key}_manual", 0L),
+        scale = prefs.getFloat("${key}_scale", 1f).toDouble(),
+        confidence = prefs.getFloat("${key}_confidence", 0f),
+        observedMs = prefs.getLong("${key}_observed", 0L),
+        phase = if (hasFit) LocalLyricsSyncPhase.CALIBRATED else idlePhase
+    )
+}
+
+/**
+ * Manual lyric offset, kept beside the automatic local sync. It is a
+ * display transform layered on top of the automatic fit and saved per
+ * track and lyric text, so a listener who likes the line earlier or
+ * later keeps that preference on the next play. The stored LRC and the
+ * automatic calibration are untouched.
+ */
+internal fun MusicViewModel.shiftManualLyricsOffsetImpl(deltaMs: Long) {
+    val sessionKey = localLyricsSyncSessionKey ?: return
+    val trackUri = localLyricsSyncTrackUri ?: return
+    val current = _localLyricsCalibration.value
+        ?.takeIf { it.trackUri == trackUri }
+        ?: LocalLyricsCalibration(trackUri = trackUri)
+    val manualOffsetMs = (current.manualOffsetMs + deltaMs).coerceIn(-10_000L, 10_000L)
+    _localLyricsCalibration.value = current.copy(manualOffsetMs = manualOffsetMs)
+    val key = sessionKey.hashCode().toString()
+    localLyricsSyncPrefs().edit()
+        .putLong("${key}_manual", manualOffsetMs)
+        .apply()
+}
+
+private fun MusicViewModel.saveLocalLyricsCalibration(
+    sessionKey: String,
+    calibration: LocalLyricsCalibration
+) {
+    val key = sessionKey.hashCode().toString()
+    localLyricsSyncPrefs().edit()
+        .putLong("${key}_shift", calibration.shiftMs)
+        .putFloat("${key}_scale", calibration.scale.toFloat())
+        .putFloat("${key}_confidence", calibration.confidence)
+        .putLong("${key}_observed", calibration.observedMs)
+        .apply()
 }
 
 internal fun MusicViewModel.toggleLyricsTranslationImpl(track: TrackEntity, lines: List<String>) {

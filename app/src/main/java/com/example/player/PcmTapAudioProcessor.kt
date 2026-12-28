@@ -1,6 +1,8 @@
 package com.example.player
 
 import android.media.AudioFormat as AndroidAudioFormat
+import android.os.SystemClock
+import com.example.data.lyrics.PcmVocalFrame
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -16,21 +18,66 @@ import kotlin.math.sqrt
  * Read-only PCM tap inside our own audio pipeline. It copies samples
  * through untouched (bit-identical output) and publishes a mono
  * waveform + FFT spectrum for the visual layouts (Poster, Woofer,
- * Oscilloscope). This replaces Android's Visualizer, which needs the
+ * Oscilloscope) and vocal-activity features for local lyric sync.
+ * This replaces Android's Visualizer, which needs the
  * RECORD_AUDIO permission — the user chose no microphone permission.
  * When the USB bit-perfect path bypasses the default sink, the tap
  * simply hears nothing and the UI labels itself SIM, honestly.
  */
 object PcmTapBus {
-    @Volatile var enabled: Boolean = false
+    // Visual layouts and local lyric sync are independent consumers:
+    // closing Poster/Oscilloscope must not stop lyric calibration, and
+    // lyric calibration must not force waveform publishing.
+    @Volatile var visualEnabled: Boolean = false
+    @Volatile var lyricsSyncEnabled: Boolean = false
+    val enabled: Boolean
+        get() = visualEnabled || lyricsSyncEnabled
+
     @Volatile var audible: Boolean = false
     @Volatile var lastSampleAtMs: Long = 0L
+    @Volatile var vocalFrameListener: ((PcmVocalFrame) -> Unit)? = null
+
+    private data class PlaybackAnchor(
+        val trackUri: String,
+        val positionMs: Long,
+        val elapsedRealtimeMs: Long,
+        val isPlaying: Boolean
+    )
+
+    @Volatile private var playbackAnchor: PlaybackAnchor? = null
 
     private val lock = Any()
     private var spectrum = FloatArray(24)
     private var waveform = FloatArray(0)
     private var leftWaveform = FloatArray(0)
     private var rightWaveform = FloatArray(0)
+
+    fun updatePlaybackAnchor(trackUri: String?, positionMs: Long, isPlaying: Boolean) {
+        playbackAnchor = if (trackUri.isNullOrBlank()) {
+            null
+        } else {
+            PlaybackAnchor(
+                trackUri = trackUri,
+                positionMs = positionMs.coerceAtLeast(0L),
+                elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                isPlaying = isPlaying
+            )
+        }
+    }
+
+    /**
+     * Estimated media position for PCM reaching the tap now. Decoded PCM
+     * is queued a little ahead of the rendered position reported by the
+     * controller, so a conservative pipeline lead is included. This is
+     * an estimate, not a sample-accurate timestamp; the lyric engine
+     * therefore calibrates in 100 ms bins and smooths its result.
+     */
+    fun estimatedPositionMs(): Pair<String, Long>? {
+        val anchor = playbackAnchor ?: return null
+        if (!anchor.isPlaying) return null
+        val elapsed = (SystemClock.elapsedRealtime() - anchor.elapsedRealtimeMs).coerceAtLeast(0L)
+        return anchor.trackUri to (anchor.positionMs + elapsed + PCM_PIPELINE_LEAD_MS)
+    }
 
     fun publish(spec: FloatArray, mono: FloatArray, left: FloatArray, right: FloatArray, peak: Float) {
         synchronized(lock) {
@@ -41,6 +88,12 @@ object PcmTapBus {
         }
         audible = peak > 0.03f
         lastSampleAtMs = System.currentTimeMillis()
+    }
+
+    fun publishVocalFrame(frame: PcmVocalFrame, peak: Float) {
+        audible = peak > 0.03f
+        lastSampleAtMs = System.currentTimeMillis()
+        vocalFrameListener?.invoke(frame)
     }
 
     fun readSpectrum(binCount: Int): FloatArray {
@@ -62,6 +115,8 @@ object PcmTapBus {
     /** True when fresh PCM arrived recently (tap is really hearing). */
     fun isHearing(): Boolean =
         enabled && System.currentTimeMillis() - lastSampleAtMs < 700L
+
+    private const val PCM_PIPELINE_LEAD_MS = 250L
 }
 
 @UnstableApi
@@ -77,6 +132,8 @@ class PcmTapAudioProcessor : AudioProcessor {
     private val rightRing = FloatArray(windowSize)
     private var ringPos = 0
     private var samplesSincePublish = 0
+    private var previousVocalSpectrum: FloatArray? = null
+    private var previousCenterRms = 0f
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         inputFormat = inputAudioFormat
@@ -111,6 +168,8 @@ class PcmTapAudioProcessor : AudioProcessor {
     override fun flush() {
         outputBuffer = AudioProcessor.EMPTY_BUFFER
         ended = false
+        previousVocalSpectrum = null
+        previousCenterRms = 0f
     }
 
     override fun reset() {
@@ -118,6 +177,8 @@ class PcmTapAudioProcessor : AudioProcessor {
         inputFormat = AudioProcessor.AudioFormat.NOT_SET
         ringPos = 0
         samplesSincePublish = 0
+        previousVocalSpectrum = null
+        previousCenterRms = 0f
     }
 
     private fun analyze(buffer: ByteBuffer) {
@@ -165,15 +226,126 @@ class PcmTapAudioProcessor : AudioProcessor {
             if (a > peak) peak = a
         }
         samplesSincePublish += frames
-        // Publish roughly every 1024 frames (~23 ms at 44.1 kHz).
-        if (samplesSincePublish < windowSize) return
+        // Visuals publish roughly every 1024 frames (~23 ms at
+        // 44.1 kHz). Lyric sync only needs a feature frame about every
+        // 2048 frames, so it does not force waveform work when no
+        // visual layout is observing.
+        val publishEvery = if (PcmTapBus.visualEnabled) windowSize else windowSize * 2
+        if (samplesSincePublish < publishEvery) return
         samplesSincePublish = 0
         val mono = ordered(monoRing)
-        PcmTapBus.publish(
-            spec = spectrum(mono),
-            mono = mono,
-            left = ordered(leftRing),
-            right = ordered(rightRing),
+        val left = ordered(leftRing)
+        val right = ordered(rightRing)
+        val spec = spectrum(mono)
+        if (PcmTapBus.visualEnabled) {
+            PcmTapBus.publish(
+                spec = spec,
+                mono = mono,
+                left = left,
+                right = right,
+                peak = peak
+            )
+        }
+        if (PcmTapBus.lyricsSyncEnabled) {
+            publishVocalFeature(spec, mono, left, right, peak)
+        } else {
+            previousVocalSpectrum = null
+            previousCenterRms = 0f
+        }
+    }
+
+    /**
+     * Local vocal-activity features. Lead vocals are usually centred,
+     * concentrated in the vocal band and arrive as fresh spectral
+     * attacks; wide accompaniment puts more energy in the side channel.
+     * This cannot identify words or separate a centred lead instrument
+     * from a singer, so the lyric engine only trusts the pattern over
+     * many lines, never a single frame.
+     */
+    private fun publishVocalFeature(
+        spec: FloatArray,
+        mono: FloatArray,
+        left: FloatArray,
+        right: FloatArray,
+        peak: Float
+    ) {
+        val anchor = PcmTapBus.estimatedPositionMs() ?: return
+        var centerSquares = 0.0
+        var sideSquares = 0.0
+        var crossings = 0
+        for (i in mono.indices) {
+            val center = mono[i].toDouble()
+            val side = (left[i] - right[i]) * 0.5
+            centerSquares += center * center
+            sideSquares += side * side
+            if (i > 0 && (mono[i - 1] < 0f) != (mono[i] < 0f)) crossings++
+        }
+        val centerRms = sqrt(centerSquares / mono.size).toFloat()
+        val sideRms = sqrt(sideSquares / mono.size).toFloat()
+        val zeroCrossingRate = crossings.toFloat() / mono.size.coerceAtLeast(1)
+
+        // The 24 spectrum bins are log-spaced. At common sample rates
+        // bins 7..17 cover roughly the main vocal range; the exact
+        // edges move a little with sample rate, which is acceptable
+        // for a likelihood score.
+        var vocalBand = 0f
+        var totalBand = 0f
+        for (i in spec.indices) {
+            totalBand += spec[i]
+            if (i in 7..17) vocalBand += spec[i]
+        }
+        val vocalBandRatio = if (totalBand > 0f) vocalBand / totalBand else 0f
+        val centerDominance = centerRms / (centerRms + sideRms + 0.0001f)
+
+        fun smoothstep(value: Float, low: Float, high: Float): Float {
+            val x = ((value - low) / (high - low)).coerceIn(0f, 1f)
+            return x * x * (3f - 2f * x)
+        }
+
+        val energyScore = smoothstep(centerRms, 0.008f, 0.075f)
+        val centerScore = smoothstep(centerDominance, 0.46f, 0.74f)
+        val bandScore = smoothstep(vocalBandRatio, 0.24f, 0.62f)
+        val crossingScore = when {
+            zeroCrossingRate < 0.015f -> zeroCrossingRate / 0.015f * 0.55f
+            zeroCrossingRate <= 0.20f -> 1f
+            else -> (1f - (zeroCrossingRate - 0.20f) / 0.25f).coerceIn(0f, 1f)
+        }
+        val vocalScore = (
+            energyScore * 0.34f +
+                centerScore * 0.26f +
+                bandScore * 0.28f +
+                crossingScore * 0.12f
+            ).coerceIn(0f, 1f) * energyScore
+
+        val previous = previousVocalSpectrum
+        var positiveFlux = 0f
+        if (previous != null && previous.size == spec.size) {
+            for (i in 7..17) {
+                val delta = spec[i] - previous[i]
+                if (delta > 0f) positiveFlux += delta
+            }
+        }
+        val energyRise = (centerRms - previousCenterRms).coerceAtLeast(0f)
+        val onsetScore = (
+            smoothstep(positiveFlux, 0.08f, 0.85f) * 0.72f +
+                smoothstep(energyRise, 0.004f, 0.045f) * 0.28f
+            ).coerceIn(0f, 1f) * vocalScore
+        previousVocalSpectrum = spec.copyOf()
+        previousCenterRms = centerRms
+
+        val frameDurationMs = if (inputFormat.sampleRate > 0) {
+            windowSize * 1000L / inputFormat.sampleRate
+        } else {
+            23L
+        }
+        PcmTapBus.publishVocalFrame(
+            frame = PcmVocalFrame(
+                trackUri = anchor.first,
+                positionMs = (anchor.second - frameDurationMs / 2L).coerceAtLeast(0L),
+                vocalScore = vocalScore,
+                onsetScore = onsetScore,
+                energy = centerRms
+            ),
             peak = peak
         )
     }
