@@ -233,7 +233,7 @@ fun EnbeesApp(
                                 modifier = Modifier.size(40.dp).clip(CircleShape)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text("Apa yang baru", style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            Text("Apa yang Baru..?", style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                         }
                     },
                     text = { Text(bannerText, style = MaterialTheme.typography.bodyLarge) },

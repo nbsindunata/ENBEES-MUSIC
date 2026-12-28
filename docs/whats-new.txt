@@ -1,6 +1,4 @@
-• Roda Klasik: roda khusus volume, indikator volume live, seekbar atas bisa digeser, tombol AOD tidak terpotong
-• Lirik lebih sinkron dengan lagu
-• Laporan crash kini masuk folder Download/EnbeesMusic, gampang ditemukan dan dikirim
-• Beranda dan rekomendasi antrean lebih bersih, tanpa lagu yang tidak dicari
-• Tombol loop diperbaiki di semua layout: online repeat saja, offline shuffle dan repeat terpisah
+• Library baru: Track, Hi-Res, Album, Artis, Folder satu baris
+• Pilihan Local dan Beranda Online plus pencarian
+• Taste di-remake, beranda sesuai selera dan lagu ori saja
 • Perbaikan bug dan peningkatan performa
