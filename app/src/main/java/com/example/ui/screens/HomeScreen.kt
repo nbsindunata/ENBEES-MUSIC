@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,16 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -97,6 +86,10 @@ import com.example.viewmodel.OnlineSearchFilterOption
 @Composable
 fun HomeScreen(
     tracks: List<TrackEntity>,
+    // Unfiltered library, only for the category-row counts: `tracks`
+    // is already narrowed to Hi-Res on that tab, so counting from it
+    // would make every other count shrink while Hi-Res is selected.
+    libraryTracks: List<TrackEntity> = tracks,
     hiResCount: Int,
     currentTrackUri: String?,
     hasAudioPermission: Boolean,
@@ -495,106 +488,64 @@ fun HomeScreen(
         }
         }
 
-        if (tracks.isNotEmpty() && activeGroupFilter == null && searchQuery.isBlank()) {
+        if (libraryTracks.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             AnimatedVisibility(
-                visible = !headerCollapsed,
+                visible = !headerCollapsed || searchForcedOpen || searchQuery.isNotBlank(),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
             Column {
-            if (selectedTab == LibraryFilterTab.ALL) {
-                // Category grid (ReChord-inspired grouping, Enbees styling):
-                // the library opens on Lagu/Hi-Res/Album/Artis/Genre/Folder
-                // cards instead of a tall stats strip + chip row, so the
-                // song list below starts higher and breathes.
-                val categories = listOf(
-                    strings.libraryStatTracks to tracks.size to LibraryFilterTab.ALL,
-                    strings.tabHiRes to hiResCount to LibraryFilterTab.HIRES,
-                    strings.tabAlbums to tracks.map { it.album }.distinct().size to LibraryFilterTab.ALBUMS,
-                    strings.tabArtists to tracks.map { it.artist }.distinct().size to LibraryFilterTab.ARTISTS,
-                    "Genre" to tracks.map { normalizedGenreName(it.genre) }.distinct().size to LibraryFilterTab.GENRES,
-                    strings.tabFolders to tracks.map { it.folderName }.distinct().size to LibraryFilterTab.FOLDERS
+            // One slim icon row (Track / Hi-Res / Album / Artis / Folder)
+            // under the search field and the Local / Beranda Online
+            // selector, no cards and no silhouette artwork, so the theme
+            // backdrop stays visible and the list starts right under it.
+            // It stays visible while searching; counts are unfiltered.
+            // The list follows the tapped category: Track and Hi-Res
+            // show songs, Album/Artis/Folder show their groups first.
+            val categories = listOf(
+                LibraryCategoryItem(
+                    LibraryFilterTab.ALL, strings.libraryStatTracks,
+                    libraryTracks.size, EnbeesIcons.MusicNote
+                ),
+                LibraryCategoryItem(
+                    LibraryFilterTab.HIRES, strings.tabHiRes,
+                    hiResCount, EnbeesIcons.HiRes
+                ),
+                LibraryCategoryItem(
+                    LibraryFilterTab.ALBUMS, strings.tabAlbums,
+                    libraryTracks.map { it.album }.distinct().size, EnbeesIcons.VinylDisc
+                ),
+                LibraryCategoryItem(
+                    LibraryFilterTab.ARTISTS, strings.tabArtists,
+                    libraryTracks.map { it.artist }.distinct().size, EnbeesIcons.Artist
+                ),
+                LibraryCategoryItem(
+                    LibraryFilterTab.FOLDERS, strings.tabFolders,
+                    libraryTracks.map { it.folderName }.distinct().size, EnbeesIcons.Folder
                 )
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    categories.chunked(3).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowItems.forEach { (info, tab) ->
-                                LibraryCategoryCard(
-                                    motif = tab.name,
-                                    label = info.first,
-                                    count = info.second,
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "library_category_${tab.name.lowercase()}"
-                                ) {
-                                    activeGroupFilter = null
-                                    onSelectTab(tab)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(pillRadius))
-                            .clickable {
-                                activeGroupFilter = null
-                                onSelectTab(LibraryFilterTab.ALL)
-                            }
-                            .testTag("library_back_to_categories"),
-                        shape = RoundedCornerShape(pillRadius),
-                        color = accents.hiResGoldBg,
-                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.55f))
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                categories.forEach { category ->
+                    LibraryCategoryTabItem(
+                        category = category,
+                        selected = selectedTab == category.tab && activeGroupFilter == null,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = EnbeesIcons.ArrowBack,
-                                contentDescription = null,
-                                tint = accents.goldAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = when (selectedTab) {
-                                    LibraryFilterTab.HIRES -> strings.tabHiRes
-                                    LibraryFilterTab.ALBUMS -> strings.tabAlbums
-                                    LibraryFilterTab.ARTISTS -> strings.tabArtists
-                                    LibraryFilterTab.GENRES -> "Genre"
-                                    LibraryFilterTab.FOLDERS -> strings.tabFolders
-                                    LibraryFilterTab.ALL -> strings.tabAll
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accents.goldSoft,
-                                maxLines = 1
-                            )
-                        }
+                        activeGroupFilter = null
+                        onSelectTab(category.tab)
                     }
-                    Text(
-                        text = "${tracks.size} ${strings.libraryStatTracks.lowercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
                 }
             }
             }
             }
 
-            if (displayedTracks.isNotEmpty() &&
+            if (searchQuery.isBlank() && displayedTracks.isNotEmpty() &&
                 selectedTab != LibraryFilterTab.ALBUMS &&
                 selectedTab != LibraryFilterTab.ARTISTS &&
                 selectedTab != LibraryFilterTab.GENRES &&
@@ -953,20 +904,15 @@ fun HomeScreen(
                                                 .fillMaxWidth()
                                                 .height(62.dp)
                                                 .clip(RoundedCornerShape(material.artworkRadius))
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(
-                                                            MaterialTheme.colorScheme.primaryContainer,
-                                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                                        )
-                                                    )
-                                                )
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            val motifAccent = accents.goldAccent
-                                            val motifSoft = accents.goldSoft
-                                            Canvas(modifier = Modifier.matchParentSize()) {
-                                                drawGenreMotif(entry.key, motifAccent, motifSoft)
-                                            }
+                                            Icon(
+                                                imageVector = EnbeesIcons.Sparkles,
+                                                contentDescription = null,
+                                                tint = accents.goldAccent,
+                                                modifier = Modifier.size(30.dp)
+                                            )
                                         }
                                         Text(
                                             text = entry.key,
@@ -1130,408 +1076,72 @@ private fun sortOptionLabel(option: LibrarySortOption, strings: AppStrings): Str
     LibrarySortOption.MOST_PLAYED -> strings.sortMostPlayedDesc
 }
 
+private data class LibraryCategoryItem(
+    val tab: LibraryFilterTab,
+    val label: String,
+    val count: Int,
+    val icon: ImageVector
+)
+
+/**
+ * One entry of the slim library category row: icon, label, count in
+ * parentheses, and a short gold bar under the selected category.
+ * Transparent background on purpose so the theme backdrop shows
+ * through and the row does not cover the view.
+ */
 @Composable
-private fun LibraryCategoryCard(
-    motif: String,
-    label: String,
-    count: Int,
+private fun LibraryCategoryTabItem(
+    category: LibraryCategoryItem,
+    selected: Boolean,
     modifier: Modifier = Modifier,
-    testTag: String,
     onClick: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
-    val material = materialForTheme(LocalAppThemeOption.current)
-    Surface(
+    val contentColor = if (selected) {
+        accents.goldAccent
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(material.cardRadius))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .testTag(testTag),
-        shape = RoundedCornerShape(material.cardRadius),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.9f),
-        border = BorderStroke(material.borderWidth, accents.cardBorder.copy(alpha = 0.8f))
+            .testTag("library_category_${category.tab.name.lowercase()}")
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            )
-                        )
-                    )
-            ) {
-                val motifAccent = accents.goldAccent
-                val motifSoft = accents.goldSoft
-                // Silhouette on a spotlight stage, centered; no icon chip.
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    drawCategoryMotif(motif, motifAccent, motifSoft)
-                }
-            }
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Icon(
+            imageVector = category.icon,
+            contentDescription = category.label,
+            tint = contentColor,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = category.label.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "(${category.count})",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) accents.goldSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .width(24.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(50.dp))
+                .background(
+                    if (selected) accents.goldAccent
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0f)
                 )
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accents.goldSoft,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-/**
- * Silhouette-on-spotlight illustration per library category (chosen
- * preview "Alternatif 2"): one filled dark object with negative-space
- * detail standing in a soft cone of theme-coloured light. Filled shapes
- * stay readable at card size where the old line-art turned busy, and the
- * glow/cone colours follow the active theme while the silhouette ink
- * stays near-black like a stage shadow in every theme.
- */
-private val SilhouetteInk = Color(0xFF1D120A)
-
-private fun DrawScope.drawSpotlightStage(soft: Color) {
-    val w = size.width
-    val h = size.height
-    // Cone of light falling from above the card.
-    val cone = Path().apply {
-        moveTo(w * 0.43f, 0f)
-        lineTo(w * 0.57f, 0f)
-        lineTo(w * 0.88f, h)
-        lineTo(w * 0.12f, h)
-        close()
-    }
-    drawPath(cone, color = soft.copy(alpha = 0.16f))
-    // Warm pool of light behind the object.
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(soft.copy(alpha = 0.72f), soft.copy(alpha = 0f)),
-            center = Offset(w * 0.5f, h * 0.54f),
-            radius = h * 0.92f
         )
-    )
-}
-
-private fun DrawScope.silhouetteVinyl(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    val r = 46f * u
-    drawCircle(ink, r, Offset(cx, cy))
-    drawCircle(neg.copy(alpha = 0.75f), r * 0.62f, Offset(cx, cy), style = Stroke(3f * u))
-    drawCircle(neg, r * 0.34f, Offset(cx, cy))
-    drawCircle(ink, 4.5f * u, Offset(cx, cy))
-    val px = cx + r * 0.98f
-    val py = cy - r * 0.98f
-    drawLine(ink, Offset(px, py), Offset(cx + r * 0.30f, cy - r * 0.32f), 7f * u, StrokeCap.Round)
-    drawCircle(ink, 9f * u, Offset(px, py))
-    drawCircle(neg, 3.5f * u, Offset(px, py))
-}
-
-private fun DrawScope.silhouetteBars(cx: Float, cy: Float, u: Float, ink: Color) {
-    val heights = listOf(34f, 58f, 82f, 104f, 74f, 96f, 52f, 68f)
-    val bw = 13f * u
-    val gap = 9f * u
-    var x = cx - (heights.size * bw + (heights.size - 1) * gap) / 2f
-    for (hgt in heights) {
-        val bh = hgt * u
-        drawRoundRect(
-            color = ink,
-            topLeft = Offset(x, cy - bh / 2f),
-            size = Size(bw, bh),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw / 2f, bw / 2f)
-        )
-        x += bw + gap
-    }
-}
-
-private fun DrawScope.silhouetteAlbum(
-    cx: Float, cy: Float, u: Float, ink: Color, softInk: Color, neg: Color
-) {
-    val side = 102f * u
-    rotate(-10f, Offset(cx - 24f * u, cy + 4f * u)) {
-        drawRoundRect(
-            color = softInk,
-            topLeft = Offset(cx - 24f * u - side / 2f, cy + 4f * u - side / 2f),
-            size = Size(side, side),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f * u, 10f * u)
-        )
-    }
-    rotate(8f, Offset(cx + 16f * u, cy - 4f * u)) {
-        drawRoundRect(
-            color = ink,
-            topLeft = Offset(cx + 16f * u - side / 2f, cy - 4f * u - side / 2f),
-            size = Size(side, side),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f * u, 10f * u)
-        )
-        drawCircle(neg, 29f * u, Offset(cx + 16f * u, cy - 4f * u))
-        drawCircle(ink, 5f * u, Offset(cx + 16f * u, cy - 4f * u))
-    }
-}
-
-private fun DrawScope.silhouetteMic(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    val w = 44f * u
-    val top = cy - 62f * u
-    drawRoundRect(
-        color = ink,
-        topLeft = Offset(cx - w / 2f, top),
-        size = Size(w, 78f * u),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2f, w / 2f)
-    )
-    for (i in 0..2) {
-        val y = top + (18f + i * 16f) * u
-        drawLine(neg, Offset(cx - w / 2f + 7f * u, y), Offset(cx + w / 2f - 7f * u, y), 4f * u, StrokeCap.Round)
-    }
-    drawArc(
-        color = ink,
-        startAngle = 15f,
-        sweepAngle = 150f,
-        useCenter = false,
-        topLeft = Offset(cx - 38f * u, cy - 34f * u),
-        size = Size(76f * u, 76f * u),
-        style = Stroke(width = 8f * u, cap = StrokeCap.Round)
-    )
-    drawLine(ink, Offset(cx, cy + 38f * u), Offset(cx, cy + 58f * u), 8f * u, StrokeCap.Round)
-    drawLine(ink, Offset(cx - 30f * u, cy + 62f * u), Offset(cx + 30f * u, cy + 62f * u), 8f * u, StrokeCap.Round)
-}
-
-private fun DrawScope.silhouetteGuitar(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    rotate(38f, Offset(cx, cy)) {
-        // Neck and headstock.
-        drawRect(ink, Offset(cx - 9f * u, cy - 148f * u), Size(18f * u, 138f * u))
-        drawRoundRect(
-            color = ink,
-            topLeft = Offset(cx - 14f * u, cy - 172f * u),
-            size = Size(28f * u, 32f * u),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f * u, 6f * u)
-        )
-        // Body: small upper bout over a large lower bout.
-        drawCircle(ink, 44f * u, Offset(cx, cy - 14f * u))
-        drawCircle(ink, 58f * u, Offset(cx, cy + 52f * u))
-        drawCircle(neg, 17f * u, Offset(cx, cy - 17f * u))
-        drawRoundRect(
-            color = neg,
-            topLeft = Offset(cx - 26f * u, cy + 34f * u),
-            size = Size(52f * u, 10f * u),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f * u, 4f * u)
-        )
-    }
-}
-
-private fun DrawScope.silhouetteCrate(
-    cx: Float, cy: Float, u: Float, ink: Color, softInk: Color, neg: Color
-) {
-    // Vinyl tops peeking out of the crate.
-    for ((dx, r, col) in listOf(
-        Triple(-42f, 34f, softInk), Triple(0f, 40f, ink), Triple(42f, 34f, softInk)
-    )) {
-        drawCircle(col, r * u, Offset(cx + dx * u, cy - 58f * u))
-        drawCircle(neg, 5f * u, Offset(cx + dx * u, cy - 58f * u))
-    }
-    val topY = cy - 34f * u
-    val botY = cy + 58f * u
-    val body = Path().apply {
-        moveTo(cx - 84f * u, topY)
-        lineTo(cx + 84f * u, topY)
-        lineTo(cx + 68f * u, botY)
-        lineTo(cx - 68f * u, botY)
-        close()
-    }
-    drawPath(body, ink)
-    drawRect(ink, Offset(cx - 88f * u, topY - 8f * u), Size(176f * u, 12f * u))
-    for (dx in listOf(-48f, -16f, 16f, 48f)) {
-        drawLine(
-            neg,
-            Offset(cx + dx * u, topY + 14f * u),
-            Offset(cx + dx * 0.86f * u, botY - 12f * u),
-            6f * u,
-            StrokeCap.Round
-        )
-    }
-}
-
-private fun DrawScope.silhouetteDrum(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    // Kendang-style hand drum with two sticks.
-    drawLine(ink, Offset(cx - 62f * u, cy - 66f * u), Offset(cx - 14f * u, cy - 18f * u), 7f * u, StrokeCap.Round)
-    drawLine(ink, Offset(cx + 62f * u, cy - 66f * u), Offset(cx + 14f * u, cy - 18f * u), 7f * u, StrokeCap.Round)
-    drawCircle(ink, 8f * u, Offset(cx - 64f * u, cy - 68f * u))
-    drawCircle(ink, 8f * u, Offset(cx + 64f * u, cy - 68f * u))
-    val body = Path().apply {
-        moveTo(cx - 52f * u, cy - 26f * u)
-        lineTo(cx + 52f * u, cy - 26f * u)
-        lineTo(cx + 38f * u, cy + 58f * u)
-        lineTo(cx - 38f * u, cy + 58f * u)
-        close()
-    }
-    drawPath(body, ink)
-    drawOval(neg, Offset(cx - 52f * u, cy - 40f * u), Size(104f * u, 28f * u))
-    drawLine(neg, Offset(cx - 44f * u, cy + 6f * u), Offset(cx + 44f * u, cy + 6f * u), 5f * u, StrokeCap.Round)
-    drawLine(neg, Offset(cx - 40f * u, cy + 34f * u), Offset(cx + 40f * u, cy + 34f * u), 5f * u, StrokeCap.Round)
-}
-
-private fun DrawScope.silhouetteSax(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    val body = Path().apply {
-        moveTo(cx - 6f * u, cy - 66f * u)
-        cubicTo(cx - 6f * u, cy + 6f * u, cx + 34f * u, cy + 10f * u, cx + 34f * u, cy + 38f * u)
-        cubicTo(cx + 34f * u, cy + 66f * u, cx - 26f * u, cy + 66f * u, cx - 26f * u, cy + 36f * u)
-    }
-    drawPath(body, ink, style = Stroke(width = 17f * u, cap = StrokeCap.Round))
-    // Bell flare.
-    val bell = Path().apply {
-        moveTo(cx - 26f * u, cy + 36f * u)
-        lineTo(cx - 52f * u, cy + 12f * u)
-        lineTo(cx - 6f * u, cy + 8f * u)
-        close()
-    }
-    drawPath(bell, ink)
-    drawCircle(ink, 7f * u, Offset(cx - 6f * u, cy - 68f * u))
-    for (i in 0..2) {
-        drawCircle(neg, 3.4f * u, Offset(cx - 6f * u, cy - (34f - i * 20f) * u))
-    }
-}
-
-private fun DrawScope.drawCategoryMotif(kind: String, accent: Color, soft: Color) {
-    drawSpotlightStage(soft)
-    val cx = size.width * 0.5f
-    val cy = size.height * 0.54f
-    val u = size.height / 150f
-    val ink = SilhouetteInk
-    val softInk = ink.copy(alpha = 0.55f)
-    when (kind) {
-        "HIRES" -> silhouetteBars(cx, cy, u, ink)
-        "ALBUMS" -> silhouetteAlbum(cx, cy, u, ink, softInk, soft)
-        "ARTISTS" -> silhouetteMic(cx, cy, u, ink, soft)
-        "GENRES" -> silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
-        "FOLDERS" -> silhouetteCrate(cx, cy, u * 0.92f, ink, softInk, soft)
-        else -> silhouetteVinyl(cx, cy, u, ink, soft)
-    }
-}
-
-
-private fun DrawScope.silhouetteLightning(cx: Float, cy: Float, u: Float, color: Color) {
-    val bolt = Path().apply {
-        moveTo(cx + 14f * u, cy - 66f * u)
-        lineTo(cx - 26f * u, cy + 8f * u)
-        lineTo(cx - 2f * u, cy + 8f * u)
-        lineTo(cx - 16f * u, cy + 66f * u)
-        lineTo(cx + 30f * u, cy - 14f * u)
-        lineTo(cx + 4f * u, cy - 14f * u)
-        close()
-    }
-    drawPath(bolt, color)
-}
-
-private fun DrawScope.silhouetteCap(cx: Float, cy: Float, u: Float, ink: Color, neg: Color) {
-    // Snapback: dome + flat brim, hip-hop/rap marker.
-    drawArc(
-        color = ink,
-        startAngle = 180f,
-        sweepAngle = 180f,
-        useCenter = true,
-        topLeft = Offset(cx - 52f * u, cy - 46f * u),
-        size = Size(104f * u, 92f * u)
-    )
-    drawRoundRect(
-        color = ink,
-        topLeft = Offset(cx - 52f * u, cy - 4f * u),
-        size = Size(128f * u, 13f * u),
-        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f * u, 6f * u)
-    )
-    drawCircle(neg, 7f * u, Offset(cx, cy - 48f * u))
-    drawLine(neg, Offset(cx, cy - 44f * u), Offset(cx, cy - 6f * u), 4f * u, StrokeCap.Round)
-}
-
-private fun DrawScope.silhouetteStar(cx: Float, cy: Float, u: Float, color: Color) {
-    val star = Path()
-    for (i in 0 until 10) {
-        val angle = -Math.PI / 2 + i * Math.PI / 5
-        val radius = if (i % 2 == 0) 30f * u else 13f * u
-        val x = cx + (radius * kotlin.math.cos(angle)).toFloat()
-        val y = cy + (radius * kotlin.math.sin(angle)).toFloat()
-        if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
-    }
-    star.close()
-    drawPath(star, color)
-}
-
-/** Silhouette motif per genre family on the same spotlight stage. */
-private fun DrawScope.drawGenreMotif(genre: String, accent: Color, soft: Color) {
-    drawSpotlightStage(soft)
-    val g = genre.lowercase()
-    val cx = size.width * 0.5f
-    val cy = size.height * 0.54f
-    val u = size.height / 150f
-    val ink = SilhouetteInk
-    when {
-        // Classical first: tags like "Pop~clasiccal" are classical, and
-        // the common "clasic" typo must not fall through to pop.
-        "classic" in g || "clasic" in g || "klasik" in g || "orchestra" in g ||
-            "orkestra" in g || "symphony" in g || "piano" in g || "violin" in g -> {
-            silhouetteGuitar(cx - 8f * u, cy + 8f * u, u * 0.72f, ink, soft)
-            drawLine(
-                ink,
-                Offset(cx - 58f * u, cy + 62f * u),
-                Offset(cx + 62f * u, cy - 58f * u),
-                4f * u,
-                StrokeCap.Round
-            )
-        }
-        // Hard rock first: "Hard Rock Heavy Metal" must not collapse
-        // into the plain Heavy Metal motif.
-        "hard rock" in g || "hardrock" in g -> {
-            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
-                silhouetteGuitar(cx, cy + 6f * u, u * 0.9f, ink, soft)
-            }
-            silhouetteStar(cx - 56f * u, cy - 44f * u, u * 0.8f, soft)
-        }
-        "metal" in g -> {
-            withTransform({ scale(-1f, 1f, Offset(cx, cy)) }) {
-                silhouetteGuitar(cx - 16f * u, cy + 8f * u, u * 0.8f, ink, soft)
-            }
-            silhouetteLightning(cx + 52f * u, cy - 6f * u, u * 0.92f, soft)
-        }
-        "punk" in g -> {
-            silhouetteGuitar(cx - 14f * u, cy + 8f * u, u * 0.8f, ink, soft)
-            silhouetteLightning(cx + 54f * u, cy - 34f * u, u * 0.62f, soft)
-        }
-        "rock" in g || "alternative" in g || "indie" in g || "grunge" in g ->
-            silhouetteGuitar(cx, cy + 6f * u, u * 0.82f, ink, soft)
-        "jazz" in g || "soul" in g || "funk" in g ->
-            silhouetteSax(cx, cy, u, ink, soft)
-        "blues" in g -> {
-            silhouetteGuitar(cx - 10f * u, cy + 10f * u, u * 0.78f, ink, soft)
-            silhouetteCap(cx + 34f * u, cy - 40f * u, u * 0.62f, ink, soft)
-        }
-        "hip" in g || "rap" in g || "trap" in g ->
-            silhouetteCap(cx - 6f * u, cy - 6f * u, u * 1.05f, ink, soft)
-        "dangdut" in g || "koplo" in g || "campursari" in g ->
-            silhouetteDrum(cx, cy, u, ink, soft)
-        "electronic" in g || "edm" in g || "dance" in g || "house" in g ||
-            "techno" in g || "drum" in g || "bass" in g || "dubstep" in g ||
-            "trance" in g || "ambient" in g || "synth" in g || "electro" in g ||
-            "dj" in g ->
-            silhouetteBars(cx, cy, u, ink)
-        "country" in g || "folk" in g || "acoustic" in g || "akustik" in g -> {
-            silhouetteGuitar(cx, cy + 12f * u, u * 0.74f, ink, soft)
-            silhouetteStar(cx + 54f * u, cy - 42f * u, u * 0.66f, soft)
-        }
-        "reggae" in g || "ska" in g -> {
-            silhouetteDrum(cx - 12f * u, cy + 6f * u, u * 0.9f, ink, soft)
-            silhouetteStar(cx + 52f * u, cy - 40f * u, u * 0.7f, soft)
-        }
-        "pop" in g || "r&b" in g || "rnb" in g -> silhouetteMic(cx, cy, u, ink, soft)
-        else -> silhouetteVinyl(cx, cy, u, ink, soft)
     }
 }
 

@@ -251,6 +251,7 @@ fun EnbeesApp(
             val detectedHeadphoneLabel by viewModel.detectedHeadphoneLabel.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
+            val allLibraryTracks by viewModel.allTracks.collectAsStateWithLifecycle()
             val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
             val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
             val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -629,6 +630,7 @@ fun EnbeesApp(
                                 composable(EnbeesRoutes.LIBRARY) {
                                     HomeScreen(
                                         tracks = filteredTracks,
+                                        libraryTracks = allLibraryTracks,
                                         hiResCount = hiResTracks.size,
                                         currentTrackUri = activeTrackIdentifier,
                                         hasAudioPermission = hasAudioPermission,
