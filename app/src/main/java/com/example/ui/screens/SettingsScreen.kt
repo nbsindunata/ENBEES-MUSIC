@@ -3,7 +3,11 @@ package com.example.ui.screens
 import com.example.ui.components.EnbeesLoadingIndicator
 
 import androidx.compose.animation.AnimatedVisibility
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -73,6 +78,8 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.themeDisplayInfo
 import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.CustomWallpaperSlot
+import com.example.ui.theme.rememberCustomWallpaperBitmap
 import com.example.ui.theme.EnbeesThemeOrnamentDivider
 import com.example.ui.theme.LocalAppThemeOption
 import com.example.ui.theme.materialForTheme
@@ -118,7 +125,11 @@ fun SettingsScreen(
     onToggleAod: (Boolean) -> Unit = {},
     onSelectAodStyle: (String) -> Unit = {},
     onPreviewAod: () -> Unit = {},
-    onOpenTasteEditor: () -> Unit = {}
+    onOpenTasteEditor: () -> Unit = {},
+    onPickCustomThemeWallpaper: (Uri) -> Unit = {},
+    onClearCustomThemeWallpaper: () -> Unit = {},
+    onPickCustomPlayerWallpaper: (Uri) -> Unit = {},
+    onClearCustomPlayerWallpaper: () -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val material = materialForTheme(LocalAppThemeOption.current)
@@ -230,6 +241,44 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                CustomWallpaperRow(
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Tema Custom (Foto Sendiri)"
+                    } else {
+                        "Custom Theme (Your Photo)"
+                    },
+                    subtitle = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Foto jadi wallpaper semua layar"
+                    } else {
+                        "Your photo as wallpaper on every screen"
+                    },
+                    slot = CustomWallpaperSlot.THEME,
+                    version = preferences.customThemeWallpaperVersion,
+                    isIndonesian = currentLang == AppLanguage.INDONESIAN,
+                    onPick = onPickCustomThemeWallpaper,
+                    onClear = onClearCustomThemeWallpaper,
+                    testTagPrefix = "custom_theme_wallpaper"
+                )
+
+                CustomWallpaperRow(
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Player Custom (Foto Sendiri)"
+                    } else {
+                        "Custom Player (Your Photo)"
+                    },
+                    subtitle = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Foto hanya background player, artwork lagu tetap asli"
+                    } else {
+                        "Photo is player background only, artwork stays original"
+                    },
+                    slot = CustomWallpaperSlot.PLAYER,
+                    version = preferences.customPlayerWallpaperVersion,
+                    isIndonesian = currentLang == AppLanguage.INDONESIAN,
+                    onPick = onPickCustomPlayerWallpaper,
+                    onClear = onClearCustomPlayerWallpaper,
+                    testTagPrefix = "custom_player_wallpaper"
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1326,6 +1375,99 @@ fun SettingsScreen(
 
     if (showChangelogDialog) {
         AboutChangelogDialog(onDismiss = { showChangelogDialog = false })
+    }
+}
+
+/**
+ * One custom-photo slot row: thumbnail when a photo is set, pick/change
+ * opens the system photo picker (no storage permission needed), delete
+ * removes the copied photo and restores the normal backdrop.
+ */
+@Composable
+private fun CustomWallpaperRow(
+    title: String,
+    subtitle: String,
+    slot: CustomWallpaperSlot,
+    version: Long,
+    isIndonesian: Boolean,
+    onPick: (Uri) -> Unit,
+    onClear: () -> Unit,
+    testTagPrefix: String
+) {
+    val accents = LocalEnbeesAccents.current
+    val bitmap = rememberCustomWallpaperBitmap(slot, version)
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri -> if (uri != null) onPick(uri) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = EnbeesIcons.Palette,
+                    contentDescription = null,
+                    tint = accents.goldAccent
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        TextButton(
+            onClick = { picker.launch("image/*") },
+            modifier = Modifier.testTag(testTagPrefix + "_pick")
+        ) {
+            Text(
+                text = when {
+                    bitmap != null && isIndonesian -> "Ganti"
+                    bitmap != null -> "Change"
+                    isIndonesian -> "Pilih Foto"
+                    else -> "Pick Photo"
+                },
+                color = accents.goldAccent
+            )
+        }
+        if (bitmap != null) {
+            TextButton(
+                onClick = onClear,
+                modifier = Modifier.testTag(testTagPrefix + "_clear")
+            ) {
+                Text(
+                    text = if (isIndonesian) "Hapus" else "Remove",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

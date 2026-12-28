@@ -30,6 +30,10 @@ private val Context.enbeesTokensDataStore: DataStore<Preferences> by preferences
 data class UserAudioPreferences(
     val darkTheme: Boolean = true,
     val selectedThemeId: String = "ENBEES_SIGNATURE",
+    // Custom photo wallpaper slots: 0 = none, otherwise the copy-time
+    // version stamp of the photo in internal storage (see CustomWallpaper).
+    val customThemeWallpaperVersion: Long = 0L,
+    val customPlayerWallpaperVersion: Long = 0L,
     val eqEnabled: Boolean = true,
     val bitPerfectMode: Boolean = false,
     val activePresetName: String = "Warm Walnut",
@@ -95,6 +99,8 @@ class PreferencesRepository(private val context: Context) {
     private object Keys {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val SELECTED_THEME_ID = stringPreferencesKey("selected_theme_id")
+        val CUSTOM_THEME_WALLPAPER_VERSION = longPreferencesKey("custom_theme_wallpaper_version")
+        val CUSTOM_PLAYER_WALLPAPER_VERSION = longPreferencesKey("custom_player_wallpaper_version")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val BIT_PERFECT_MODE = booleanPreferencesKey("bit_perfect_mode")
         val ACTIVE_PRESET_NAME = stringPreferencesKey("active_preset_name")
@@ -282,6 +288,8 @@ class PreferencesRepository(private val context: Context) {
             UserAudioPreferences(
                 darkTheme = com.example.ui.theme.AppThemeOption.fromKey(savedTheme, isDarkFallback).isDark,
                 selectedThemeId = savedTheme,
+                customThemeWallpaperVersion = prefs[Keys.CUSTOM_THEME_WALLPAPER_VERSION] ?: 0L,
+                customPlayerWallpaperVersion = prefs[Keys.CUSTOM_PLAYER_WALLPAPER_VERSION] ?: 0L,
                 eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
                 bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
                 activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
@@ -372,6 +380,14 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.SELECTED_THEME_ID] = theme.name
             prefs[Keys.DARK_THEME] = theme.isDark
         }
+    }
+
+    suspend fun setCustomThemeWallpaperVersion(version: Long) {
+        context.enbeesDataStore.edit { it[Keys.CUSTOM_THEME_WALLPAPER_VERSION] = version }
+    }
+
+    suspend fun setCustomPlayerWallpaperVersion(version: Long) {
+        context.enbeesDataStore.edit { it[Keys.CUSTOM_PLAYER_WALLPAPER_VERSION] = version }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {

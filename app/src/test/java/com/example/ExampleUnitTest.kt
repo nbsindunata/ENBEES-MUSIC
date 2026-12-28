@@ -13,6 +13,7 @@ import com.example.repository.OnlinePlatform
 import com.example.repository.OnlinePlaylistSuggestion
 import com.example.repository.OnlineSearchFilter
 import com.example.repository.OnlineStreamHelpers
+import com.example.repository.OnlineStreamChartsParser
 import com.example.repository.OnlineStreamRepository
 import com.example.viewmodel.LibrarySortOption
 import com.example.viewmodel.SmartPlaylistType
@@ -2693,8 +2694,16 @@ class ExampleUnitTest {
         val noTaste = OnlineStreamHelpers.buildTasteHomeQueries(
             emptyList(), emptyList()
         )
-        assertEquals(4, noTaste.size)
-        assertEquals(2, noTaste.count { it.globalLocale })
+        // No Taste: official Charts, global then Indonesia, each
+        // carrying the previous search queries as fallback.
+        assertEquals(2, noTaste.size)
+        assertEquals("ZZ", noTaste[0].chartCountry)
+        assertEquals("ID", noTaste[1].chartCountry)
+        assertTrue(noTaste[0].globalLocale)
+        assertFalse(noTaste[1].globalLocale)
+        assertEquals(2, noTaste[0].fallbackQueries.size)
+        assertEquals(2, noTaste[1].fallbackQueries.size)
+        assertTrue(pop.all { it.chartCountry == null })
     }
 
     @Test
@@ -2810,4 +2819,37 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun chartsParser_picksSongChartPlaylistNotArtistsOrAlbums() {
+        fun candidate(title: String, browseId: String) =
+            com.example.repository.ChartPlaylistCandidate(
+                title, browseId,
+                OnlineStreamChartsParser.scoreTitle(title.lowercase())
+            )
+        val best = OnlineStreamChartsParser.bestCandidates(
+            listOf(
+                candidate("Top Artists Indonesia", "UCabc123"),
+                candidate("Top Albums Indonesia", "VLPLalbum"),
+                candidate("Top 50 Pop Music Videos Indonesia", "VLPLgenre"),
+                candidate("Weekly Top Music Videos - Indonesia", "VLPLweekly"),
+                candidate("Daily Top Music Videos - Indonesia", "VLPLdaily")
+            )
+        )
+        assertEquals("VLPLdaily", best.firstOrNull()?.browseId)
+        // A song chart outranks every video chart, and no
+        // candidate at all yields nothing (caller falls back
+        // to search).
+        val songs = OnlineStreamChartsParser.bestCandidates(
+            listOf(
+                candidate("Daily Top Music Videos - Indonesia", "VLPLdaily"),
+                candidate("Top Songs Indonesia", "VLPLsongs")
+            )
+        )
+        assertEquals("VLPLsongs", songs.firstOrNull()?.browseId)
+        assertTrue(
+            OnlineStreamChartsParser.bestCandidates(emptyList()).isEmpty()
+        )
+    }
+
 }

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -82,6 +84,8 @@ import com.example.ui.displayArtist
 import com.example.ui.displayTitle
 import com.example.ui.formatDurationClock
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.CustomWallpaperSlot
+import com.example.ui.theme.rememberCustomWallpaperBitmap
 import com.example.ui.technicalSummary
 import com.example.viewmodel.EqUiState
 import com.example.viewmodel.LyricsUiStatus
@@ -138,6 +142,9 @@ fun PlayerScreen(
     onStopAudioOutputMonitoring: () -> Unit = {},
     onSetMediaVolumeFraction: (Float) -> Unit = {},
     playerLayoutStyle: String = "ENBEES_SIGNATURE",
+    // Custom player background photo version (0 = none). Background only:
+    // the track artwork in every layout stays the original artwork.
+    customPlayerWallpaperVersion: Long = 0L,
     onSelectPlayerLayoutStyle: (String) -> Unit = {},
     audioOutputDriver: String = "AAUDIO",
     outputSampleRateMode: String = "AUTO",
@@ -337,11 +344,41 @@ fun PlayerScreen(
                 }
             )
     ) {
+        // Custom player wallpaper: the user's photo full-bleed behind
+        // everything, centre-cropped to the screen, with a palette scrim
+        // for readability. It replaces the blurred-artwork backdrop; the
+        // artwork shown by the layout itself is untouched.
+        val customPlayerBitmap = rememberCustomWallpaperBitmap(
+            CustomWallpaperSlot.PLAYER,
+            customPlayerWallpaperVersion
+        )
+        if (customPlayerBitmap != null) {
+            Image(
+                bitmap = customPlayerBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to palette.topBg.copy(alpha = 0.52f),
+                                0.55f to palette.midBg.copy(alpha = 0.66f),
+                                1.0f to palette.bottomBg.copy(alpha = 0.86f)
+                            )
+                        )
+                    )
+            )
+        }
         // Blurred artwork colour spreading to the edges, in every theme
         // and layout (Poster already is the artwork full-bleed). The
         // palette gradient stays underneath; a scrim keeps text readable.
-        if ((selectedLayout != PlayerLayoutStyle.FULL_POSTER &&
-                selectedLayout != PlayerLayoutStyle.SPEAKER_CONE) || showLyricsMode
+        if (customPlayerBitmap == null &&
+            ((selectedLayout != PlayerLayoutStyle.FULL_POSTER &&
+                selectedLayout != PlayerLayoutStyle.SPEAKER_CONE) || showLyricsMode)
         ) {
             val darkAtmosphere = palette.bottomBg.luminance() < 0.45f
             AlbumArtImage(

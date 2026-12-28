@@ -1,0 +1,1400 @@
+package com.example.viewmodel
+
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.PlaylistTrackCrossRef
+import com.example.data.local.TrackEntity
+import com.example.data.lyrics.LrcLibTrackDto
+import com.example.data.lyrics.LyricsFetchResult
+import com.example.data.lyrics.LyricsSyncHint
+import com.example.data.lyrics.LyricsTranslatorService
+import com.example.player.ShuffleModeOption
+import com.example.repository.MetadataParser
+import com.example.repository.OnlineStreamRepository
+import com.example.repository.SmartShuffleQueueBuilder
+import com.example.repository.SmartShuffleSelectionResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
+
+internal fun MusicViewModel.suggestLyricsSearchQueryImpl(track: TrackEntity): String {
+    val parsed = MetadataParser.parse(track)
+    return listOf(parsed.trueArtist, parsed.trueTitle).filter { it.isNotBlank() }.joinToString(" ").trim()
+        .ifBlank { MetadataParser.displayTitle(track) }
+}
+
+internal data class SmartShuffleLookaheadTrigger(
+    val track: TrackEntity?,
+    val currentIndex: Int,
+    val queueSize: Int,
+    val repeatMode: PlaybackRepeatMode,
+    val enabled: Boolean
+)
+
+internal fun MusicViewModel.resetSmartShuffleSession() {
+    autoPlaySimilarJob?.cancel()
+    smartShuffleLookaheadJob?.cancel()
+    smartShuffleInterleaveJob?.cancel()
+    sameGenreQueueFillJob?.cancel()
+    pendingSmartShuffleForTrackId = null
+    smartShuffleAnchorTrack = null
+    smartShufflePlaylistSeeds = emptyList()
+    smartShuffleSessionExcludedIds.clear()
+    smartShuffleTrackLabels.clear()
+    _activeRadioGenreLabel.value = ""
+    onlineStreamRepository.smartShuffleAiService.resetSession()
+}
+
+internal fun MusicViewModel.setSmartShuffleSeedAnchor(track: TrackEntity, queue: List<TrackEntity>) {
+    smartShuffleAnchorTrack = track
+    smartShufflePlaylistSeeds = if (queue.size > 1) {
+        queue.filter { it.stableId != track.stableId }.take(8)
+    } else {
+        emptyList()
+    }
+}
+
+internal fun MusicViewModel.recordSessionPlayedTrack(track: TrackEntity) {
+    synchronized(recentSessionPlayedTracks) {
+        recentSessionPlayedTracks.removeAll { it.stableId == track.stableId }
+        recentSessionPlayedTracks.add(0, track)
+        while (recentSessionPlayedTracks.size > 20) {
+            recentSessionPlayedTracks.removeAt(recentSessionPlayedTracks.lastIndex)
+        }
+    }
+}
+
+internal fun MusicViewModel.handleTrackReadyForPrefetch(readyTrack: TrackEntity) {
+    recordSessionPlayedTrack(readyTrack)
+    val snapshot = playbackState.value
+    if (snapshot.repeatMode != PlaybackRepeatMode.OFF) return
+    if (lastPrefetchedForTrackId == readyTrack.stableId && smartShuffleLookaheadJob?.isActive == true) return
+    lastPrefetchedForTrackId = readyTrack.stableId
+
+    val currentIdx = snapshot.currentIndex
+    if (currentIdx < 0) return
+
+    val nextIdx = currentIdx + 1
+    if (nextIdx < snapshot.queue.size) {
+        if (readyTrack.isOnlineStream ||
+            _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+        ) {
+            val remainingAhead = (snapshot.queue.size - 1 - currentIdx).coerceAtLeast(0)
+            if (remainingAhead < 12) {
+                ensureLongSameGenreQueueAhead(
+                    anchor = smartShuffleAnchorTrack ?: readyTrack,
+                    minAhead = 12,
+                    targetTotalAhead = 20
+                )
+            }
+        }
+        val nextTrack = snapshot.queue[nextIdx]
+        if (nextTrack.isOnlineStream && !nextTrack.uriString.startsWith("http", ignoreCase = true)) {
+            smartShuffleLookaheadJob?.cancel()
+            smartShuffleLookaheadJob = viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val resolved = onlineStreamRepository.resolveTrackForDownload(nextTrack).getOrNull()
+                        ?: return@launch
+                    val readyNext = resolved.withSyncedFavorite(favoriteStableIds.value)
+                    val keepSmart = nextTrack.stableId in playbackState.value.smartRecommendedIds
+                    audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
+                        readyTrack.stableId,
+                        readyNext,
+                        isSmartRecommendation = keepSmart
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(MusicViewModel.TAG, "Pre-buffer queue next skipped: ${t.message}")
+                }
+            }
+        }
+        return
+    }
+
+    val isSmartActive = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+    if (!readyTrack.isOnlineStream && !isSmartActive) return
+    smartShuffleLookaheadJob?.cancel()
+    smartShuffleLookaheadJob = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val anchor = smartShuffleAnchorTrack ?: readyTrack
+            val nextInfo = resolveNextSmartShuffleCandidate(
+                seedTrack = readyTrack,
+                anchorTrack = anchor,
+                playlistSeedTracks = smartShufflePlaylistSeeds
+            )
+            val nextTrack = nextInfo.pickedTrack ?: return@launch
+            val currentNow = playbackState.value
+            if (currentNow.repeatMode != PlaybackRepeatMode.OFF ||
+                currentNow.currentTrack?.stableId != readyTrack.stableId
+            ) {
+                return@launch
+            }
+            smartShuffleSessionExcludedIds.add(nextTrack.stableId)
+            smartShuffleTrackLabels[nextTrack.stableId] = buildSmartShuffleDisplayLabel(
+                track = nextTrack,
+                detectedLanguage = nextInfo.detectedLanguage,
+                detectedGenre = nextInfo.detectedGenre
+            )
+            audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
+                currentTrackStableId = readyTrack.stableId,
+                nextTrack = nextTrack,
+                isSmartRecommendation = isSmartActive
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(MusicViewModel.TAG, "Immediate pre-fetch next skipped: ${t.message}")
+        }
+    }
+}
+
+internal fun MusicViewModel.observeSmartShuffleLookahead() {
+    viewModelScope.launch {
+        combine(
+            playbackState.map {
+                SmartShuffleLookaheadTrigger(
+                    track = it.currentTrack,
+                    currentIndex = it.currentIndex,
+                    queueSize = it.queue.size,
+                    repeatMode = it.repeatMode,
+                    enabled = it.shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE
+                )
+            }.distinctUntilChangedBy {
+                listOf(it.track?.stableId, it.currentIndex, it.queueSize, it.repeatMode, it.enabled)
+            },
+            _shuffleMode
+        ) { trigger, mode ->
+            trigger.copy(enabled = mode == PlaybackShuffleMode.SMART_SHUFFLE)
+        }.collectLatest { trigger ->
+            val seedTrack = trigger.track ?: return@collectLatest
+            if ((!seedTrack.isOnlineStream && !trigger.enabled) ||
+                trigger.repeatMode != PlaybackRepeatMode.OFF
+            ) {
+                return@collectLatest
+            }
+            val remainingAhead = trigger.queueSize - 1 - trigger.currentIndex
+            if (trigger.currentIndex < 0) return@collectLatest
+            if ((seedTrack.isOnlineStream || trigger.enabled) && remainingAhead < 12) {
+                ensureLongSameGenreQueueAhead(
+                    anchor = smartShuffleAnchorTrack ?: seedTrack,
+                    minAhead = 12,
+                    targetTotalAhead = 20
+                )
+            }
+            if (remainingAhead >= 1) {
+                return@collectLatest
+            }
+            if (lastPrefetchedForTrackId == seedTrack.stableId && smartShuffleLookaheadJob?.isActive == true) {
+                return@collectLatest
+            }
+            if (smartShufflePlaylistSeeds.isNotEmpty() && preResolveQueueJob?.isActive == true) {
+                var waitedMs = 0L
+                while (preResolveQueueJob?.isActive == true && waitedMs < 1800L) {
+                    delay(150L)
+                    waitedMs += 150L
+                }
+            }
+            val latestPlayback = playbackState.value
+            val latestRemaining = latestPlayback.queue.size - 1 - latestPlayback.currentIndex
+            val isSmartNow = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+            if ((!seedTrack.isOnlineStream && !isSmartNow) ||
+                latestPlayback.repeatMode != PlaybackRepeatMode.OFF ||
+                latestPlayback.currentTrack?.stableId != seedTrack.stableId ||
+                latestPlayback.currentIndex < 0 ||
+                latestRemaining >= 1
+            ) {
+                return@collectLatest
+            }
+
+            lastPrefetchedForTrackId = seedTrack.stableId
+            smartShuffleLookaheadJob?.cancel()
+            smartShuffleLookaheadJob = launch(Dispatchers.IO) {
+                try {
+                    val anchor = smartShuffleAnchorTrack ?: seedTrack
+                    val nextInfo = resolveNextSmartShuffleCandidate(
+                        seedTrack = seedTrack,
+                        anchorTrack = anchor,
+                        playlistSeedTracks = smartShufflePlaylistSeeds
+                    )
+                    if (nextInfo.aiErrorMessage != null && nextInfo.pickedTrack == null) {
+                        withContext(Dispatchers.Main) {
+                            _statusBanner.value = nextInfo.aiErrorMessage
+                        }
+                    }
+                    val nextTrack = nextInfo.pickedTrack ?: return@launch
+                    val currentNow = playbackState.value
+                    val currentRemaining = currentNow.queue.size - 1 - currentNow.currentIndex
+                    val smartStillActive = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+                    if ((!seedTrack.isOnlineStream && !smartStillActive) ||
+                        currentNow.repeatMode != PlaybackRepeatMode.OFF ||
+                        currentNow.currentTrack?.stableId != seedTrack.stableId ||
+                        currentNow.currentIndex < 0 ||
+                        currentRemaining >= 1
+                    ) {
+                        return@launch
+                    }
+                    val repairedNext = if (
+                        onlineStreamRepository.hasBrokenOnlineArtist(nextTrack)
+                    ) {
+                        withTimeoutOrNull(4_000L) {
+                            onlineStreamRepository.repairOnlineTrackMetadata(nextTrack)
+                        } ?: nextTrack
+                    } else {
+                        nextTrack
+                    }
+                    smartShuffleSessionExcludedIds.add(repairedNext.stableId)
+                    smartShuffleTrackLabels[repairedNext.stableId] = buildSmartShuffleDisplayLabel(
+                        track = repairedNext,
+                        detectedLanguage = nextInfo.detectedLanguage,
+                        detectedGenre = nextInfo.detectedGenre
+                    )
+                    audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
+                        currentTrackStableId = seedTrack.stableId,
+                        nextTrack = repairedNext,
+                        isSmartRecommendation = smartStillActive
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(MusicViewModel.TAG, "Smart Shuffle lookahead skipped: ${t.message}")
+                }
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.observeSmartShuffleTransitionBanners() {
+    viewModelScope.launch {
+        playbackState
+            .map { it.currentTrack?.stableId }
+            .distinctUntilChanged()
+            .collect { stableId ->
+                if (stableId == null) return@collect
+                val label = smartShuffleTrackLabels.remove(stableId) ?: return@collect
+                _statusBanner.value = String.format(activeStrings().autoPlaySimilarHint, label)
+            }
+    }
+}
+
+internal fun MusicViewModel.buildSmartShuffleDisplayLabel(
+    track: TrackEntity,
+    detectedLanguage: String,
+    detectedGenre: String
+): String {
+    val cleanTitle = MetadataParser.displayTitle(track)
+    val cleanArtist = MetadataParser.displayArtist(track)
+    val meta = listOf(detectedLanguage, detectedGenre)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString(" • ")
+    return if (meta.isNotBlank()) {
+        "$cleanTitle • $cleanArtist ($meta)"
+    } else {
+        "$cleanTitle • $cleanArtist"
+    }
+}
+
+internal data class ResolvedSmartShuffleCandidate(
+    val pickedTrack: TrackEntity?,
+    val detectedLanguage: String = "",
+    val detectedGenre: String = "",
+    val aiErrorMessage: String? = null
+)
+
+internal fun MusicViewModel.snapshotFeedbackLists(): FeedbackSnapshot {
+    val bArtists = synchronized(sessionBoostedArtists) { sessionBoostedArtists.toList() }
+    val bGenres = synchronized(sessionBoostedGenres) { sessionBoostedGenres.toList() }
+    val rArtists = synchronized(sessionRejectedArtists) { sessionRejectedArtists.toList() }
+    val rGenres = synchronized(sessionRejectedGenres) { sessionRejectedGenres.toList() }
+    val rIdentityKeys = synchronized(sessionRejectedIdentityKeys) { sessionRejectedIdentityKeys.toSet() }
+    return FeedbackSnapshot(bArtists, bGenres, rArtists, rGenres, rIdentityKeys)
+}
+
+internal data class FeedbackSnapshot(
+    val boostedArtists: List<String>,
+    val boostedGenres: List<String>,
+    val rejectedArtists: List<String>,
+    val rejectedGenres: List<String>,
+    val rejectedIdentityKeys: Set<String>
+)
+
+internal suspend fun MusicViewModel.resolveNextSmartShuffleCandidate(
+    seedTrack: TrackEntity,
+    anchorTrack: TrackEntity = seedTrack,
+    playlistSeedTracks: List<TrackEntity> = emptyList()
+): ResolvedSmartShuffleCandidate {
+    val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
+    val dbRecent20 = runCatching { trackDao.getRecentlyPlayedTracksLimit20() }.getOrDefault(emptyList())
+    val historyTracks = (sessionRecent + dbRecent20 + last100PlayedTracks.value.take(20))
+        .distinctBy { it.stableId }
+        .take(20)
+    val currentQueue = playbackState.value.queue
+    val combinedRecent = (historyTracks + currentQueue).distinctBy { it.stableId }
+    val feedback = snapshotFeedbackLists()
+    val prefs = preferences.value
+    val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+    val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+    val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+    val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+        .distinctBy { it.lowercase() }
+    val extraExcluded = buildSet {
+        addAll(smartShuffleSessionExcludedIds)
+        addAll(dislikedIds)
+        add(seedTrack.stableId)
+        add(anchorTrack.stableId)
+        currentQueue.forEach { add(it.stableId) }
+        historyTracks.forEach { add(it.stableId) }
+    }
+    val mergedRejectedKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys
+
+    val skipOnlineFetch = !seedTrack.isOnlineStream && !isDeviceOnline()
+    val outcome = when {
+        skipOnlineFetch -> null
+        !seedTrack.isOnlineStream -> withTimeoutOrNull(4_500L) {
+            onlineStreamRepository.findNextSmartShuffleTrack(
+                finishedTrack = seedTrack,
+                recentlyPlayedTracks = combinedRecent,
+                extraExcludedStableIds = extraExcluded,
+                extraExcludedIdentityKeys = mergedRejectedKeys,
+                useCachedAiPool = true,
+                anchorTrack = anchorTrack,
+                playlistSeedTracks = playlistSeedTracks,
+                boostedArtists = feedback.boostedArtists,
+                boostedGenres = feedback.boostedGenres,
+                rejectedArtists = feedback.rejectedArtists,
+                rejectedGenres = feedback.rejectedGenres,
+                preferredUserGenres = userGenres,
+                preferredUserArtists = userArtists
+            )
+        }
+        else -> onlineStreamRepository.findNextSmartShuffleTrack(
+            finishedTrack = seedTrack,
+            recentlyPlayedTracks = combinedRecent,
+            extraExcludedStableIds = extraExcluded,
+            extraExcludedIdentityKeys = mergedRejectedKeys,
+            useCachedAiPool = true,
+            anchorTrack = anchorTrack,
+            playlistSeedTracks = playlistSeedTracks,
+            boostedArtists = feedback.boostedArtists,
+            boostedGenres = feedback.boostedGenres,
+            rejectedArtists = feedback.rejectedArtists,
+            rejectedGenres = feedback.rejectedGenres,
+            preferredUserGenres = userGenres,
+            preferredUserArtists = userArtists
+        )
+    }
+    val onlineSelection: SmartShuffleSelectionResult? = outcome?.selection
+    // Online-only recommendations: if the online pick fails, return
+    // nothing and let the refill retry. Substituting a local-library
+    // song here is exactly the mixing the user rejected.
+    val picked = onlineSelection?.track?.takeIf { it.isOnlineStream }
+    val readyTrack = picked?.withSyncedFavorite(favoriteStableIds.value)
+    return ResolvedSmartShuffleCandidate(
+        pickedTrack = readyTrack,
+        detectedLanguage = onlineSelection?.detectedLanguage.orEmpty(),
+        detectedGenre = onlineSelection?.detectedGenre.orEmpty(),
+        aiErrorMessage = outcome?.aiErrorMessage
+    )
+}
+
+internal fun MusicViewModel.ensureLongSameGenreQueueAhead(
+    anchor: TrackEntity,
+    minAhead: Int = 12,
+    targetTotalAhead: Int = 20,
+    delayMs: Long = 0L,
+    officialRadioOnly: Boolean? = null
+) {
+    val officialRadioOnly = officialRadioOnly ?: lastQueueOfficialRadio
+    // Local seeds get the same long same-genre radio as online seeds
+    // when Smart Shuffle is on; previously a local song only ever got
+    // one recommendation appended, so Next ran out immediately.
+    if (!anchor.isOnlineStream &&
+        _shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE
+    ) return
+    val snapshot = playbackState.value
+    if (snapshot.repeatMode != PlaybackRepeatMode.OFF) return
+    val remainingAhead = (snapshot.queue.size - 1 - snapshot.currentIndex).coerceAtLeast(0)
+    if (remainingAhead >= minAhead) return
+    if (sameGenreQueueFillJob?.isActive == true) return
+
+    sameGenreQueueFillJob = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            // Let the song that just started win the network first;
+            // recommendations stream into the queue one by one after.
+            if (delayMs > 0L) delay(delayMs)
+            val latestSnapshot = playbackState.value
+            val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
+            val dbRecent = runCatching { trackDao.getRecentlyPlayedTracksLimit20() }.getOrDefault(emptyList())
+            val historyTracks = (sessionRecent + dbRecent + latestSnapshot.queue).distinctBy { it.stableId }
+            val feedback = snapshotFeedbackLists()
+            val prefs = preferences.value
+            val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+            val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+            val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+            val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+                .distinctBy { it.lowercase() }
+            val excludedIds = buildSet {
+                addAll(smartShuffleSessionExcludedIds)
+                addAll(dislikedIds)
+                add(anchor.stableId)
+                latestSnapshot.queue.forEach { add(it.stableId) }
+                sessionRecent.forEach { add(it.stableId) }
+            }
+            // Online-only radio: recommendations always come from
+            // online sources, never mixed with the local library,
+            // even when the seed song itself is a local file.
+
+            // Up to three fill attempts: a single pass can come back
+            // short when searches/AI return few usable candidates, and
+            // nothing else retriggers the fill while the same song
+            // keeps playing. Each attempt re-excludes what is already
+            // queued so it only adds new songs.
+            var attempt = 0
+            while (attempt < 3) {
+                attempt++
+                val snapNow = playbackState.value
+                if (snapNow.repeatMode != PlaybackRepeatMode.OFF) break
+                val anchorMismatch = smartShuffleAnchorTrack?.stableId
+                    ?.let { it != anchor.stableId } == true
+                if (anchorMismatch) break
+                val remainingNow =
+                    (snapNow.queue.size - 1 - snapNow.currentIndex).coerceAtLeast(0)
+                if (remainingNow >= minAhead) break
+                val desiredNow = (targetTotalAhead - remainingNow).coerceIn(6, 20)
+                val excludedNow = excludedIds +
+                    snapNow.queue.map { it.stableId } +
+                    smartShuffleSessionExcludedIds
+                val fillDeferred = async(Dispatchers.IO) {
+                onlineStreamRepository.buildSameGenreRadioQueue(
+                anchorTrack = anchor,
+                recentlyPlayedTracks = historyTracks,
+                extraExcludedStableIds = excludedNow,
+                extraExcludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
+                playlistSeedTracks = smartShufflePlaylistSeeds,
+                boostedArtists = feedback.boostedArtists,
+                boostedGenres = feedback.boostedGenres,
+                rejectedArtists = feedback.rejectedArtists,
+                rejectedGenres = feedback.rejectedGenres,
+                targetCount = desiredNow,
+                preferredUserGenres = userGenres,
+                preferredUserArtists = userArtists,
+                officialRadioOnly = officialRadioOnly
+            ) { sel ->
+                val currentNow = playbackState.value
+                val anchorMismatchNow = smartShuffleAnchorTrack?.stableId
+                    ?.let { it != anchor.stableId } == true
+                if (currentNow.repeatMode != PlaybackRepeatMode.OFF || anchorMismatchNow) {
+                    return@buildSameGenreRadioQueue false
+                }
+                val readyTrack = sel.track.withSyncedFavorite(favoriteStableIds.value)
+                smartShuffleSessionExcludedIds.add(readyTrack.stableId)
+                onlineStreamRepository.smartShuffleAiService.currentSessionGenreBadge()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { _activeRadioGenreLabel.value = it }
+                smartShuffleTrackLabels[readyTrack.stableId] = if (officialRadioOnly) {
+                    "Radio YT Music"
+                } else {
+                    buildSmartShuffleDisplayLabel(
+                        track = readyTrack,
+                        detectedLanguage = sel.detectedLanguage,
+                        detectedGenre = sel.detectedGenre
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    val anchorStillMatches = smartShuffleAnchorTrack?.stableId
+                        ?.let { it == anchor.stableId } ?: true
+                    if (playbackState.value.repeatMode == PlaybackRepeatMode.OFF &&
+                        anchorStillMatches
+                    ) {
+                        audioPlayerManager.appendSmartShuffleTrackIfMissing(
+                            track = readyTrack,
+                            isSmartRecommendation = true
+                        )
+                    } else {
+                        false
+                    }
+                }
+                }
+                }
+                val fillResult = withTimeoutOrNull(45_000L) { fillDeferred.await() }
+                if (fillResult == null) {
+                    fillDeferred.cancel()
+                    Log.w(MusicViewModel.TAG, "[RADIO_FILL] attempt=$attempt timed out after 45s; abandoning")
+                } else {
+                    Log.i(MusicViewModel.TAG, "[RADIO_FILL] attempt=$attempt emitted=$fillResult")
+                }
+                _radioFillDiagnostic.value =
+                    onlineStreamRepository.lastRadioFillDiagnostic +
+                        if (fillResult == null) " • timeout, coba lagi lagu berikutnya" else ""
+                // A timed-out attempt may still have blocking downloads
+                // in flight; starting another attempt immediately only
+                // splits a slow link further. The next track change /
+                // lookahead retriggers the fill.
+                if (fillResult == null) break
+                if (attempt < 3) delay(2_500L)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(MusicViewModel.TAG, "Background same-genre queue fill skipped: ${t.message}")
+        }
+    }
+}
+
+internal suspend fun MusicViewModel.fetchSmartShuffleRecommendationsBatch(
+    anchorTrack: TrackEntity,
+    baseOriginals: List<TrackEntity>,
+    desiredCount: Int
+): List<TrackEntity> {
+    val count = desiredCount.coerceIn(1, 12)
+    val sessionRecent = synchronized(recentSessionPlayedTracks) { recentSessionPlayedTracks.toList() }
+    val historyTracks = (sessionRecent + last100PlayedTracks.value.take(15)).distinctBy { it.stableId }
+    val combinedRecent = (historyTracks + baseOriginals).distinctBy { it.stableId }
+    val feedback = snapshotFeedbackLists()
+    val prefs = preferences.value
+    val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+    val dislikedIdentityKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+    val userGenres = parseCsvList(prefs.favoriteGenresCsv)
+    val userArtists = parseCsvList(prefs.favoriteArtistsCsv)
+        .distinctBy { it.lowercase() }
+    val extraExcluded = buildSet {
+        addAll(smartShuffleSessionExcludedIds)
+        addAll(dislikedIds)
+        baseOriginals.forEach { add(it.stableId) }
+        historyTracks.forEach { add(it.stableId) }
+    }
+
+    val offlineOnlySeed = !anchorTrack.isOnlineStream && baseOriginals.none { it.isOnlineStream }
+    val onlineResults = if (offlineOnlySeed && !isDeviceOnline()) {
+        emptyList()
+    } else {
+        runCatching {
+            val fetchBatch: suspend () -> List<SmartShuffleSelectionResult> = {
+                onlineStreamRepository.findSmartShuffleBatch(
+                    anchorTrack = anchorTrack,
+                    recentlyPlayedTracks = combinedRecent,
+                    extraExcludedStableIds = extraExcluded,
+                    extraExcludedIdentityKeys = feedback.rejectedIdentityKeys + dislikedIdentityKeys,
+                    playlistSeedTracks = smartShufflePlaylistSeeds,
+                    boostedArtists = feedback.boostedArtists,
+                    boostedGenres = feedback.boostedGenres,
+                    rejectedArtists = feedback.rejectedArtists,
+                    rejectedGenres = feedback.rejectedGenres,
+                    count = count,
+                    preferredUserGenres = userGenres,
+                    preferredUserArtists = userArtists
+                )
+            }
+            if (offlineOnlySeed) {
+                withTimeoutOrNull(4_500L) { fetchBatch() } ?: emptyList()
+            } else {
+                fetchBatch()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    val favIds = favoriteStableIds.value
+    val collected = mutableListOf<TrackEntity>()
+    onlineResults.forEach { res ->
+        val synced = res.track.withSyncedFavorite(favIds)
+        smartShuffleTrackLabels[synced.stableId] = buildSmartShuffleDisplayLabel(
+            track = synced,
+            detectedLanguage = res.detectedLanguage,
+            detectedGenre = res.detectedGenre
+        )
+        collected.add(synced)
+    }
+
+    // Online-only: a short online batch stays short. Never top it
+    // up from the local library.
+    return collected.filter { it.isOnlineStream }
+}
+
+internal fun MusicViewModel.populateSmartShuffle3to1Queue(
+    anchor: TrackEntity,
+    baseOriginals: List<TrackEntity>,
+    deferDelayMs: Long = 0L
+) {
+    if (baseOriginals.isEmpty()) return
+    smartShuffleInterleaveJob?.cancel()
+    smartShuffleInterleaveJob = viewModelScope.launch(Dispatchers.IO) {
+        if (deferDelayMs > 0L) {
+            delay(deferDelayMs)
+        }
+        if (_shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE) return@launch
+        if (baseOriginals.size <= 3) {
+            // Single-song radio: stream ~20 same-genre recommendations
+            // into the queue as each one resolves, instead of waiting
+            // for a batch and inserting a single track.
+            ensureLongSameGenreQueueAhead(
+                anchor = anchor,
+                minAhead = 20,
+                targetTotalAhead = 20,
+                delayMs = 2_500L
+            )
+            return@launch
+        }
+        val desiredRecs = ((baseOriginals.size + 2) / 3).coerceIn(3, 12)
+        val recs = fetchSmartShuffleRecommendationsBatch(
+            anchorTrack = anchor,
+            baseOriginals = baseOriginals,
+            desiredCount = desiredRecs
+        )
+        if (recs.isEmpty() || _shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE) return@launch
+
+        val activeCurrent = playbackState.value.currentTrack
+        val interleaved = SmartShuffleQueueBuilder.interleaveRecommendations3to1(
+            originalQueue = baseOriginals,
+            currentTrackStableId = activeCurrent?.stableId ?: anchor.stableId,
+            recommendations = recs,
+            originalsPerRecommendation = 3
+        )
+        if (interleaved.smartRecommendedIds.isNotEmpty()) {
+            smartShuffleSessionExcludedIds.addAll(interleaved.smartRecommendedIds)
+            withContext(Dispatchers.Main) {
+                if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
+                    audioPlayerManager.syncQueuePreservingCurrent(
+                        newQueueIn = interleaved.queue,
+                        smartRecommendedIdsIn = interleaved.smartRecommendedIds,
+                        shuffleMode = ShuffleModeOption.SMART_SHUFFLE
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.recordNegativeSmartFeedback(track: TrackEntity) {
+    val parsed = MetadataParser.parse(track)
+    val profile = OnlineStreamRepository.detectGenreAndEraProfile(track)
+    val idKey = OnlineStreamRepository.trueIdentityKeyOrNull(track)
+    smartShuffleSessionExcludedIds.add(track.stableId)
+    if (!idKey.isNullOrBlank()) {
+        sessionRejectedIdentityKeys.add(idKey)
+    }
+    if (parsed.trueArtist.isNotBlank()) {
+        synchronized(sessionBoostedArtists) {
+            sessionBoostedArtists.removeAll { it.equals(parsed.trueArtist, ignoreCase = true) }
+        }
+        synchronized(sessionRejectedArtists) {
+            if (sessionRejectedArtists.none { it.equals(parsed.trueArtist, ignoreCase = true) }) {
+                sessionRejectedArtists.add(parsed.trueArtist)
+            }
+        }
+    }
+    val genreToken = profile.genreLabel.ifBlank { profile.searchKeywords.firstOrNull().orEmpty() }
+    if (genreToken.isNotBlank()) {
+        synchronized(sessionBoostedGenres) {
+            sessionBoostedGenres.removeAll { it.equals(genreToken, ignoreCase = true) }
+        }
+        synchronized(sessionRejectedGenres) {
+            if (sessionRejectedGenres.none { it.equals(genreToken, ignoreCase = true) }) {
+                sessionRejectedGenres.add(genreToken)
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.recordPositiveSmartFeedback(track: TrackEntity) {
+    val parsed = MetadataParser.parse(track)
+    val profile = OnlineStreamRepository.detectGenreAndEraProfile(track)
+    if (parsed.trueArtist.isNotBlank()) {
+        synchronized(sessionRejectedArtists) {
+            sessionRejectedArtists.removeAll { it.equals(parsed.trueArtist, ignoreCase = true) }
+        }
+        synchronized(sessionBoostedArtists) {
+            if (sessionBoostedArtists.none { it.equals(parsed.trueArtist, ignoreCase = true) }) {
+                sessionBoostedArtists.add(parsed.trueArtist)
+            }
+        }
+    }
+    val genreToken = profile.genreLabel.ifBlank { profile.searchKeywords.firstOrNull().orEmpty() }
+    if (genreToken.isNotBlank()) {
+        synchronized(sessionRejectedGenres) {
+            sessionRejectedGenres.removeAll { it.equals(genreToken, ignoreCase = true) }
+        }
+        synchronized(sessionBoostedGenres) {
+            if (sessionBoostedGenres.none { it.equals(genreToken, ignoreCase = true) }) {
+                sessionBoostedGenres.add(genreToken)
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.handleManualSkipNext(
+    skippedTrack: TrackEntity,
+    positionMs: Long,
+    isSmartRecommendation: Boolean
+) {
+    if (!isSmartRecommendation || positionMs >= 12_000L) return
+    recordNegativeSmartFeedback(skippedTrack)
+    if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
+        refreshRemainingSmartRecommendationsAfterFeedback()
+    }
+}
+
+internal fun MusicViewModel.refreshRemainingSmartRecommendationsAfterFeedback() {
+    val snapshot = playbackState.value
+    val current = snapshot.currentTrack ?: return
+    val baseOriginals = originalQueueBaseline.ifEmpty {
+        snapshot.queue.filterNot { it.stableId in snapshot.smartRecommendedIds }
+    }
+    if (baseOriginals.isEmpty()) return
+    populateSmartShuffle3to1Queue(anchor = current, baseOriginals = baseOriginals)
+}
+
+internal fun MusicViewModel.acceptSmartRecommendationImpl(track: TrackEntity) {
+    audioPlayerManager.markSmartRecommendationSaved(track.stableId)
+    if (originalQueueBaseline.none { it.stableId == track.stableId }) {
+        originalQueueBaseline = originalQueueBaseline + track
+    }
+    recordPositiveSmartFeedback(track)
+    val targetPlaylistId = activeCustomPlaylistId
+    viewModelScope.launch(Dispatchers.IO) {
+        ensureBackupRestoredBeforeMutation()
+        val stable = if (track.isOnlineStream) {
+            trackDao.upsertOnlineTrackPreservingStats(track).stableId
+        } else {
+            track.stableId
+        }
+        trackDao.setFavorite(stable, true)
+        audioPlayerManager.updateTrackInQueue(track.copy(isFavorite = true, canonicalUri = stable))
+        if (targetPlaylistId != null) {
+            playlistDao.addTrackToPlaylist(PlaylistTrackCrossRef(playlistId = targetPlaylistId, trackUri = stable))
+        }
+        publicBackupManager.exportCurrentDatabaseToPublicBackup(db)
+        val displayTitle = MetadataParser.displayTitle(track)
+        withContext(Dispatchers.Main) {
+            _statusBanner.value = String.format(activeStrings().smartShuffleSavedBannerFormat, displayTitle)
+        }
+    }
+}
+
+internal fun MusicViewModel.rejectSmartRecommendationImpl(track: TrackEntity) {
+    recordNegativeSmartFeedback(track)
+    audioPlayerManager.removeTrackFromQueue(track.stableId)
+    val displayTitle = MetadataParser.displayTitle(track)
+    _statusBanner.value = String.format(activeStrings().smartShuffleRejectedBannerFormat, displayTitle)
+    if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
+        refreshRemainingSmartRecommendationsAfterFeedback()
+    }
+}
+
+internal suspend fun MusicViewModel.launchResolvedSmartShuffleTrack(
+    nextInfo: ResolvedSmartShuffleCandidate,
+    expectedCurrentStableId: String? = null,
+    onlyIfPlaybackWanted: Boolean = false
+): Boolean {
+    val readyTrack = nextInfo.pickedTrack ?: return false
+    smartShuffleSessionExcludedIds.add(readyTrack.stableId)
+    val label = buildSmartShuffleDisplayLabel(
+        track = readyTrack,
+        detectedLanguage = nextInfo.detectedLanguage,
+        detectedGenre = nextInfo.detectedGenre
+    )
+    smartShuffleTrackLabels[readyTrack.stableId] = label
+    val isSmartActive = _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE
+    return withContext(Dispatchers.Main) {
+        // Recovery fallback: check-and-mutate in the same Main
+        // block, so a user Next cannot slip between the guard and
+        // the skip and get hijacked by this launch.
+        if (expectedCurrentStableId != null &&
+            playbackState.value.currentTrack?.stableId != expectedCurrentStableId
+        ) {
+            return@withContext false
+        }
+        // Recovery fallback must not force playback if the user
+        // paused while it was resolving.
+        if (onlyIfPlaybackWanted && !audioPlayerManager.isPlaybackWanted()) {
+            return@withContext false
+        }
+        audioPlayerManager.replaceOrAppendNextPrebufferedTrack(
+            currentTrackStableId = playbackState.value.currentTrack?.stableId ?: readyTrack.stableId,
+            nextTrack = readyTrack,
+            isSmartRecommendation = isSmartActive
+        )
+        if (playbackState.value.queue.size <= 1) {
+            startControllerQueue(readyTrack, listOf(readyTrack))
+        } else {
+            audioPlayerManager.skipNext()
+        }
+        _statusBanner.value = String.format(activeStrings().autoPlaySimilarHint, label)
+        true
+    }
+}
+
+internal fun MusicViewModel.handleQueueEnded(finishedTrack: TrackEntity) {
+    if (!finishedTrack.isOnlineStream && _shuffleMode.value != PlaybackShuffleMode.SMART_SHUFFLE) return
+    if (playbackState.value.repeatMode != PlaybackRepeatMode.OFF) return
+    if (autoPlaySimilarJob?.isActive == true && pendingSmartShuffleForTrackId == finishedTrack.stableId) {
+        return
+    }
+    autoPlaySimilarJob?.cancel()
+    pendingSmartShuffleForTrackId = finishedTrack.stableId
+    autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val anchor = smartShuffleAnchorTrack ?: finishedTrack
+            val nextInfo = resolveNextSmartShuffleCandidate(
+                seedTrack = finishedTrack,
+                anchorTrack = anchor,
+                playlistSeedTracks = smartShufflePlaylistSeeds
+            )
+            if (!launchResolvedSmartShuffleTrack(nextInfo) && nextInfo.aiErrorMessage != null) {
+                withContext(Dispatchers.Main) {
+                    _statusBanner.value = nextInfo.aiErrorMessage
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(MusicViewModel.TAG, "Smart shuffle selection skipped: ${t.message}")
+        } finally {
+            if (pendingSmartShuffleForTrackId == finishedTrack.stableId) {
+                pendingSmartShuffleForTrackId = null
+            }
+        }
+    }
+}
+
+/**
+ * Cancels in-flight stream healing and invalidates its result.
+ * Called on every track change (Next/Previous/queue jump/new song
+ * click/auto-advance, via AudioPlayerManager callbacks and the
+ * transport functions above) so a late heal can never overwrite
+ * the track the user moved to. Pause does not call this.
+ */
+internal fun MusicViewModel.cancelStreamHealing() {
+    streamHealingGeneration.incrementAndGet()
+    streamHealingJob?.cancel()
+    streamHealingJob = null
+}
+
+/**
+ * The track played sustainedly, so its stream is proven good:
+ * restore the full 4x-per-video healing budget (attempt count,
+ * failed strategies, excluded clients) for next time.
+ */
+internal fun MusicViewModel.resetHealingBudgetAfterSuccessfulPlayback(playedTrack: TrackEntity) {
+    if (!playedTrack.isOnlineStream) return
+    // Mirror the budget key used in handleRequestStreamHealing
+    // exactly: the YouTube videoId when there is one, otherwise
+    // the full stableId (e.g. SoundCloud), or the reset would
+    // clear a different key than the one that was counted.
+    val videoId = OnlineStreamRepository.extractVideoIdFromUrl(playedTrack.stableId)
+        ?: playedTrack.stableId
+    onlineStreamRepository.selfHealingEngine.resetHealingAttempts(videoId)
+}
+
+internal fun MusicViewModel.advanceSmartShuffleAfterError(failedTrack: TrackEntity, fallbackErrorMessage: String?) {
+    autoPlaySimilarJob?.cancel()
+    autoPlaySimilarJob = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            smartShuffleSessionExcludedIds.add(failedTrack.stableId)
+            val anchor = smartShuffleAnchorTrack ?: failedTrack
+            val nextInfo = resolveNextSmartShuffleCandidate(
+                seedTrack = failedTrack,
+                anchorTrack = anchor,
+                playlistSeedTracks = smartShufflePlaylistSeeds
+            )
+            // The user may have moved to another track while this
+            // recovery fallback was resolving; never hijack that
+            // track with a skip or an error banner.
+            if (playbackState.value.currentTrack?.stableId != failedTrack.stableId) {
+                return@launch
+            }
+            if (!launchResolvedSmartShuffleTrack(
+                    nextInfo,
+                    expectedCurrentStableId = failedTrack.stableId,
+                    onlyIfPlaybackWanted = true
+                )
+            ) {
+                withContext(Dispatchers.Main) {
+                    if (playbackState.value.currentTrack?.stableId == failedTrack.stableId) {
+                        audioPlayerManager.setSelfHealingStatus(
+                            healing = false,
+                            errorMessage = nextInfo.aiErrorMessage ?: fallbackErrorMessage ?: "Unable to recover stream."
+                        )
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            withContext(Dispatchers.Main) {
+                if (playbackState.value.currentTrack?.stableId == failedTrack.stableId) {
+                    audioPlayerManager.setSelfHealingStatus(
+                        healing = false,
+                        errorMessage = fallbackErrorMessage ?: t.localizedMessage ?: "Unable to recover stream."
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.handleRequestStreamHealing(
+    track: TrackEntity,
+    resumePositionMs: Long,
+    errorCode: Int,
+    errorMessage: String?
+): Boolean {
+    val videoId = OnlineStreamRepository.extractVideoIdFromUrl(track.stableId) ?: track.stableId
+    if (!onlineStreamRepository.selfHealingEngine.canAttemptAutoHeal(videoId, maxAttempts = 4)) {
+        if ((track.isOnlineStream || _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) &&
+            playbackState.value.repeatMode == PlaybackRepeatMode.OFF
+        ) {
+            advanceSmartShuffleAfterError(track, errorMessage)
+            return true
+        }
+        return false
+    }
+    // A new heal supersedes any previous one. The captured
+    // generation is invalidated by cancelStreamHealing() on every
+    // track change, so a result that returns after the user moved
+    // on (healing resolves are not always cooperatively
+    // cancellable) is dropped instead of overwriting the new
+    // track. Pausing does not invalidate it; the swap itself
+    // honours playWhenReady and will not force playback.
+    streamHealingJob?.cancel()
+    val healingGeneration = streamHealingGeneration.incrementAndGet()
+    streamHealingJob = viewModelScope.launch(Dispatchers.IO) {
+        val strings = activeStrings()
+        val healedResult = onlineStreamRepository.healFailedOnlineTrack(
+            track = track,
+            errorCode = errorCode,
+            errorMessage = errorMessage
+        )
+        withContext(Dispatchers.Main) {
+            val stillCurrent = streamHealingGeneration.get() == healingGeneration &&
+                playbackState.value.currentTrack?.stableId == track.stableId
+            if (!stillCurrent) {
+                Log.w(
+                    MusicViewModel.TAG,
+                    "Dropping stale healing result for ${track.stableId}; " +
+                        "current is ${playbackState.value.currentTrack?.stableId}"
+                )
+                return@withContext
+            }
+            healedResult.onSuccess { healed ->
+                val syncedFav = healed.withSyncedFavorite(favoriteStableIds.value)
+                audioPlayerManager.replaceHealedCurrentTrack(syncedFav, resumePositionMs)
+                _statusBanner.value = strings.selfHealingStreamHint
+            }.onFailure { err ->
+                Log.w(MusicViewModel.TAG, "Auto-healing could not recover ${track.stableId}: ${err.message}")
+                if ((track.isOnlineStream || _shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) &&
+                    playbackState.value.repeatMode == PlaybackRepeatMode.OFF
+                ) {
+                    advanceSmartShuffleAfterError(track, err.localizedMessage ?: errorMessage)
+                } else {
+                    audioPlayerManager.setSelfHealingStatus(
+                        healing = false,
+                        errorMessage = err.localizedMessage ?: errorMessage ?: "Unable to recover stream."
+                    )
+                }
+            }
+        }
+    }
+    return true
+}
+
+internal fun MusicViewModel.observeAutoFetchLyrics() {
+    viewModelScope.launch {
+        combine(
+            playbackState.map { it.currentTrack }.distinctUntilChangedBy { it?.uriString },
+            preferences.map { it.autoFetchLyrics to it.powerDataSaverEnabled }.distinctUntilChanged()
+        ) { track, prefsPair ->
+            Triple(track, prefsPair.first, prefsPair.second)
+        }.collectLatest { (track, autoEnabled, powerSaverEnabled) ->
+            if (track == null) {
+                _isAutoFetchingLyrics.value = false
+                return@collectLatest
+            }
+            val isOnlineTrack = track.isOnlineStream
+
+            if (powerSaverEnabled && !isOnlineTrack) {
+                _isAutoFetchingLyrics.value = false
+                return@collectLatest
+            }
+            if (!isOnlineTrack && !autoEnabled) {
+                _isAutoFetchingLyrics.value = false
+                return@collectLatest
+            }
+            if (!isOnlineTrack && autoFetchedTrackUris.contains(track.uriString)) {
+                _isAutoFetchingLyrics.value = false
+                return@collectLatest
+            }
+
+            delay(if (isOnlineTrack) 120L else 400L)
+
+            if (isOnlineTrack) {
+                val alreadyHasLyrics = lyricsRepository.hasSavedLyrics(track)
+                if (!alreadyHasLyrics) {
+                    _isAutoFetchingLyrics.value = true
+                }
+                try {
+                    coroutineScope {
+                        // Swapped/junk identity (e.g. title "ROSE &
+                        // Bruno Mars ~ Viral TikTok", artist "Too Good
+                        // to Say Goodbye") is revised against the
+                        // catalog first, so the player, queue and
+                        // lyrics all work on the real song identity.
+                        val revision = withTimeoutOrNull(6500L) {
+                            onlineStreamRepository.reviseOnlineTrackIdentity(track)
+                        }
+                        val enrichment = if (revision == null) {
+                            async {
+                                withTimeoutOrNull(2200L) {
+                                    onlineStreamRepository.enrichOnlineTrackMetadata(track)
+                                }
+                            }.await()
+                        } else {
+                            null
+                        }
+                        val workingTrack = if (revision != null) {
+                            if (revision.track != track) {
+                                audioPlayerManager.updateTrackInQueue(revision.track)
+                            }
+                            revision.track
+                        } else if (enrichment != null) {
+                            val genericArtists = setOf(
+                                "artis online", "artis ccmixter", "artis tidak diketahui", "koleksi pilihan", "bandcamp artist"
+                            )
+                            val syntheticAlbums = setOf(
+                                "musik online", "audius", "soundcloud", "hearthis", "ccmixter", "internet archive", "jiosaavn", "bandcamp", "youtube"
+                            )
+                            val updated = track.copy(
+                                filePath = enrichment.artworkUrl ?: track.filePath,
+                                artist = if (track.artist.trim().lowercase() in genericArtists && !enrichment.officialArtist.isNullOrBlank()) {
+                                    enrichment.officialArtist
+                                } else track.artist,
+                                album = if (track.album.trim().lowercase() in syntheticAlbums && !enrichment.officialAlbum.isNullOrBlank()) {
+                                    enrichment.officialAlbum
+                                } else track.album
+                            )
+                            if (updated != track) {
+                                audioPlayerManager.updateTrackInQueue(updated)
+                            }
+                            updated
+                        } else {
+                            track
+                        }
+
+                        if (!alreadyHasLyrics) {
+                            val fetched = lyricsRepository.autoFetchOnlineForTrack(
+                                track = workingTrack,
+                                preferredArtist = revision?.track?.artist
+                                    ?: enrichment?.officialArtist,
+                                preferredTitle = revision?.track?.title
+                                    ?: enrichment?.officialTitle
+                            )
+                            if (fetched != null) {
+                                autoFetchedTrackUris.add(track.uriString)
+                            }
+                        }
+                    }
+                } finally {
+                    _isAutoFetchingLyrics.value = false
+                }
+            } else {
+                if (lyricsRepository.hasSavedLyrics(track)) {
+                    autoFetchedTrackUris.add(track.uriString)
+                    _isAutoFetchingLyrics.value = false
+                    return@collectLatest
+                }
+                _isAutoFetchingLyrics.value = true
+                try {
+                    val fetched = lyricsRepository.autoFetchOnlineForTrack(track)
+                    if (fetched != null) {
+                        autoFetchedTrackUris.add(track.uriString)
+                    }
+                } finally {
+                    _isAutoFetchingLyrics.value = false
+                }
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.fetchOnlineLyricsImpl(track: TrackEntity) {
+    viewModelScope.launch {
+        _lyricsStatus.value = LyricsUiStatus.Loading
+        val enrichment = if (track.isOnlineStream) {
+            withTimeoutOrNull(2000L) { onlineStreamRepository.enrichOnlineTrackMetadata(track) }
+        } else null
+        if (enrichment != null && !enrichment.artworkUrl.isNullOrBlank()) {
+            audioPlayerManager.updateTrackInQueue(track.copy(filePath = enrichment.artworkUrl))
+        }
+        when (
+            val res = lyricsRepository.fetchOnlineForTrack(
+                track = track,
+                preferredArtist = enrichment?.officialArtist,
+                preferredTitle = enrichment?.officialTitle
+            )
+        ) {
+            is LyricsFetchResult.Success -> {
+                _lyricsStatus.value = LyricsUiStatus.Message("Synced lyrics saved for offline playback")
+            }
+            is LyricsFetchResult.Candidates -> {
+                _lyricsStatus.value = LyricsUiStatus.Candidates(res.options)
+            }
+            is LyricsFetchResult.Error -> {
+                _lyricsStatus.value = LyricsUiStatus.Message(res.message)
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.searchOnlineLyricsImpl(query: String) {
+    viewModelScope.launch {
+        _lyricsStatus.value = LyricsUiStatus.Loading
+        when (val res = lyricsRepository.searchOnlineLyrics(query)) {
+            is LyricsFetchResult.Success -> {
+                _lyricsStatus.value = LyricsUiStatus.Message("Lyrics loaded")
+            }
+            is LyricsFetchResult.Candidates -> {
+                _lyricsStatus.value = LyricsUiStatus.Candidates(res.options)
+            }
+            is LyricsFetchResult.Error -> {
+                _lyricsStatus.value = LyricsUiStatus.Message(res.message)
+            }
+        }
+    }
+}
+
+internal fun MusicViewModel.applyLyricCandidateImpl(trackUri: String, candidate: LrcLibTrackDto) {
+    viewModelScope.launch {
+        lyricsRepository.applyCandidate(trackUri, candidate)
+        _lyricsStatus.value = LyricsUiStatus.Message("Lyrics applied & saved offline")
+    }
+}
+
+internal fun MusicViewModel.saveManualLyricsImpl(trackUri: String, rawText: String) {
+    viewModelScope.launch {
+        lyricsRepository.saveManualLyrics(trackUri, rawText)
+        _lyricsStatus.value = LyricsUiStatus.Message("Lyrics saved locally")
+    }
+}
+
+internal fun MusicViewModel.importLrcFileImpl(trackUri: String, uri: Uri) {
+    viewModelScope.launch {
+        val ok = lyricsRepository.importLrcFile(trackUri, uri)
+        _lyricsStatus.value = if (ok) {
+            LyricsUiStatus.Message(".lrc file imported")
+        } else {
+            LyricsUiStatus.Message("Unable to read .lrc file")
+        }
+    }
+}
+
+internal fun MusicViewModel.dismissLyricsStatusImpl() {
+    _lyricsStatus.value = LyricsUiStatus.Idle
+}
+
+internal fun MusicViewModel.shiftLyricsTimingImpl(track: TrackEntity, deltaMs: Long) {
+    viewModelScope.launch {
+        val updated = lyricsRepository.shiftSavedLyrics(track.uriString, deltaMs)
+        val strings = activeStrings()
+        _lyricsStatus.value = if (updated != null) {
+            val sec = abs(deltaMs) / 1000.0
+            val msg = if (deltaMs < 0L) {
+                String.format(strings.lyricsShiftedEarlierFormat, sec)
+            } else {
+                String.format(strings.lyricsShiftedLaterFormat, sec)
+            }
+            LyricsUiStatus.Message(msg)
+        } else {
+            LyricsUiStatus.Message(strings.lyricsNone)
+        }
+    }
+}
+
+internal fun MusicViewModel.aiResyncLyricsImpl(track: TrackEntity, hint: LyricsSyncHint = LyricsSyncHint.AUTO_CALIBRATE) {
+    if (_isAiSyncingLyrics.value) return
+    val activeLyrics = currentLyrics.value
+    val synced = activeLyrics?.syncedLyrics.orEmpty()
+    val plain = activeLyrics?.plainLyrics.orEmpty()
+    if (synced.isBlank() && plain.isBlank()) return
+
+    viewModelScope.launch {
+        _isAiSyncingLyrics.value = true
+        val strings = activeStrings()
+        _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncingLyricsHint)
+        try {
+            val posMs = playbackState.value.positionMs
+            val durMs = playbackState.value.durationMs.takeIf { it > 0L } ?: track.durationMs
+            val res = withContext(Dispatchers.IO) {
+                lyricsAiSyncService.resyncLyricsTiming(
+                    track = track,
+                    syncedLrc = synced,
+                    plainLyrics = plain,
+                    currentPositionMs = posMs,
+                    trackDurationMs = durMs,
+                    hint = hint,
+                    appLanguageCode = preferences.value.appLanguageCode
+                )
+            }
+            res.onSuccess { newLrc ->
+                lyricsRepository.saveAiSyncedLyrics(
+                    trackUri = track.uriString,
+                    syncedLrc = newLrc,
+                    sourceLabel = "AI Time-Sync"
+                )
+                _lyricsStatus.value = LyricsUiStatus.Message(strings.aiSyncCompleteMsg)
+            }.onFailure { err ->
+                _lyricsStatus.value = LyricsUiStatus.Message(
+                    err.localizedMessage ?: "AI lyrics sync failed"
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            _isAiSyncingLyrics.value = false
+        }
+    }
+}
+
+internal fun MusicViewModel.toggleLyricsTranslationImpl(track: TrackEntity, lines: List<String>) {
+    if (lines.isEmpty()) return
+    if (_showTranslatedLyrics.value) {
+        _showTranslatedLyrics.value = false
+        return
+    }
+    val cacheKey = "${track.uriString}|${lines.size}|${lines.firstOrNull()?.hashCode() ?: 0}"
+    if (lastTranslatedKey == cacheKey && _translatedLyricsLines.value.isNotEmpty()) {
+        _showTranslatedLyrics.value = true
+        return
+    }
+    if (_isTranslatingLyrics.value) return
+    translateLyricsJob?.cancel()
+    translateLyricsJob = viewModelScope.launch {
+        _isTranslatingLyrics.value = true
+        try {
+            val targetLang = LyricsTranslatorService.resolveTargetLanguage(
+                appLanguageCode = preferences.value.appLanguageCode,
+                sampleLines = lines
+            )
+            val res = withContext(Dispatchers.IO) {
+                lyricsTranslatorService.translateLines(
+                    cacheKey = cacheKey,
+                    lines = lines,
+                    targetLanguageCode = targetLang,
+                    songTitle = MetadataParser.displayTitle(track),
+                    songArtist = MetadataParser.displayArtist(track)
+                )
+            }
+            res.onSuccess { map ->
+                lastTranslatedKey = cacheKey
+                _translatedLyricsLines.value = map
+                _showTranslatedLyrics.value = true
+            }.onFailure { err ->
+                val fallbackMsg = if (isIndonesianLocale()) {
+                    "Gagal menerjemahkan lirik. Periksa koneksi internet."
+                } else {
+                    "Failed to translate lyrics. Check your connection."
+                }
+                _lyricsStatus.value = LyricsUiStatus.Message(err.localizedMessage ?: fallbackMsg)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            _isTranslatingLyrics.value = false
+        }
+    }
+}
+
+internal fun MusicViewModel.cycleShuffleModeImpl() {
+    val currentMode = playbackState.value.shuffleMode
+    val nextMode = when (currentMode) {
+        PlaybackShuffleMode.NORMAL -> PlaybackShuffleMode.REGULAR_SHUFFLE
+        PlaybackShuffleMode.REGULAR_SHUFFLE -> PlaybackShuffleMode.SMART_SHUFFLE
+        PlaybackShuffleMode.SMART_SHUFFLE -> PlaybackShuffleMode.NORMAL
+    }
+    applyShuffleMode(nextMode)
+}
+
+internal fun MusicViewModel.toggleSmartShuffleImpl() {
+    val nextMode = if (_shuffleMode.value == PlaybackShuffleMode.SMART_SHUFFLE) {
+        PlaybackShuffleMode.NORMAL
+    } else {
+        PlaybackShuffleMode.SMART_SHUFFLE
+    }
+    applyShuffleMode(nextMode)
+}
+
+internal fun MusicViewModel.applyShuffleMode(nextMode: PlaybackShuffleMode) {
+    _shuffleMode.value = nextMode
+    viewModelScope.launch {
+        preferencesRepository.setSmartShuffleEnabled(nextMode == PlaybackShuffleMode.SMART_SHUFFLE)
+    }
+
+    val currentPlayback = playbackState.value
+    val currentQueue = currentPlayback.queue
+    val currentTrack = currentPlayback.currentTrack
+    val strings = activeStrings()
+
+    if (currentQueue.isNotEmpty() && originalQueueBaseline.isEmpty()) {
+        originalQueueBaseline = currentQueue.filterNot { it.stableId in currentPlayback.smartRecommendedIds }
+    }
+
+    when (nextMode) {
+        PlaybackShuffleMode.NORMAL,
+        PlaybackShuffleMode.REGULAR_SHUFFLE -> {
+            smartShuffleInterleaveJob?.cancel()
+            val playerMode = nextMode.toPlayerOption()
+            if (currentQueue.isNotEmpty() && currentPlayback.smartRecommendedIds.isNotEmpty()) {
+                val cleanedQueue = SmartShuffleQueueBuilder.stripUnsavedRecommendations(
+                    currentQueue = currentQueue,
+                    smartRecommendedIds = currentPlayback.smartRecommendedIds,
+                    originalBaseline = originalQueueBaseline
+                )
+                if (cleanedQueue.isNotEmpty()) {
+                    audioPlayerManager.syncQueuePreservingCurrent(
+                        newQueueIn = cleanedQueue,
+                        smartRecommendedIdsIn = emptySet(),
+                        shuffleMode = playerMode,
+                        allowQueueShrink = true
+                    )
+                } else {
+                    audioPlayerManager.setShuffleModeOption(playerMode)
+                }
+            } else {
+                audioPlayerManager.setShuffleModeOption(playerMode)
+            }
+            _statusBanner.value = if (nextMode == PlaybackShuffleMode.NORMAL) {
+                strings.shuffleModeNormal
+            } else {
+                strings.shuffleModeRegular
+            }
+        }
+
+        PlaybackShuffleMode.SMART_SHUFFLE -> {
+            audioPlayerManager.setShuffleModeOption(ShuffleModeOption.SMART_SHUFFLE)
+            _statusBanner.value = strings.shuffleModeSmart
+            if (currentTrack != null) {
+                if (smartShuffleAnchorTrack == null) {
+                    setSmartShuffleSeedAnchor(currentTrack, currentQueue)
+                }
+                val base = originalQueueBaseline.ifEmpty {
+                    currentQueue.filterNot { it.stableId in currentPlayback.smartRecommendedIds }
+                }
+                if (base.isNotEmpty()) {
+                    populateSmartShuffle3to1Queue(anchor = currentTrack, baseOriginals = base)
+                }
+            }
+        }
+    }
+}

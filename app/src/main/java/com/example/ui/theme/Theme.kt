@@ -869,6 +869,13 @@ val LocalAppThemeOption = staticCompositionLocalOf {
 }
 
 /**
+ * Version stamp of the user's custom theme wallpaper photo (0 = none).
+ * When set, the backdrop paints that photo full-bleed instead of the
+ * theme mood artwork; the palette stays the selected theme's.
+ */
+val LocalCustomThemeWallpaperVersion = staticCompositionLocalOf { 0L }
+
+/**
  * Applies a subtle, classic multi-stop vertical gradient with a delicate ambient glow
  * tailored to the currently active Enbees theme.
  */
@@ -881,6 +888,11 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
     // 2026-12-27): the mockup-derived images are pre-blurred, so what
     // shows is each theme's atmosphere and colour field, never fake UI.
     // Decoded off the main thread; the gradient paints first meanwhile.
+    val customWallpaperVersion = LocalCustomThemeWallpaperVersion.current
+    val customBitmap = rememberCustomWallpaperBitmap(
+        CustomWallpaperSlot.THEME,
+        customWallpaperVersion
+    )
     val backdropBitmap by produceState<ImageBitmap?>(null, themeOption) {
         value = themeOption.backgroundAsset?.let { asset ->
             withContext(Dispatchers.IO) {
@@ -904,11 +916,20 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
         )
         // Readability scrim over the artwork: stronger at the bottom
         // where lists and the nav bar sit.
+        // A user photo is not pre-blurred like the mood artwork, so its
+        // scrim is stronger to keep lists and headers readable.
+        val hasCustomPhoto = customBitmap != null
         val scrim = Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to accents.bgGradientTop.copy(alpha = if (isDark) 0.34f else 0.42f),
-                0.55f to accents.bgGradientMid.copy(alpha = if (isDark) 0.48f else 0.56f),
-                1.0f to accents.bgGradientBottom.copy(alpha = if (isDark) 0.66f else 0.72f)
+                0.0f to accents.bgGradientTop.copy(
+                    alpha = if (hasCustomPhoto) 0.52f else if (isDark) 0.34f else 0.42f
+                ),
+                0.55f to accents.bgGradientMid.copy(
+                    alpha = if (hasCustomPhoto) 0.66f else if (isDark) 0.48f else 0.56f
+                ),
+                1.0f to accents.bgGradientBottom.copy(
+                    alpha = if (hasCustomPhoto) 0.84f else if (isDark) 0.66f else 0.72f
+                )
             )
         )
         val topAmbient = Brush.radialGradient(
@@ -921,7 +942,7 @@ fun Modifier.enbeesClassicBackdrop(): Modifier = composed {
         )
         onDrawBehind {
             drawRect(brush = linear)
-            val bitmap = backdropBitmap
+            val bitmap = customBitmap ?: backdropBitmap
             if (bitmap != null && size.width > 0f && size.height > 0f) {
                 // Centre-crop fill.
                 val scale = maxOf(size.width / bitmap.width, size.height / bitmap.height)
@@ -1137,6 +1158,7 @@ val EnbeesShapes = Shapes(
 fun EnbeesAudioTheme(
     themeOption: AppThemeOption = AppThemeOption.ENBEES_SIGNATURE,
     darkTheme: Boolean = themeOption.isDark,
+    customThemeWallpaperVersion: Long = 0L,
     content: @Composable () -> Unit
 ) {
     val spec = themeSpecFor(themeOption)
@@ -1157,7 +1179,8 @@ fun EnbeesAudioTheme(
 
     CompositionLocalProvider(
         LocalEnbeesAccents provides spec.accents,
-        LocalAppThemeOption provides themeOption
+        LocalAppThemeOption provides themeOption,
+        LocalCustomThemeWallpaperVersion provides customThemeWallpaperVersion
     ) {
         MaterialTheme(
             colorScheme = spec.colorScheme,

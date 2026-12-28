@@ -3158,7 +3158,7 @@ class OnlineStreamRepository(
         return tracks.distinctBy { it.uriString }.take(25)
     }
 
-    private fun collectMusicHomeItems(node: Any?, tracks: MutableList<TrackEntity>) {
+    internal fun collectMusicHomeItems(node: Any?, tracks: MutableList<TrackEntity>) {
         when (node) {
             is JSONObject -> {
                 node.optJSONObject("musicResponsiveListItemRenderer")
@@ -3225,9 +3225,21 @@ class OnlineStreamRepository(
             ?.optString("url")?.takeIf { it.startsWith("http") }
             ?.replace(Regex("""=w\d+-h\d+"""), "=w544-h544")
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        // Playlist rows carry the duration in a fixed column;
+        // search rows may not. Zero stays unknown, never guessed.
+        val fixed = item.optJSONArray("fixedColumns")
+        val durationMs = if (fixed != null && fixed.length() > 0) {
+            parseInnerTubeDurationMs(
+                extractInnerTubeText(
+                    fixed.optJSONObject(0)
+                        ?.optJSONObject("musicResponsiveListItemFixedColumnRenderer")
+                        ?.optJSONObject("text")
+                )
+            )
+        } else 0L
         return buildOnlineTrack(
             "enbees://youtube/$videoId", title, artist, "YouTube",
-            0L, thumb, OnlinePlatform.YOUTUBE, "audio/mp4", "AAC", 44100, 16, 128
+            durationMs, thumb, OnlinePlatform.YOUTUBE, "audio/mp4", "AAC", 44100, 16, 128
         )
     }
 

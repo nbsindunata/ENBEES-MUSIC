@@ -10,6 +10,9 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/enbees_tokens.preferences_pb" />
+        <!-- Personal custom wallpaper photos are not cloud-backed-up;
+             device-to-device transfer below still carries them. -->
+        <exclude domain="file" path="custom_wallpaper/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/enbees_tokens.preferences_pb" />

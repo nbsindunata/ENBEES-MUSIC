@@ -670,8 +670,20 @@ internal object OnlineStreamHelpers {
     }
 
 
-    /** One YouTube Music home query plus the locale it must run in. */
-    data class TasteHomeQuery(val query: String, val globalLocale: Boolean)
+    /**
+     * One YouTube Music home source plus the locale it must run
+     * in. A non-null [chartCountry] means the official Charts
+     * page for that country (ZZ global, ID Indonesia) instead of
+     * a search; [fallbackQueries] are the previous search-based
+     * sources, used only when the chart fails or comes back thin,
+     * so the home can never go blank on a chart change.
+     */
+    data class TasteHomeQuery(
+        val query: String,
+        val globalLocale: Boolean,
+        val chartCountry: String? = null,
+        val fallbackQueries: List<TasteHomeQuery> = emptyList()
+    )
 
     // Explicit query per curated Taste genre. Query language decides
     // what YouTube Music returns: an Indonesian-phrased query for a
@@ -718,8 +730,9 @@ internal object OnlineStreamHelpers {
      * is mixed in, so Pop alone is English/global pop only and
      * Dangdut alone is Indonesian only. At most three artists and
      * three genres run, interleaved so no single pick owns the top.
-     * No Taste keeps the established default: global trending plus
-     * honestly Indonesian shelves. The local library is never read.
+     * No Taste reads the official Charts page: global trending
+     * first, Indonesian chart after, each with the previous
+     * search queries as fallback. The local library is never read.
      */
     fun buildTasteHomeQueries(
         favoriteGenres: List<String>,
@@ -730,11 +743,26 @@ internal object OnlineStreamHelpers {
         val artists = favoriteArtists.map { it.trim() }
             .filter { it.isNotBlank() }.distinctBy { it.lowercase() }.take(3)
         if (genres.isEmpty() && artists.isEmpty()) {
+            // No Taste: official Charts trending, global first,
+            // Indonesian after. Each chart carries the previous
+            // search queries as its fallback.
             return listOf(
-                TasteHomeQuery("billboard hot 100 top songs", true),
-                TasteHomeQuery("global top 50 songs", true),
-                TasteHomeQuery("lagu indonesia hits terpopuler", false),
-                TasteHomeQuery("lagu viral indonesia terpopuler", false)
+                TasteHomeQuery(
+                    "youtube music charts global", true,
+                    chartCountry = "ZZ",
+                    fallbackQueries = listOf(
+                        TasteHomeQuery("billboard hot 100 top songs", true),
+                        TasteHomeQuery("global top 50 songs", true)
+                    )
+                ),
+                TasteHomeQuery(
+                    "youtube music charts indonesia", false,
+                    chartCountry = "ID",
+                    fallbackQueries = listOf(
+                        TasteHomeQuery("lagu indonesia hits terpopuler", false),
+                        TasteHomeQuery("lagu viral indonesia terpopuler", false)
+                    )
+                )
             )
         }
         val genreQueries = genres.map { genre ->

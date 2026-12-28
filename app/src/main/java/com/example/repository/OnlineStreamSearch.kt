@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
 // Unified search and Online Home discovery, split out of
 // OnlineStreamRepository without logic changes. These are internal
@@ -481,7 +482,11 @@ internal suspend fun OnlineStreamRepository.searchUnifiedImpl(
  *    genres and artists query in Indonesian. Taste set means only
  *    Taste queries run: no global or Indonesian filler shelves are
  *    mixed in, so Pop alone shows English/global pop only.
- * 2. Every query is YouTube Music Songs search only. There is no
+ * 2. Taste queries are YouTube Music Songs search only. With no
+ *    Taste, the sources are the official Charts page (global,
+ *    then Indonesia); a chart that fails or survives filtering
+ *    too thinly falls back to the previous search queries, and
+ *    that fallback bundle is never cached. There is no
  *    regular-YouTube or other-platform fallback on the home, and
  *    the local library never personalizes it.
  * 3. Results keep YouTube Music's own order, interleaved round
@@ -511,12 +516,14 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     val personalized = favoriteGenres.any { it.isNotBlank() } ||
         favoriteArtists.any { it.isNotBlank() }
     // v2: bundles cached by the old reranked Taste path must not
-    // repaint the home after this remake.
+    // repaint the home after this remake. v3: no-Taste home now
+    // reads the official Charts page, so search-era bundles must
+    // not repaint it either.
     val cacheKey = if (personalized) {
         "yt-taste-v2|" + plan.joinToString("|") {
             it.query.lowercase() + if (it.globalLocale) "@en" else "@id"
         }
-    } else "yt-home-v2"
+    } else "yt-home-v3"
     val cached = searchCache[cacheKey]
     if (cached != null &&
         System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -585,16 +592,64 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
         }
     }
 
+    // Charts sources that actually delivered; a fallback-only
+    // bundle is emitted but never cached, so the next home open
+    // retries the official chart instead of painting search
+    // results for half an hour.
+    val chartSources = plan.count { it.chartCountry != null }
+    val chartDelivered = AtomicInteger(0)
     val jobs = plan.mapIndexed { queryIndex, tasteQuery ->
         launch(Dispatchers.IO) {
-            val songs = withTimeoutOrNull(7500L) {
-                runCatching {
-                    fetchYouTubeMusicSongs(
-                        tasteQuery.query,
-                        globalLocale = tasteQuery.globalLocale
-                    )
-                }.getOrDefault(emptyList())
-            }.orEmpty()
+            val chartCountry = tasteQuery.chartCountry
+            val songs = if (chartCountry != null) {
+                val chart = withTimeoutOrNull(6000L) {
+                    runCatching {
+                        fetchYouTubeMusicCharts(chartCountry)
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+                // Accept the chart only when enough of it survives
+                // the same discovery filters present() applies;
+                // a music-video chart full of official-video
+                // titles must not shrink the home.
+                val usable = chart.count { track ->
+                    (track.durationMs == 0L ||
+                        track.durationMs in 60_000L..600_000L) &&
+                        !OnlineStreamRepository.isNonOriginalDiscoveryTrack(track) &&
+                        !OnlineStreamRepository.isBannedIndianDiscoveryTrack(track) &&
+                        !OnlineStreamRepository.isChildrensOrNoveltyTrack(track) &&
+                        !OnlineStreamRepository.isGenericBackgroundBeatTrack(track)
+                }
+                if (usable >= 20) {
+                    chartDelivered.incrementAndGet()
+                    chart
+                } else {
+                    // Chart failed or thin: previous search-based
+                    // sources, in their established order.
+                    coroutineScope {
+                        tasteQuery.fallbackQueries.map { fallback ->
+                            async {
+                                withTimeoutOrNull(7500L) {
+                                    runCatching {
+                                        fetchYouTubeMusicSongs(
+                                            fallback.query,
+                                            globalLocale = fallback.globalLocale
+                                        )
+                                    }.getOrDefault(emptyList())
+                                }.orEmpty()
+                            }
+                        }.awaitAll().flatten()
+                    }
+                }
+            } else {
+                withTimeoutOrNull(7500L) {
+                    runCatching {
+                        fetchYouTubeMusicSongs(
+                            tasteQuery.query,
+                            globalLocale = tasteQuery.globalLocale
+                        )
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
             if (songs.isNotEmpty()) {
                 mutex.withLock { collected.add(queryIndex to songs) }
             }
@@ -623,7 +678,9 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     val enriched = runCatching {
         enrichDiscoveryArtwork(finalBundle, resortTrending = false)
     }.getOrDefault(finalBundle)
-    if (enriched.tracks.isNotEmpty()) {
+    if (enriched.tracks.isNotEmpty() &&
+        chartDelivered.get() >= chartSources
+    ) {
         searchCache[cacheKey] = OnlineStreamRepository.CachedSearchEntry(System.currentTimeMillis(), enriched)
     }
     if (enriched != finalBundle) {

@@ -208,7 +208,11 @@ fun EnbeesApp(
         LocalAppStrings provides localizedStrings,
         LocalTrackArtworkLoader provides artworkLoader
     ) {
-        EnbeesAudioTheme(themeOption = activeTheme, darkTheme = activeTheme.isDark) {
+        EnbeesAudioTheme(
+            themeOption = activeTheme,
+            darkTheme = activeTheme.isDark,
+            customThemeWallpaperVersion = preferences.customThemeWallpaperVersion
+        ) {
             val strings = LocalAppStrings.current
             val navController = rememberNavController()
             val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -805,6 +809,10 @@ fun EnbeesApp(
                                         activeTheme = activeTheme,
                                         updateCheckStatus = updateCheckStatus,
                                         onSelectTheme = viewModel::setSelectedTheme,
+                                        onPickCustomThemeWallpaper = viewModel::setCustomThemeWallpaper,
+                                        onClearCustomThemeWallpaper = viewModel::clearCustomThemeWallpaper,
+                                        onPickCustomPlayerWallpaper = viewModel::setCustomPlayerWallpaper,
+                                        onClearCustomPlayerWallpaper = viewModel::clearCustomPlayerWallpaper,
                                         onSelectLanguage = viewModel::setAppLanguage,
                                         onTogglePrioritizeHiRes = viewModel::setPrioritizeHiResSort,
                                         onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
@@ -906,6 +914,7 @@ fun EnbeesApp(
                         onStopAudioOutputMonitoring = viewModel::stopAudioOutputMonitoring,
                         onSetMediaVolumeFraction = viewModel::setMediaVolumeFraction,
                         playerLayoutStyle = preferences.playerLayoutStyle,
+                        customPlayerWallpaperVersion = preferences.customPlayerWallpaperVersion,
                         onSelectPlayerLayoutStyle = viewModel::setPlayerLayoutStyle,
                         audioOutputDriver = preferences.audioOutputDriver,
                         outputSampleRateMode = preferences.outputSampleRateMode,

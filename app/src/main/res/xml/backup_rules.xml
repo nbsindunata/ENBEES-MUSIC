@@ -8,4 +8,6 @@
 -->
 <full-backup-content>
     <exclude domain="file" path="datastore/enbees_tokens.preferences_pb" />
+    <!-- Personal custom wallpaper photos stay on the device. -->
+    <exclude domain="file" path="custom_wallpaper/" />
 </full-backup-content>
