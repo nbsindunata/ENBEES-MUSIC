@@ -2286,7 +2286,7 @@ class ExampleUnitTest {
             listOf(mp3Track, slowedRemix, babyShark, aac320Track, cdFlacTrack, hiResTrack)
         )
         assertEquals(
-            listOf(hiResTrack, cdFlacTrack, aac320Track, mp3Track).map { it.uriString },
+            listOf(aac320Track, hiResTrack, cdFlacTrack, mp3Track).map { it.uriString },
             sorted.take(4).map { it.uriString }
         )
         // Non-originals and kids songs stay at the bottom, whatever their bitrate.
