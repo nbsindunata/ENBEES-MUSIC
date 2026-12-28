@@ -181,6 +181,8 @@ Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes ar
 
 ## Look & Lyrics
 {themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
+Custom Theme and Custom Player: your own photo as wallpaper on every screen and as the player background, song artwork stays original.
+One-row Library — Track, Hi-Res, Album, Artist, Folder — with a Local / Online Home selector. Home follows your Taste, original songs only.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
@@ -373,6 +375,8 @@ Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes ar
 
 ## Look & Lyrics
 {themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
+Custom Theme and Custom Player: your own photo as wallpaper on every screen and as the player background, song artwork stays original.
+One-row Library — Track, Hi-Res, Album, Artist, Folder — with a Local / Online Home selector. Home follows your Taste, original songs only.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
@@ -565,6 +569,8 @@ Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes ar
 
 ## Look & Lyrics
 {themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
+Custom Theme and Custom Player: your own photo as wallpaper on every screen and as the player background, song artwork stays original.
+One-row Library — Track, Hi-Res, Album, Artist, Folder — with a Local / Online Home selector. Home follows your Taste, original songs only.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
@@ -757,6 +763,8 @@ Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes ar
 
 ## Look & Lyrics
 {themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
+Custom Theme and Custom Player: your own photo as wallpaper on every screen and as the player background, song artwork stays original.
+One-row Library — Track, Hi-Res, Album, Artist, Folder — with a Local / Online Home selector. Home follows your Taste, original songs only.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"

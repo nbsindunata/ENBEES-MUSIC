@@ -54,6 +54,7 @@ import com.example.player.PlaybackUiState
 import com.example.player.PowerDataSaverConfig
 import com.example.repository.MetadataParser
 import com.example.repository.OnlinePlatform
+import com.example.repository.OnlineHomeSection
 import com.example.repository.OnlinePlaylistSuggestion
 import com.example.repository.OnlineStreamRepository
 import com.example.ui.components.OnlineSourceBrand
@@ -267,6 +268,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val onlineSearchSuggestions: StateFlow<List<String>> = _onlineSearchSuggestions.asStateFlow()
 
     private val _rawOnlineTracks = MutableStateFlow<List<TrackEntity>>(emptyList())
+    private val _rawOnlineHomeSections =
+        MutableStateFlow<List<OnlineHomeSection>>(emptyList())
     private val _onlinePlaylists = MutableStateFlow<List<OnlinePlaylistSuggestion>>(emptyList())
 
     private val _resolvingOnlineTrackUri = MutableStateFlow<String?>(null)
@@ -427,6 +430,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
         list.filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
             .map { it.withSyncedFavorite(favIds) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val onlineHomeSections: StateFlow<List<OnlineHomeSection>> = combine(
+        _rawOnlineHomeSections,
+        favoriteStableIds,
+        preferences
+    ) { sections, favIds, prefs ->
+        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
+        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        sections.map { section ->
+            section.copy(
+                tracks = section.tracks
+                    .filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
+                    .map { it.withSyncedFavorite(favIds) }
+            )
+        }.filter { it.tracks.isNotEmpty() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val onlinePlaylists: StateFlow<List<OnlinePlaylistUi>> = _onlinePlaylists
@@ -1250,8 +1269,36 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 // finger (misclick glitch).
                                 if (firstPaint) {
                                     _rawOnlineTracks.value = bundle.tracks
+                                    _rawOnlineHomeSections.value = bundle.homeSections
                                     _onlinePlaylists.value = bundle.playlists
                                 } else {
+                                    // Sections merge by title with the
+                                    // same freeze rule as tracks:
+                                    // existing order stays, metadata
+                                    // refreshes in place, new songs
+                                    // append inside their own section.
+                                    val incomingSections =
+                                        bundle.homeSections.associateBy { it.title }
+                                    val existingTitles =
+                                        _rawOnlineHomeSections.value.map { it.title }.toSet()
+                                    _rawOnlineHomeSections.value =
+                                        _rawOnlineHomeSections.value.map { section ->
+                                            val incoming = incomingSections[section.title]
+                                                ?: return@map section
+                                            val incomingById =
+                                                incoming.tracks.associateBy { it.stableId }
+                                            val sectionIds =
+                                                section.tracks.map { it.stableId }.toSet()
+                                            section.copy(
+                                                tracks = section.tracks.map {
+                                                    incomingById[it.stableId] ?: it
+                                                } + incoming.tracks.filterNot {
+                                                    it.stableId in sectionIds
+                                                }
+                                            )
+                                        } + bundle.homeSections.filterNot {
+                                            it.title in existingTitles
+                                        }
                                     val incomingById = bundle.tracks.associateBy { it.stableId }
                                     val existingIds = _rawOnlineTracks.value.map { it.stableId }.toSet()
                                     _rawOnlineTracks.value =
@@ -1301,6 +1348,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             if (bundle.tracks.isNotEmpty() || bundle.playlists.isNotEmpty()) {
                                 receivedAnyResult = true
                                 _rawOnlineTracks.value = bundle.tracks
+                                _rawOnlineHomeSections.value = emptyList()
                                 _onlinePlaylists.value = bundle.playlists
                                 _onlineError.value = null
                                 _isSearchingOnline.value = false
@@ -1315,6 +1363,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             } else if (!receivedAnyResult) {
                                 _rawOnlineTracks.value = emptyList()
+                                _rawOnlineHomeSections.value = emptyList()
                                 _onlinePlaylists.value = emptyList()
                             }
                         }.onFailure { err ->
@@ -2346,11 +2395,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveTastePreferences(genres: List<String>, artists: List<String>) {
         viewModelScope.launch {
-            preferencesRepository.saveTastePreferences(
-                genres = genres,
-                artists = artists,
-                markOnboardingCompleted = true
-            )
+            // Guarded: a DataStore write failure here used to be an
+            // uncaught exception in viewModelScope, which force-closes
+            // the app the moment the user changes Taste. The home
+            // refresh below is already failure-tolerant; saving must
+            // be too, with an honest banner instead of a crash.
+            try {
+                preferencesRepository.saveTastePreferences(
+                    genres = genres,
+                    artists = artists,
+                    markOnboardingCompleted = true
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "saveTastePreferences failed", t)
+                _statusBanner.value = if (isIndonesianLocale()) {
+                    "Gagal menyimpan selera musik, coba lagi"
+                } else {
+                    "Failed to save music taste, please try again"
+                }
+                return@launch
+            }
             if (_onlineQuery.value.isBlank() && isOnlineMode.value) {
                 searchOnlineMusic("")
             }

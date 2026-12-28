@@ -41,9 +41,19 @@ data class OnlinePlaylistSuggestion(
     val preloadedTracks: List<TrackEntity> = emptyList()
 )
 
+data class OnlineHomeSection(
+    val title: String,
+    val tracks: List<TrackEntity>
+)
+
 data class OnlineSearchResultBundle(
     val tracks: List<TrackEntity>,
-    val playlists: List<OnlinePlaylistSuggestion>
+    val playlists: List<OnlinePlaylistSuggestion>,
+    // Home only: tracks grouped by the source that produced them
+    // (global chart, Indonesian chart, one Taste genre/artist), so
+    // shelf labels can honestly name their contents instead of
+    // slicing one mixed list under neutral titles.
+    val homeSections: List<OnlineHomeSection> = emptyList()
 )
 
 data class OnlineTrackEnrichment(

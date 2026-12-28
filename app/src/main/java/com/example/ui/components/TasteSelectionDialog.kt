@@ -59,7 +59,9 @@ import coil.compose.AsyncImage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalEnbeesAccents
 import java.net.URL
+import java.util.Collections
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -94,12 +96,16 @@ private val GENRE_GRADIENTS = listOf(
     listOf(Color(0xFF6E8A2B), Color(0xFF2E3E12))
 )
 
-private val artistImageCache = mutableMapOf<String, String?>()
+// Written from parallel async fetches on IO threads (genre and artist
+// grids at once): a plain HashMap is not safe for concurrent puts and
+// can corrupt or spin. Synchronized wrapper, null values still allowed.
+private val artistImageCache: MutableMap<String, String?> =
+    Collections.synchronizedMap(mutableMapOf())
 
 private suspend fun fetchArtistImage(name: String): String? {
     if (artistImageCache.containsKey(name)) return artistImageCache[name]
     val url = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val q = URLEncoder.encode(name, "UTF-8")
             val conn = URL(
                 "https://itunes.apple.com/search?term=$q&entity=song&limit=1"
@@ -111,7 +117,13 @@ private suspend fun fetchArtistImage(name: String): String? {
             JSONObject(text).optJSONArray("results")
                 ?.optJSONObject(0)?.optString("artworkUrl100")
                 ?.replace("100x100", "300x300")
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            // Dialog closed mid-fetch: cancellation must propagate,
+            // not be swallowed as a missing image.
+            throw ce
+        } catch (t: Throwable) {
+            null
+        }
     }
     artistImageCache[name] = url
     return url

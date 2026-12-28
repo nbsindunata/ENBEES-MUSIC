@@ -139,7 +139,8 @@ fun SearchScreen(
     onSelectSearchFilter: (OnlineSearchFilterOption) -> Unit,
     onTogglePlatformFilter: (OnlineSourceBrand?) -> Unit,
     onResetFilters: () -> Unit,
-    onNotInterestedTrack: (TrackEntity) -> Unit = {}
+    onNotInterestedTrack: (TrackEntity) -> Unit = {},
+    homeSections: List<com.example.repository.OnlineHomeSection> = emptyList()
 ) {
     val accents = LocalEnbeesAccents.current
     val material = materialForTheme(LocalAppThemeOption.current)
@@ -660,7 +661,18 @@ fun SearchScreen(
                 .ifEmpty { tracks }
                 .take(5)
             val featuredIds = featuredTracks.map { it.stableId }.toSet()
-            val quickPickTracks = tracks.distinctBy { it.stableId }
+            // Non-overlapping slices: Featured, Quick picks and
+            // Speed dial used to re-show the same first songs
+            // three times (device evidence 2026-12-28).
+            val homePool = tracks.distinctBy { it.stableId }
+            val quickPickTracks = homePool.filterNot { it.stableId in featuredIds }
+                .take(16)
+            val quickPickIds = quickPickTracks.map { it.stableId }.toSet()
+            val speedDialTracks = homePool.filterNot {
+                it.stableId in featuredIds || it.stableId in quickPickIds
+            }.take(12)
+            val shownHomeIds = featuredIds + quickPickIds +
+                speedDialTracks.map { it.stableId }.toSet()
             LazyColumn(
                 state = onlineListState,
                 modifier = Modifier.weight(1f),
@@ -734,7 +746,7 @@ fun SearchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
                                     items(
-                                        quickPickTracks.take(16).chunked(4),
+                                        quickPickTracks.chunked(4),
                                         key = { chunk -> "quick_${chunk.first().stableId}" }
                                     ) { chunk ->
                                         Column(modifier = Modifier.fillParentMaxWidth(0.94f)) {
@@ -756,7 +768,7 @@ fun SearchScreen(
                     }
                 }
 
-                    if (tracks.size >= 6) {
+                    if (speedDialTracks.isNotEmpty()) {
                         item(key = "online_home_speed_dial") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OnlineSectionTitle(title = "Speed dial")
@@ -765,7 +777,7 @@ fun SearchScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     items(
-                                        tracks.distinctBy { it.stableId }.take(12).chunked(3),
+                                        speedDialTracks.chunked(3),
                                         key = { chunk -> "dial_${chunk.first().stableId}" }
                                     ) { chunk ->
                                         Column(
@@ -811,29 +823,37 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (showOnlineHome && tracks.size > 12) {
-                        // Shelf chunks are slices of one interleaved
-                        // list, so their contents follow the Taste
-                        // plan, not a fixed global/Indonesian split.
-                        // Titles stay neutral: a Pop-only home must
-                        // not label pop songs "Indonesian Hits", and
-                        // a Dangdut-only home is not "Global".
-                        val shelfTitles = listOf(
-                            "More for you",
-                            "More hits",
-                            "Keep listening",
-                            "More songs",
-                            "Discover more",
-                            "More to explore"
-                        )
-                        val shelfChunks = tracks.distinctBy { it.stableId }
-                            .drop(12).chunked(10)
+                    if (showOnlineHome && tracks.isNotEmpty()) {
+                        // Shelves are the bundle's source sections
+                        // (Global Top Hits, Indonesian Hits, or one
+                        // Taste genre/artist each), so a label always
+                        // names its contents and global/Indonesian
+                        // never mix inside a shelf. Songs already
+                        // shown above are excluded. Only a bundle
+                        // without sections (old cache) falls back to
+                        // numbered chunks, never repeated titles.
+                        val visibleIds = homePool.map { it.stableId }.toSet()
+                        val sectionShelves = homeSections.mapNotNull { section ->
+                            val rest = section.tracks.filter {
+                                it.stableId in visibleIds &&
+                                    it.stableId !in shownHomeIds
+                            }.distinctBy { it.stableId }
+                            if (rest.isEmpty()) null
+                            else section.title to rest
+                        }
+                        val shelfChunks = if (sectionShelves.isNotEmpty()) {
+                            sectionShelves
+                        } else {
+                            homePool.filterNot { it.stableId in shownHomeIds }
+                                .chunked(10)
+                                .mapIndexed { index, chunk ->
+                                    "More songs ${index + 1}" to chunk
+                                }
+                        }
                         items(shelfChunks.indices.toList(), key = { "home_shelf_$it" }) { shelfIndex ->
-                            val shelfTracks = shelfChunks[shelfIndex]
+                            val (shelfTitle, shelfTracks) = shelfChunks[shelfIndex]
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OnlineSectionTitle(
-                                    title = shelfTitles.getOrElse(shelfIndex) { "More for you" }
-                                )
+                                OnlineSectionTitle(title = shelfTitle)
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)

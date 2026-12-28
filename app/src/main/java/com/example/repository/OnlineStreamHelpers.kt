@@ -624,7 +624,8 @@ internal object OnlineStreamHelpers {
         "\\bplaylist\\b", "\\blyrics? video\\b", "\\bofficial (music )?video\\b",
         "\\bmusic video\\b", "\\bcover song\\b", "- cover\\b",
         "\\bviral\\b", "\\btik ?tok\\b", "\\bjedag ?jedug\\b",
-        "\\bfull ?bass\\b"
+        "\\bfull ?bass\\b", "\\bversi (koplo|dangdut|akustik|cover)\\b",
+        "\\bon trending\\b", "\\bcover (lagu|dangdut|koplo)\\b"
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     // Album filler that is not a song at all: skits, award speeches,
@@ -682,7 +683,10 @@ internal object OnlineStreamHelpers {
         val query: String,
         val globalLocale: Boolean,
         val chartCountry: String? = null,
-        val fallbackQueries: List<TasteHomeQuery> = emptyList()
+        val fallbackQueries: List<TasteHomeQuery> = emptyList(),
+        // Honest shelf label for this source ("Global Top Hits",
+        // "Indonesian Hits", the Taste genre/artist itself).
+        val label: String = ""
     )
 
     // Explicit query per curated Taste genre. Query language decides
@@ -747,26 +751,32 @@ internal object OnlineStreamHelpers {
             // Indonesian after. Each chart carries the previous
             // search queries as its fallback.
             return listOf(
+                // Fallback queries are Songs-search originals, not
+                // "global top 50" / "lagu viral": device evidence
+                // 2026-12-28 showed those answering with Indian
+                // trending tracks and dangdut/koplo covers.
                 TasteHomeQuery(
                     "youtube music charts global", true,
                     chartCountry = "ZZ",
                     fallbackQueries = listOf(
-                        TasteHomeQuery("billboard hot 100 top songs", true),
-                        TasteHomeQuery("global top 50 songs", true)
-                    )
+                        TasteHomeQuery("billboard hot 100 top songs official audio", true),
+                        TasteHomeQuery("top pop hits official audio", true)
+                    ),
+                    label = "Global Top Hits"
                 ),
                 TasteHomeQuery(
                     "youtube music charts indonesia", false,
                     chartCountry = "ID",
                     fallbackQueries = listOf(
-                        TasteHomeQuery("lagu indonesia hits terpopuler", false),
-                        TasteHomeQuery("lagu viral indonesia terpopuler", false)
-                    )
+                        TasteHomeQuery("lagu pop indonesia hits terpopuler official audio", false),
+                        TasteHomeQuery("lagu indonesia terpopuler official audio", false)
+                    ),
+                    label = "Indonesian Hits"
                 )
             )
         }
         val genreQueries = genres.map { genre ->
-            TASTE_GENRE_QUERIES[genre.lowercase()] ?: run {
+            (TASTE_GENRE_QUERIES[genre.lowercase()] ?: run {
                 val lower = genre.lowercase()
                 if (listOf("indonesia", "dangdut", "koplo", "melayu", "malay")
                         .any { lower.contains(it) }
@@ -775,13 +785,13 @@ internal object OnlineStreamHelpers {
                 } else {
                     TasteHomeQuery("$genre top hits official audio", true)
                 }
-            }
+            }).copy(label = genre)
         }
         val artistQueries = artists.map { artist ->
             if (artist.lowercase() in INDONESIAN_TASTE_ARTISTS) {
-                TasteHomeQuery("$artist lagu hits terpopuler", false)
+                TasteHomeQuery("$artist lagu hits terpopuler", false, label = artist)
             } else {
-                TasteHomeQuery("$artist top songs official audio", true)
+                TasteHomeQuery("$artist top songs official audio", true, label = artist)
             }
         }
         val plan = mutableListOf<TasteHomeQuery>()
@@ -920,7 +930,17 @@ internal object OnlineStreamHelpers {
         "speed records", "white hill music", "desi music factory",
         "shemaroo", "wave music", "vyrl originals",
         "kya hua", "kabhi jo", "zindagi", "aashiqui", "sajna", "mahiya",
-        "heeriye", "tauba", "naina", "sajni", "raataan", "ve kamleya"
+        "heeriye", "tauba", "naina", "sajni", "raataan", "ve kamleya",
+        // Chart artists/titles seen on the home 2026-12-28 with no
+        // script or language marker in their metadata: romanized
+        // Punjabi/Hindi/Tamil chart entries the old list missed.
+        "karan aujla", "aujla", "satinder sartaaj", "sartaaj",
+        "sai abhyankkar", "abhyankkar", "paal dabba", "banjaare",
+        "ap dhillon", "dhillon", "sidhu moose wala", "moose wala",
+        "shubh", "gurinder gill", "jass manak", "maninder buttar",
+        "ammy virk", "parmish verma", "anuv jain", "prateek kuhad",
+        "guzarish", "barsaat", "veezha", "dilruba", "ashke",
+        "aeroplane paal", "tippu", "pito riba"
     )
 
     fun isIndianOrBollywoodText(rawText: String): Boolean {

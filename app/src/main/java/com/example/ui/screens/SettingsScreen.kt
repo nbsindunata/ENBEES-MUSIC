@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +69,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.data.local.UserAudioPreferences
 import com.example.ui.components.EnbeesBrandLogo
 import com.example.ui.components.EnbeesIcons
@@ -155,8 +155,8 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
@@ -190,10 +190,13 @@ fun SettingsScreen(
 
         item {
             EnbeesSurfaceCard {
-                Text(
-                    text = strings.appearanceSectionTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accents.goldSoft
+                SettingsSectionHeader(
+                    icon = EnbeesIcons.Palette,
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Tampilan"
+                    } else {
+                        "Appearance"
+                    }
                 )
 
                 Surface(
@@ -244,14 +247,14 @@ fun SettingsScreen(
 
                 CustomWallpaperRow(
                     title = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Tema Custom (Foto Sendiri)"
+                        "Tema Custom"
                     } else {
-                        "Custom Theme (Your Photo)"
+                        "Custom Theme"
                     },
                     subtitle = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Foto jadi wallpaper semua layar"
+                        "Wallpaper semua layar"
                     } else {
-                        "Your photo as wallpaper on every screen"
+                        "Wallpaper on every screen"
                     },
                     slot = CustomWallpaperSlot.THEME,
                     version = preferences.customThemeWallpaperVersion,
@@ -263,14 +266,14 @@ fun SettingsScreen(
 
                 CustomWallpaperRow(
                     title = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Player Custom (Foto Sendiri)"
+                        "Player Custom"
                     } else {
-                        "Custom Player (Your Photo)"
+                        "Custom Player"
                     },
                     subtitle = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Foto hanya background player, artwork lagu tetap asli"
+                        "Wallpaper player saja"
                     } else {
-                        "Photo is player background only, artwork stays original"
+                        "Player wallpaper only"
                     },
                     slot = CustomWallpaperSlot.PLAYER,
                     version = preferences.customPlayerWallpaperVersion,
@@ -280,36 +283,12 @@ fun SettingsScreen(
                     testTagPrefix = "custom_player_wallpaper"
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SettingsToggleRow(
-                    title = strings.hiResSortTitle,
-                    subtitle = strings.hiResSortDesc,
-                    checked = preferences.prioritizeHiResSort,
-                    onCheckedChange = onTogglePrioritizeHiRes,
-                    icon = EnbeesIcons.HiRes,
-                    switchModifier = Modifier.testTag("settings_hires_sort_switch")
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SettingsToggleRow(
-                    title = strings.autoFetchLyricsTitle,
-                    subtitle = strings.autoFetchLyricsDesc,
-                    checked = preferences.autoFetchLyrics,
-                    onCheckedChange = onToggleAutoFetchLyrics,
-                    icon = EnbeesIcons.Lyrics,
-                    switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                 SettingsToggleRow(
                     title = if (currentLang == AppLanguage.INDONESIAN) "Always on Display (AOD)" else "Always on Display (AOD)",
                     subtitle = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Tampilkan layar hitam OLED dengan vinyl berputar saat musik diputar"
+                        "Vinyl berputar di layar OLED"
                     } else {
-                        "Show an OLED black screen with a spinning vinyl silhouette while playing"
+                        "Spinning vinyl on OLED"
                     },
                     checked = preferences.aodEnabled,
                     onCheckedChange = onToggleAod,
@@ -323,7 +302,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 6.dp)
                     ) {
                         Text(
-                            text = if (currentLang == AppLanguage.INDONESIAN) "Pilih Gaya Vinyl AOD" else "Select AOD Vinyl Style",
+                            text = if (currentLang == AppLanguage.INDONESIAN) "Gaya Vinyl" else "Vinyl Style",
                             style = MaterialTheme.typography.labelLarge,
                             color = accents.goldSoft
                         )
@@ -391,7 +370,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (currentLang == AppLanguage.INDONESIAN) "Aktifkan Layar AOD Sekarang" else "Launch AOD Screen Now",
+                                text = if (currentLang == AppLanguage.INDONESIAN) "Lihat AOD" else "Preview AOD",
                                 color = accents.goldSoft
                             )
                         }
@@ -400,12 +379,84 @@ fun SettingsScreen(
             }
         }
 
+        // Library and lyrics live in their own card; appearance above is
+        // only theme, custom wallpaper and AOD.
+        item {
+            EnbeesSurfaceCard {
+                SettingsSectionHeader(
+                    icon = EnbeesIcons.MusicNote,
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Koleksi & Lirik"
+                    } else {
+                        "Library & Lyrics"
+                    }
+                )
+
+                SettingsToggleRow(
+                    title = strings.hiResSortTitle,
+                    subtitle = strings.hiResSortDesc,
+                    checked = preferences.prioritizeHiResSort,
+                    onCheckedChange = onTogglePrioritizeHiRes,
+                    icon = EnbeesIcons.HiRes,
+                    switchModifier = Modifier.testTag("settings_hires_sort_switch")
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsToggleRow(
+                    title = strings.autoFetchLyricsTitle,
+                    subtitle = strings.autoFetchLyricsDesc,
+                    checked = preferences.autoFetchLyrics,
+                    onCheckedChange = onToggleAutoFetchLyrics,
+                    icon = EnbeesIcons.Lyrics,
+                    switchModifier = Modifier.testTag("settings_auto_lyrics_switch")
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = EnbeesIcons.RestoreArrow,
+                        contentDescription = null,
+                        tint = accents.goldAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.backupSectionTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.backupSectionDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackupFile,
+                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("settings_restore_backup_button")
+                    ) {
+                        Text(
+                            text = strings.backupRestoreAction,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.goldSoft
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             EnbeesSurfaceCard(modifier = Modifier.testTag("settings_audio_section_card")) {
-                Text(
-                    text = strings.audioSettingsSectionTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accents.goldSoft
+                SettingsSectionHeader(
+                    icon = EnbeesIcons.Pipeline,
+                    title = "Audio"
                 )
 
                 SettingsToggleRow(
@@ -422,9 +473,9 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     title = "Float32 PCM Internal DSP",
                     subtitle = if (currentLang == AppLanguage.INDONESIAN) {
-                        "Presisi tinggi 32-bit float pada pemrosesan internal"
+                        "Pemrosesan internal 32-bit"
                     } else {
-                        "High-headroom 32-bit float internal processing"
+                        "32-bit internal processing"
                     },
                     checked = preferences.float32PcmEnabled,
                     onCheckedChange = onToggleFloat32Pcm,
@@ -497,62 +548,17 @@ fun SettingsScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = EnbeesIcons.RestoreArrow,
-                        contentDescription = null,
-                        tint = accents.goldAccent
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.backupSectionTitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = strings.backupSectionDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onImportBackupFile,
-                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
-                        modifier = Modifier.testTag("settings_restore_backup_button")
-                    ) {
-                        Text(
-                            text = strings.backupRestoreAction,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accents.goldSoft
-                        )
-                    }
-                }
             }
         }
 
         item {
-            Surface(
+            EnbeesSurfaceCard(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .clip(RoundedCornerShape(22.dp))
                     .clickable { showLanguagePickerDialog = true }
-                    .testTag("settings_language_selector"),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
-                border = BorderStroke(0.75.dp, accents.cardBorder)
+                    .testTag("settings_language_selector")
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -561,18 +567,14 @@ fun SettingsScreen(
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.languageSectionTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accents.goldSoft
-                        )
-                        Text(
-                            text = strings.languageSectionDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = strings.languageSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = accents.hiResGoldBg,
@@ -629,31 +631,20 @@ fun SettingsScreen(
                         contentDescription = null,
                         tint = accents.goldAccent
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.tasteSettingsTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accents.goldSoft
-                        )
-                        Text(
-                            text = strings.tasteSettingsDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenTasteEditor,
-                        border = BorderStroke(0.75.dp, accents.goldAccent.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("settings_taste_edit_button")
-                    ) {
-                        Text(
-                            text = strings.tasteEditAction,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accents.goldSoft
-                        )
-                    }
+                    Text(
+                        text = strings.tasteSettingsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accents.goldSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = EnbeesIcons.ChevronRight,
+                        contentDescription = strings.tasteEditAction,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("settings_taste_edit_button")
+                    )
                 }
 
                 if (savedGenres.isNotEmpty() || savedArtists.isNotEmpty()) {
@@ -685,21 +676,14 @@ fun SettingsScreen(
         }
         item {
             EnbeesSurfaceCard(modifier = Modifier.testTag("settings_power_data_card")) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = EnbeesIcons.Sparkles,
-                        contentDescription = null,
-                        tint = accents.goldAccent
-                    )
-                    Text(
-                        text = strings.powerDataSectionTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = accents.goldSoft
-                    )
-                }
+                SettingsSectionHeader(
+                    icon = EnbeesIcons.Sparkles,
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Hemat Daya & Data"
+                    } else {
+                        "Power & Data Saver"
+                    }
+                )
 
                 SettingsToggleRow(
                     title = strings.powerDataSaverTitle,
@@ -763,28 +747,14 @@ fun SettingsScreen(
 
         item {
             EnbeesSurfaceCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = EnbeesIcons.UpdateArrow,
-                        contentDescription = null,
-                        tint = accents.goldAccent
-                    )
-                    Column {
-                        Text(
-                            text = strings.updateSectionTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accents.goldSoft
-                        )
-                        Text(
-                            text = strings.updateSectionDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                SettingsSectionHeader(
+                    icon = EnbeesIcons.UpdateArrow,
+                    title = if (currentLang == AppLanguage.INDONESIAN) {
+                        "Pembaruan"
+                    } else {
+                        "Updates"
                     }
-                }
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1095,13 +1065,12 @@ fun SettingsScreen(
         item {
             val uriHandler = LocalUriHandler.current
             val supportMaterial = materialForTheme(LocalAppThemeOption.current)
-            Spacer(modifier = Modifier.height(6.dp))
             EnbeesSurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = supportMaterial.cardRadius,
                 borderColor = accents.goldAccent.copy(alpha = 0.55f),
                 borderWidth = supportMaterial.borderWidth,
-                contentPadding = 20.dp
+                contentPadding = 16.dp
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -1148,7 +1117,6 @@ fun SettingsScreen(
         }
 
         item {
-            Spacer(modifier = Modifier.height(6.dp))
             EnbeesDramaticTributeCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1375,6 +1343,48 @@ fun SettingsScreen(
 
     if (showChangelogDialog) {
         AboutChangelogDialog(onDismiss = { showChangelogDialog = false })
+    }
+}
+
+/**
+ * One section header for every settings card: gold icon badge first,
+ * then a short title. Keeps the page icon-first with minimal text.
+ */
+@Composable
+private fun SettingsSectionHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String
+) {
+    val accents = LocalEnbeesAccents.current
+    val material = materialForTheme(LocalAppThemeOption.current)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(material.badgeRadius))
+                .background(accents.hiResGoldBg)
+                .border(
+                    width = 0.75.dp,
+                    color = accents.goldAccent.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(material.badgeRadius)
+                )
+                .padding(8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accents.goldAccent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = accents.goldSoft
+        )
     }
 }
 

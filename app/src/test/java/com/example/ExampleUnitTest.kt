@@ -2827,16 +2827,21 @@ class ExampleUnitTest {
                 title, browseId,
                 OnlineStreamChartsParser.scoreTitle(title.lowercase())
             )
+        // Video/trending charts are rejected outright: on device
+        // they filled the home with Indian trending videos and
+        // dangdut/koplo covers. No song chart means the caller
+        // falls back to YouTube Music Songs search.
         val best = OnlineStreamChartsParser.bestCandidates(
             listOf(
                 candidate("Top Artists Indonesia", "UCabc123"),
                 candidate("Top Albums Indonesia", "VLPLalbum"),
                 candidate("Top 50 Pop Music Videos Indonesia", "VLPLgenre"),
                 candidate("Weekly Top Music Videos - Indonesia", "VLPLweekly"),
-                candidate("Daily Top Music Videos - Indonesia", "VLPLdaily")
+                candidate("Daily Top Music Videos - Indonesia", "VLPLdaily"),
+                candidate("Trending Indonesia", "VLPLtrending")
             )
         )
-        assertEquals("VLPLdaily", best.firstOrNull()?.browseId)
+        assertTrue(best.isEmpty())
         // A song chart outranks every video chart, and no
         // candidate at all yields nothing (caller falls back
         // to search).
@@ -2849,6 +2854,56 @@ class ExampleUnitTest {
         assertEquals("VLPLsongs", songs.firstOrNull()?.browseId)
         assertTrue(
             OnlineStreamChartsParser.bestCandidates(emptyList()).isEmpty()
+        )
+    }
+
+    @Test
+    fun discovery_indianChartTracksFromDevice_neverEnterHome() {
+        fun track(title: String, artist: String) = TrackEntity(
+            uriString = "enbees://youtube/${title.hashCode()}",
+            title = title,
+            artist = artist,
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        // Exact home entries from the 2026-12-28 screenshots:
+        // romanized Punjabi/Hindi/Tamil chart songs with no script
+        // marker in their metadata.
+        for ((title, artist) in listOf(
+            "Guzarish" to "Satinder Sartaaj",
+            "FA FA FA" to "Sai Abhyankkar",
+            "Barsaat" to "Banjaare",
+            "Aeroplane" to "Paal Dabba",
+            "Ashke" to "Karan Aujla",
+            "Veezha Veera" to "Tippu"
+        )) {
+            assertTrue(
+                "$title / $artist",
+                OnlineStreamRepository.isBannedIndianDiscoveryTrack(
+                    track(title, artist)
+                )
+            )
+        }
+        // Indonesian and western originals stay.
+        assertFalse(
+            OnlineStreamRepository.isBannedIndianDiscoveryTrack(
+                track("Pulung", "Denny Caknan")
+            )
+        )
+        assertFalse(
+            OnlineStreamRepository.isBannedIndianDiscoveryTrack(
+                track("Last Christmas", "Wham!")
+            )
+        )
+        // No-Taste fallback must not invite viral covers back in.
+        val noTaste = OnlineStreamHelpers.buildTasteHomeQueries(
+            emptyList(), emptyList()
+        )
+        assertEquals("Global Top Hits", noTaste[0].label)
+        assertEquals("Indonesian Hits", noTaste[1].label)
+        assertTrue(
+            noTaste.flatMap { it.fallbackQueries }
+                .none { it.query.contains("viral") }
         )
     }
 

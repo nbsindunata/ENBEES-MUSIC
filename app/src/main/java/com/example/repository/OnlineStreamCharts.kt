@@ -89,22 +89,24 @@ internal object OnlineStreamChartsParser {
         return ChartPlaylistCandidate(title, playlistBrowseId, scoreTitle(lower))
     }
 
-    // Song charts beat video charts, daily beats weekly, and the
-    // main chart beats a genre shelf ("Top 50 Pop Music Videos"
-    // contains "music videos" but never "daily"). Indonesian
-    // titles are scored too because the ID chart page answers in
-    // Indonesian when hl=id.
-    // Album charts score negative: they are not the trending
-    // song list this home promises.
+    // Song charts only. Device evidence 2026-12-28: accepting a
+    // music-video/trending chart filled the home with Indian and
+    // novelty trending videos globally and dangdut/koplo cover
+    // videos in Indonesia, because that is what trends as video.
+    // A video, trending, album or unrecognised playlist therefore
+    // scores negative, bestCandidates returns nothing, and the
+    // caller falls back to YouTube Music Songs search, which
+    // returns original recordings. Indonesian titles are scored
+    // too because the ID chart page answers in Indonesian.
     fun scoreTitle(lowerTitle: String): Int = when {
         "album" in lowerTitle -> -1
+        "music videos" in lowerTitle || "video musik" in lowerTitle -> -1
+        "trending" in lowerTitle || "sedang tren" in lowerTitle -> -1
         "top songs" in lowerTitle || "lagu teratas" in lowerTitle ||
             "top tracks" in lowerTitle -> 100
         "daily" in lowerTitle || "harian" in lowerTitle -> 80
         "weekly" in lowerTitle || "mingguan" in lowerTitle -> 70
-        "music videos" in lowerTitle || "video musik" in lowerTitle -> 60
-        "trending" in lowerTitle || "sedang tren" in lowerTitle -> 50
-        else -> 10
+        else -> -1
     }
 
     private fun textOf(obj: JSONObject?): String {

@@ -27,6 +27,7 @@ Enbees Music memadukan pemutar audio lokal berkualitas tinggi dengan pencarian d
 - Memutar koleksi musik lokal, termasuk format lossless seperti **FLAC** dan **WAV**.
 - Badge kualitas audio pada lagu, supaya kamu tahu format dan mutu file yang sedang diputar.
 - Pemindaian perpustakaan lokal dengan artwork album.
+- **Library satu baris ramping**: Track, Hi-Res, Album, Artis, Folder — dengan pilihan **Local / Beranda Online** dan pencarian di atasnya; daftar di bawah mengikuti pilihanmu, header melipat saat di-scroll.
 - Unduh lagu online untuk didengarkan kembali secara offline.
 
 ### 🔌 Jalur Audio Serius
@@ -36,7 +37,9 @@ Enbees Music memadukan pemutar audio lokal berkualitas tinggi dengan pencarian d
 
 ### 🌐 Streaming & Pencarian Online
 - Cari dan putar lagu dari katalog online langsung di dalam aplikasi, tanpa berpindah aplikasi.
-- Antrean putar cerdas: lagu berikutnya disiapkan di latar belakang agar perpindahan antarlagu terasa mulus.
+- **Taste**: pilih genre/artis favoritmu dan Beranda Online mengikuti selera itu saja — lagu original saja, tanpa skit, cover, remix, atau kompilasi. Genre global memakai query Inggris, genre Indonesia memakai query Indonesia.
+- Tanpa Taste, beranda mengambil **tangga lagu resmi YouTube Music Charts** (global lalu Indonesia), dengan cadangan otomatis ke cara lama bila chart tidak terbaca. *(Kanal pengembangan.)*
+- Klik lagu di beranda dan radio resmi YouTube Music mengisi antrean; pencarian manual multi-platform mengurutkan kualitas tertinggi di atas.
 - Pemulihan otomatis bila stream gagal, dengan percobaan jalur cadangan sebelum menyerah.
 
 ### 🎤 Lirik Tersinkronisasi
@@ -47,6 +50,8 @@ Enbees Music memadukan pemutar audio lokal berkualitas tinggi dengan pencarian d
 - **11 layout pemutar**: Enbees Signature, Turntable Vinyl, Kaset Retro, Radio Klasik, MiniDisc Y2K, Poster Penuh, Speaker Woofer, Reel-to-Reel Studio, Gunungan, Osiloskop Hi-Res, dan **Roda Klasik** — pemutar putih klasik dengan roda klik untuk volume, kotak layar Now Playing, indikator baterai aktif, dan refleksi artwork.
 - **20 tema** dengan suasana berbeda, dari Enbees Signature coklat-emas dan Naskah Kerajaan sampai Cyberpunk Neon, Tokyo Signal, Putih Bersih, dan Hitam OLED.
 - Mode layar AOD (*always-on display*) bergaya vinyl, dengan palet warna yang menyesuaikan artwork.
+- **Tema Custom**: pasang fotomu sendiri jadi wallpaper semua layar (Library, Playlist, Pengaturan, Equalizer), dipilih/ganti/hapus dari Pengaturan. *(Kanal pengembangan.)*
+- **Player Custom**: fotomu jadi background player saja — artwork lagu di semua layout tetap asli. *(Kanal pengembangan.)*
 
 ### 🗂️ Playlist & Kebiasaan Mendengarkan
 - Daftar putar cerdas dan playlist buatan sendiri.

@@ -305,7 +305,7 @@ fun EqualizerScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -326,6 +326,36 @@ fun EqualizerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        // Magnifier sits in the title row, so the collapsed
+                        // card has no empty row under the header. Tapping
+                        // it reveals the writable search slot below.
+                        if (!headphoneSearchExpanded) {
+                            IconButton(
+                                onClick = { headphoneSearchExpanded = true },
+                                enabled = !eqState.bitPerfectMode,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .surfaceContainerLow
+                                    )
+                                    .testTag("headphone_search_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = EnbeesIcons.SearchLens,
+                                    contentDescription =
+                                        "Cari model headphone / TWS",
+                                    tint = if (eqState.bitPerfectMode) {
+                                        MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                            .copy(alpha = 0.38f)
+                                    } else {
+                                        accents.goldAccent
+                                    }
+                                )
+                            }
+                        }
                         Switch(
                             checked = eqState.headphoneCorrectionEnabled &&
                                 eqState.headphoneModel.isNotBlank() &&
@@ -339,6 +369,101 @@ fun EqualizerScreen(
                             ),
                             modifier = Modifier.testTag("headphone_correction_switch")
                         )
+                    }
+                    if (headphoneSearchExpanded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = headphoneQuery,
+                                onValueChange = { newQuery ->
+                                    headphoneQuery = newQuery
+                                    // Results belong to the searched text only.
+                                    // Changing or deleting that text clears them
+                                    // (and cancels any search still running), so
+                                    // they cannot stay on screen or reappear.
+                                    if (newQuery.trim() != headphoneSearchedQuery &&
+                                        (headphoneSearchedQuery.isNotEmpty() ||
+                                            autoEqResults.isNotEmpty() || autoEqSearching)
+                                    ) {
+                                        headphoneSearchedQuery = ""
+                                        onClearAutoEqResults()
+                                    }
+                                },
+                                label = { Text("Model headphone / TWS") },
+                                singleLine = true,
+                                enabled = !eqState.bitPerfectMode,
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            // Closing the slot also clears the
+                                            // text and its results, so nothing
+                                            // stale is left behind hidden.
+                                            headphoneSearchExpanded = false
+                                            headphoneQuery = ""
+                                            headphoneSearchedQuery = ""
+                                            onClearAutoEqResults()
+                                        },
+                                        modifier = Modifier.testTag(
+                                            "headphone_search_close"
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription =
+                                                "Tutup pencarian model"
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Search
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (!autoEqSearching &&
+                                            trimmedHeadphoneQuery.length >= 2 &&
+                                            !eqState.bitPerfectMode
+                                        ) {
+                                            headphoneSearchedQuery =
+                                                trimmedHeadphoneQuery
+                                            onSearchAutoEq(trimmedHeadphoneQuery)
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(headphoneSearchFocus)
+                                    .testTag("headphone_search_field")
+                            )
+                            Button(
+                                onClick = {
+                                    // Keep the button label, width and colour
+                                    // identical while searching; swapping them
+                                    // for a wider disabled state flickered the
+                                    // whole row. Progress shows in the status
+                                    // line below instead, extra taps are ignored.
+                                    if (!autoEqSearching) {
+                                        headphoneSearchedQuery = trimmedHeadphoneQuery
+                                        onSearchAutoEq(trimmedHeadphoneQuery)
+                                    }
+                                },
+                                enabled = trimmedHeadphoneQuery.length >= 2 &&
+                                    !eqState.bitPerfectMode,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accents.goldAccent
+                                ),
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .testTag("headphone_search_button")
+                            ) {
+                                Text(
+                                    "Cari",
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
                     }
                     // Detected device offer: the app finds the profile,
                     // the user only chooses pakai or tidak. A nearest
@@ -417,132 +542,6 @@ fun EqualizerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("headphone_detected_label")
                         )
-                    }
-                    if (!headphoneSearchExpanded) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            IconButton(
-                                onClick = { headphoneSearchExpanded = true },
-                                enabled = !eqState.bitPerfectMode,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        MaterialTheme.colorScheme
-                                            .surfaceContainerLow
-                                    )
-                                    .testTag("headphone_search_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = EnbeesIcons.SearchLens,
-                                    contentDescription =
-                                        "Cari model headphone / TWS",
-                                    tint = if (eqState.bitPerfectMode) {
-                                        MaterialTheme.colorScheme
-                                            .onSurfaceVariant
-                                            .copy(alpha = 0.38f)
-                                    } else {
-                                        accents.goldAccent
-                                    }
-                                )
-                            }
-                        }
-                    } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = headphoneQuery,
-                            onValueChange = { newQuery ->
-                                headphoneQuery = newQuery
-                                // Results belong to the searched text only.
-                                // Changing or deleting that text clears them
-                                // (and cancels any search still running), so
-                                // they cannot stay on screen or reappear.
-                                if (newQuery.trim() != headphoneSearchedQuery &&
-                                    (headphoneSearchedQuery.isNotEmpty() ||
-                                        autoEqResults.isNotEmpty() || autoEqSearching)
-                                ) {
-                                    headphoneSearchedQuery = ""
-                                    onClearAutoEqResults()
-                                }
-                            },
-                            label = { Text("Model headphone / TWS") },
-                            singleLine = true,
-                            enabled = !eqState.bitPerfectMode,
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        // Closing the slot also clears the
-                                        // text and its results, so nothing
-                                        // stale is left behind hidden.
-                                        headphoneSearchExpanded = false
-                                        headphoneQuery = ""
-                                        headphoneSearchedQuery = ""
-                                        onClearAutoEqResults()
-                                    },
-                                    modifier = Modifier.testTag(
-                                        "headphone_search_close"
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription =
-                                            "Tutup pencarian model"
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Search
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    if (!autoEqSearching &&
-                                        trimmedHeadphoneQuery.length >= 2 &&
-                                        !eqState.bitPerfectMode
-                                    ) {
-                                        headphoneSearchedQuery =
-                                            trimmedHeadphoneQuery
-                                        onSearchAutoEq(trimmedHeadphoneQuery)
-                                    }
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(headphoneSearchFocus)
-                                .testTag("headphone_search_field")
-                        )
-                        Button(
-                            onClick = {
-                                // Keep the button label, width and colour
-                                // identical while searching; swapping them
-                                // for a wider disabled state flickered the
-                                // whole row. Progress shows in the status
-                                // line below instead, extra taps are ignored.
-                                if (!autoEqSearching) {
-                                    headphoneSearchedQuery = trimmedHeadphoneQuery
-                                    onSearchAutoEq(trimmedHeadphoneQuery)
-                                }
-                            },
-                            enabled = trimmedHeadphoneQuery.length >= 2 &&
-                                !eqState.bitPerfectMode,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accents.goldAccent
-                            ),
-                            modifier = Modifier
-                                .width(88.dp)
-                                .testTag("headphone_search_button")
-                        ) {
-                            Text(
-                                "Cari",
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                    }
                     }
                     // One stable status line for the current search only.
                     // It never appears before searching or after the text is

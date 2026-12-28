@@ -117,6 +117,7 @@ fun HomeScreen(
     isOnlineMode: Boolean,
     onlineQuery: String,
     onlineTracks: List<TrackEntity>,
+    onlineHomeSections: List<com.example.repository.OnlineHomeSection> = emptyList(),
     onlinePlaylists: List<OnlinePlaylistUi>,
     resolvingOnlineTrackUri: String?,
     selectedOnlinePlaylist: OnlinePlaylistUi?,
@@ -365,6 +366,7 @@ fun HomeScreen(
             SearchScreen(
                 query = onlineQuery,
                 tracks = onlineTracks,
+                homeSections = onlineHomeSections,
                 playlists = onlinePlaylists,
                 resolvingTrackUri = resolvingOnlineTrackUri,
                 selectedPlaylist = selectedOnlinePlaylist,

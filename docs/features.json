@@ -26,7 +26,7 @@
       "desc": "Putar koleksi lokalmu termasuk format lossless, dengan badge kualitas di setiap lagu.",
       "points": [
         "FLAC, WAV, dan format Hi-Res lain",
-        "Pustaka terkelompok per Lagu, Hi-Res, Album, Artis, Genre, dan Folder — lengkap dengan artwork asli",
+        "Library satu baris ramping: Track, Hi-Res, Album, Artis, Folder — pilihan Local / Beranda Online dan pencarian di atasnya, daftar di bawah mengikuti pilihanmu",
         "Artwork yang hilang dicarikan otomatis dari katalog resmi"
       ]
     },
@@ -46,8 +46,10 @@
       "desc": "Beranda Online full YouTube Music untuk yang mau langsung bunyi; pencarian manual multi-platform untuk audiophile yang berburu kualitas tertinggi.",
       "points": [
         "Santai: buka Beranda Online, klik lagu, radio resmi YouTube Music langsung mengisi antrean se-vibe",
+        "Taste: pilih genre/artis favoritmu — beranda mengikuti selera itu saja, lagu original saja, tanpa skit, cover, atau kompilasi",
+        "Tanpa Taste: beranda mengambil tangga lagu resmi YouTube Music Charts global lalu Indonesia, dengan cadangan otomatis bila chart tidak terbaca (kanal pengembangan)",
         "Expert: cari lagu lewat pencarian — tampil satu salinan kualitas terbaik per platform (YouTube Music, JioSaavn, SoundCloud, Audius, dan lainnya), pilih yang paling Hi-Res",
-        "Dari pencarian, rekomendasi berikutnya memakai mesin Enbees: segenre, seera, kualitas bagus, artwork original",
+        "Dari pencarian, antrean berikutnya mengikuti radio YouTube Music se-vibe, tetap disaring dari versi non-original",
         "Badge format di player menunjukkan kualitas stream yang sedang jalan, jadi pilihanmu terverifikasi"
       ]
     },
@@ -88,7 +90,8 @@
       "points": [
         "20 tema, dari Enbees Signature dan Naskah Kerajaan sampai Tokyo Signal",
         "11 layout player: Signature, Turntable Vinyl, Poster, Speaker Woofer, Reel-to-Reel, Gunungan, Osiloskop Hi-Res, Roda Klasik, dan lainnya",
-        "Kartu kategori dan genre bergaya siluet spotlight mengikuti warna tema"
+        "Tema Custom: pasang fotomu sendiri jadi wallpaper semua layar — Library, Playlist, Pengaturan, Equalizer (kanal pengembangan)",
+        "Player Custom: fotomu jadi background player saja, artwork lagu tetap asli (kanal pengembangan)"
       ]
     },
     {

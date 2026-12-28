@@ -517,13 +517,14 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
         favoriteArtists.any { it.isNotBlank() }
     // v2: bundles cached by the old reranked Taste path must not
     // repaint the home after this remake. v3: no-Taste home now
-    // reads the official Charts page, so search-era bundles must
-    // not repaint it either.
+    // reads the official Charts page. v4: song-chart-only plus
+    // source sections; a v3 bundle is the mixed, Indian/cover-
+    // carrying home seen on device 2026-12-28 and must not repaint.
     val cacheKey = if (personalized) {
-        "yt-taste-v2|" + plan.joinToString("|") {
+        "yt-taste-v4|" + plan.joinToString("|") {
             it.query.lowercase() + if (it.globalLocale) "@en" else "@id"
         }
-    } else "yt-home-v3"
+    } else "yt-home-v4"
     val cached = searchCache[cacheKey]
     if (cached != null &&
         System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -537,11 +538,16 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     fun present(
         bundlesByQuery: List<Pair<Int, List<TrackEntity>>>
     ): OnlineSearchResultBundle {
-        val bundles = bundlesByQuery.sortedBy { it.first }.map { it.second }
+        val ordered = bundlesByQuery.sortedBy { it.first }
+        val bundles = ordered.map { it.second }
         val tracks = mutableListOf<TrackEntity>()
         val seenUris = mutableSetOf<String>()
-        val seenSongs = mutableSetOf<String>()
-        fun accept(track: TrackEntity) {
+        val seenTitles = mutableSetOf<String>()
+        // Accepted tracks per source, in source order, so shelves
+        // keep global and Indonesian (or each Taste pick) separate
+        // under honest labels instead of slicing one mixed list.
+        val acceptedBySource = mutableMapOf<Int, MutableList<TrackEntity>>()
+        fun accept(track: TrackEntity, sourceIndex: Int) {
             if (track.durationMs != 0L &&
                 track.durationMs !in 60_000L..600_000L
             ) return
@@ -550,20 +556,26 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
                 OnlineStreamRepository.isChildrensOrNoveltyTrack(track) ||
                 OnlineStreamRepository.isGenericBackgroundBeatTrack(track)
             ) return
-            val songKey = MetadataParser.normalize(track.title) +
-                "|" + MetadataParser.normalize(track.artist)
-            if (!seenUris.add(track.uriString) ||
-                !seenSongs.add(songKey)
+            // One copy of a title on the home: the same song by a
+            // cover singer (Pulung by Denny Caknan and by a cover
+            // artist, both seen 2026-12-28) is a duplicate here,
+            // and the first, chart-ordered copy wins.
+            val titleKey = MetadataParser.normalize(track.title)
+            if (titleKey.isBlank() ||
+                !seenUris.add(track.uriString) ||
+                !seenTitles.add(titleKey)
             ) return
             tracks.add(track)
+            acceptedBySource.getOrPut(sourceIndex) { mutableListOf() }
+                .add(track)
         }
         if (personalized) {
             // Round robin: every Taste pick is represented near
             // the top, in YouTube Music's own order per query.
             val maxSize = bundles.maxOfOrNull { it.size } ?: 0
             for (index in 0 until maxSize) {
-                for (bundle in bundles) {
-                    bundle.getOrNull(index)?.let(::accept)
+                for ((sourceIndex, bundle) in ordered) {
+                    bundle.getOrNull(index)?.let { accept(it, sourceIndex) }
                 }
             }
         } else {
@@ -571,11 +583,17 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             // shelves after. Interleaving would put an
             // Indonesian song in Featured and mix the shelves
             // the labels promise to keep separate.
-            for (bundle in bundles) {
-                for (track in bundle) accept(track)
+            for ((sourceIndex, bundle) in ordered) {
+                for (track in bundle) accept(track, sourceIndex)
             }
         }
-        return OnlineSearchResultBundle(tracks, emptyList())
+        val sections = ordered.mapNotNull { (sourceIndex, _) ->
+            val sectionTracks = acceptedBySource[sourceIndex].orEmpty()
+            val label = plan.getOrNull(sourceIndex)?.label.orEmpty()
+            if (sectionTracks.isEmpty() || label.isBlank()) null
+            else OnlineHomeSection(label, sectionTracks)
+        }
+        return OnlineSearchResultBundle(tracks, emptyList(), sections)
     }
 
     val mutex = Mutex()
@@ -675,9 +693,21 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
     }
     // Artwork enrichment last, order preserved: it must never
     // reshuffle songs under the user's finger.
-    val enriched = runCatching {
+    val enrichedRaw = runCatching {
         enrichDiscoveryArtwork(finalBundle, resortTrending = false)
     }.getOrDefault(finalBundle)
+    // Sections must carry the enriched copies, not stale
+    // pre-enrichment artwork/metadata, in cache and emission alike.
+    val enrichedByUri = enrichedRaw.tracks.associateBy { it.uriString }
+    val enriched = enrichedRaw.copy(
+        homeSections = enrichedRaw.homeSections.map { section ->
+            section.copy(
+                tracks = section.tracks.mapNotNull {
+                    enrichedByUri[it.uriString]
+                }
+            )
+        }.filter { it.tracks.isNotEmpty() }
+    )
     if (enriched.tracks.isNotEmpty() &&
         chartDelivered.get() >= chartSources
     ) {
@@ -701,27 +731,45 @@ internal fun OnlineStreamRepository.filterOutDislikedBundleImpl(
     // through this filter.
     val banned = banIndianFromDiscoveryBundleImpl(bundle)
     if (dislikedIds.isEmpty() && dislikedIdentityKeys.isEmpty()) return banned
-    val filteredTracks = banned.tracks.filterNot { track ->
+    fun isDisliked(track: TrackEntity): Boolean {
         val idKey = OnlineStreamRepository.trueIdentityKeyOrNull(track)
-        track.stableId in dislikedIds ||
+        return track.stableId in dislikedIds ||
             track.uriString in dislikedIds ||
             (idKey != null && idKey in dislikedIdentityKeys)
     }
-    return banned.copy(tracks = filteredTracks)
+    return banned.copy(
+        tracks = banned.tracks.filterNot(::isDisliked),
+        homeSections = banned.homeSections.map { section ->
+            section.copy(tracks = section.tracks.filterNot(::isDisliked))
+        }.filter { it.tracks.isNotEmpty() }
+    )
 }
 
 internal fun OnlineStreamRepository.banIndianFromDiscoveryBundleImpl(
     bundle: OnlineSearchResultBundle
-): OnlineSearchResultBundle = bundle.copy(
-    tracks = bundle.tracks.filterNot {
-        OnlineStreamRepository.isBannedIndianDiscoveryTrack(it) ||
-            OnlineStreamRepository.isNonOriginalDiscoveryTrack(it) ||
-            OnlineStreamRepository.isChildrensOrNoveltyTrack(it) ||
-            OnlineStreamRepository.isGenericBackgroundBeatTrack(it) ||
-            (it.durationMs != 0L && it.durationMs !in 60_000L..600_000L)
-    },
-    playlists = bundle.playlists.filterNot { playlist ->
-        playlist.platform == OnlinePlatform.JIOSAAVN ||
-            OnlineStreamRepository.isIndianOrBollywoodText("${playlist.title} ${playlist.creator}")
-    }
-)
+): OnlineSearchResultBundle {
+    fun banned(track: TrackEntity): Boolean =
+        OnlineStreamRepository.isBannedIndianDiscoveryTrack(track) ||
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(track) ||
+            OnlineStreamRepository.isChildrensOrNoveltyTrack(track) ||
+            OnlineStreamRepository.isGenericBackgroundBeatTrack(track) ||
+            (track.durationMs != 0L && track.durationMs !in 60_000L..600_000L)
+    // Same one-title rule as present(), applied again here so a
+    // cached or artwork-enriched bundle cannot reintroduce a
+    // cover copy of a title already on the home.
+    val keptTracks = bundle.tracks.filterNot(::banned)
+        .distinctBy { MetadataParser.normalize(it.title) }
+    val keptUris = keptTracks.map { it.uriString }.toSet()
+    return bundle.copy(
+        tracks = keptTracks,
+        playlists = bundle.playlists.filterNot { playlist ->
+            playlist.platform == OnlinePlatform.JIOSAAVN ||
+                OnlineStreamRepository.isIndianOrBollywoodText("${playlist.title} ${playlist.creator}")
+        },
+        homeSections = bundle.homeSections.map { section ->
+            section.copy(
+                tracks = section.tracks.filter { it.uriString in keptUris }
+            )
+        }.filter { it.tracks.isNotEmpty() }
+    )
+}

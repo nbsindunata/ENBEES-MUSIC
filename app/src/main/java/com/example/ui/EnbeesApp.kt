@@ -280,6 +280,7 @@ fun EnbeesApp(
             val onlineQuery by viewModel.onlineQuery.collectAsStateWithLifecycle()
             val onlineSuggestions by viewModel.onlineSearchSuggestions.collectAsStateWithLifecycle()
             val onlineTracks by viewModel.onlineTracks.collectAsStateWithLifecycle()
+            val onlineHomeSections by viewModel.onlineHomeSections.collectAsStateWithLifecycle()
             val onlinePlaylists by viewModel.onlinePlaylists.collectAsStateWithLifecycle()
             val filteredOnlineTracks by viewModel.filteredOnlineTracks.collectAsStateWithLifecycle()
             val filteredOnlinePlaylists by viewModel.filteredOnlinePlaylists.collectAsStateWithLifecycle()
@@ -678,6 +679,7 @@ fun EnbeesApp(
                                         isOnlineMode = isOnlineMode,
                                         onlineQuery = onlineQuery,
                                         onlineTracks = filteredOnlineTracks,
+                                        onlineHomeSections = onlineHomeSections,
                                         onlinePlaylists = filteredOnlinePlaylists,
                                         hasUnfilteredOnlineResults = onlineTracks.isNotEmpty() || onlinePlaylists.isNotEmpty(),
                                         onlineSearchFilter = onlineSearchFilter,
