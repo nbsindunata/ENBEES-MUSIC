@@ -6396,6 +6396,6 @@ class OnlineStreamRepository(
             OnlineStreamHelpers.parseItunesSuggestResponse(rawBody)
 
         fun mergeUniqueSuggestions(prefix: String, vararg lists: List<String>, limit: Int = 7): List<String> =
-            OnlineStreamHelpers.mergeUniqueSuggestions(prefix, *lists, limit)
+            OnlineStreamHelpers.mergeUniqueSuggestions(prefix, *lists, limit = limit)
     }
 }
