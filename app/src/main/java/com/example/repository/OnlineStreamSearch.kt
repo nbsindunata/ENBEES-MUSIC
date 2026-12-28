@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -718,7 +719,12 @@ internal fun OnlineStreamRepository.searchDiscoveryStreamingImpl(
             filterOutDislikedBundleImpl(enriched, dislikedIds, dislikedIdentityKeys)
         ))
     }
-}
+// flowOn: present(), the discovery filters and enrichment are
+// CPU work over the whole bundle. Collected from viewModelScope
+// they ran on the main thread and froze the home for about two
+// seconds on open (device, 2026-12-28); the per-query fetches
+// already run on IO inside.
+}.flowOn(Dispatchers.Default)
 
 internal fun OnlineStreamRepository.filterOutDislikedBundleImpl(
     bundle: OnlineSearchResultBundle,

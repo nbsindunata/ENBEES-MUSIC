@@ -206,7 +206,16 @@ fun RemoteArtworkBox(
     artSizePx: Int = 240
 ) {
     val context = LocalContext.current
+    // Same rule as AlbumArtImage: logo only on blank/error, never
+    // under a loading artwork, and the Coil request is remembered.
     var showLogoFallback by remember(imageUrl) { mutableStateOf(imageUrl.isBlank()) }
+    val imageRequest = remember(context, imageUrl, artSizePx) {
+        if (imageUrl.isBlank()) null else ImageRequest.Builder(context)
+            .data(imageUrl)
+            .size(artSizePx)
+            .crossfade(true)
+            .build()
+    }
 
     Box(
         modifier = modifier
@@ -224,16 +233,11 @@ fun RemoteArtworkBox(
                     .padding(3.dp)
             )
         }
-        if (imageUrl.isNotBlank()) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imageUrl)
-                    .size(artSizePx)
-                    .crossfade(true)
-                    .build(),
+                model = imageRequest,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                onLoading = { showLogoFallback = true },
                 onError = { showLogoFallback = true },
                 onSuccess = { showLogoFallback = false },
                 modifier = Modifier.fillMaxSize()
@@ -437,7 +441,22 @@ fun AlbumArtImage(
     }
 
     val imageModel: Any? = remoteArtUrl ?: artBytes
+    // Logo fallback only when there is no artwork or it failed.
+    // Showing it while loading composed (and decoded) the logo
+    // PNG underneath every card on the online home, which froze
+    // scrolling shelves while dozens of artworks streamed in.
     var showLogoFallback by remember(imageModel) { mutableStateOf(imageModel == null) }
+    // Remembered request: rebuilding it on every recomposition
+    // restarted Coil work for cards that had not changed.
+    val imageRequest = remember(context, imageModel, artSizePx) {
+        imageModel?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(artSizePx)
+                .crossfade(true)
+                .build()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -456,16 +475,11 @@ fun AlbumArtImage(
                     .padding(3.dp)
             )
         }
-        if (imageModel != null) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imageModel)
-                    .size(artSizePx)
-                    .crossfade(true)
-                    .build(),
+                model = imageRequest,
                 contentDescription = track?.album ?: "Album Art",
                 contentScale = ContentScale.Crop,
-                onLoading = { showLogoFallback = true },
                 onError = { showLogoFallback = true },
                 onSuccess = { showLogoFallback = false },
                 modifier = Modifier.fillMaxSize()

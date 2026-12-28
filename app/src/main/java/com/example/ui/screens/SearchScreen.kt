@@ -652,27 +652,65 @@ fun SearchScreen(
                 }
             }
         } else {
-            val featuredTracks = tracks
-                .distinctBy { it.stableId }
-                .filter {
-                    it.filePath.startsWith("http", ignoreCase = true) &&
-                        !it.filePath.contains("waveform", ignoreCase = true)
+            // Slicing is remembered per bundle: the root collects
+            // dozens of flows (lyrics calibration, audio output,
+            // preferences), so this screen recomposes for reasons
+            // that have nothing to do with the home. Re-slicing
+            // and re-deduping the whole bundle on every such
+            // recomposition froze the home for about two seconds
+            // on open and after scrolling (device, 2026-12-28).
+            val homeSlices = remember(tracks, homeSections) {
+                val featured = tracks
+                    .distinctBy { it.stableId }
+                    .filter {
+                        it.filePath.startsWith("http", ignoreCase = true) &&
+                            !it.filePath.contains("waveform", ignoreCase = true)
+                    }
+                    .ifEmpty { tracks }
+                    .take(5)
+                val featuredIds = featured.map { it.stableId }.toSet()
+                // Non-overlapping slices: Featured, Quick picks and
+                // Speed dial used to re-show the same first songs
+                // three times (device evidence 2026-12-28).
+                val pool = tracks.distinctBy { it.stableId }
+                val quickPicks = pool.filterNot { it.stableId in featuredIds }
+                    .take(16)
+                val quickPickIds = quickPicks.map { it.stableId }.toSet()
+                val speedDial = pool.filterNot {
+                    it.stableId in featuredIds || it.stableId in quickPickIds
+                }.take(12)
+                val shownIds = featuredIds + quickPickIds +
+                    speedDial.map { it.stableId }.toSet()
+                // Shelves are the bundle's source sections (Global
+                // Top Hits, Indonesian Hits, or one Taste
+                // genre/artist each), so a label always names its
+                // contents and global/Indonesian never mix inside
+                // a shelf. Songs already shown above are excluded.
+                // Only a bundle without sections (old cache) falls
+                // back to numbered chunks, never repeated titles.
+                val visibleIds = pool.map { it.stableId }.toSet()
+                val sectionShelves = homeSections.mapNotNull { section ->
+                    val rest = section.tracks.filter {
+                        it.stableId in visibleIds &&
+                            it.stableId !in shownIds
+                    }.distinctBy { it.stableId }
+                    if (rest.isEmpty()) null
+                    else section.title to rest
                 }
-                .ifEmpty { tracks }
-                .take(5)
-            val featuredIds = featuredTracks.map { it.stableId }.toSet()
-            // Non-overlapping slices: Featured, Quick picks and
-            // Speed dial used to re-show the same first songs
-            // three times (device evidence 2026-12-28).
-            val homePool = tracks.distinctBy { it.stableId }
-            val quickPickTracks = homePool.filterNot { it.stableId in featuredIds }
-                .take(16)
-            val quickPickIds = quickPickTracks.map { it.stableId }.toSet()
-            val speedDialTracks = homePool.filterNot {
-                it.stableId in featuredIds || it.stableId in quickPickIds
-            }.take(12)
-            val shownHomeIds = featuredIds + quickPickIds +
-                speedDialTracks.map { it.stableId }.toSet()
+                val shelves = if (sectionShelves.isNotEmpty()) {
+                    sectionShelves
+                } else {
+                    pool.filterNot { it.stableId in shownIds }
+                        .chunked(10)
+                        .mapIndexed { index, chunk ->
+                            "More songs ${index + 1}" to chunk
+                        }
+                }
+                HomeSlices(featured, quickPicks, speedDial, shelves)
+            }
+            val featuredTracks = homeSlices.featured
+            val quickPickTracks = homeSlices.quickPicks
+            val speedDialTracks = homeSlices.speedDial
             LazyColumn(
                 state = onlineListState,
                 modifier = Modifier.weight(1f),
@@ -722,7 +760,7 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                items(featuredTracks, key = { "featured_${it.stableId}" }) { track ->
+                                items(featuredTracks, key = { "featured_${it.stableId}" }, contentType = { "home_hero" }) { track ->
                                     OnlineHeroCard(
                                         track = track,
                                         label = strings.onlineFeaturedLabel,
@@ -747,7 +785,8 @@ fun SearchScreen(
                                 ) {
                                     items(
                                         quickPickTracks.chunked(4),
-                                        key = { chunk -> "quick_${chunk.first().stableId}" }
+                                        key = { chunk -> "quick_${chunk.first().stableId}" },
+                                        contentType = { "home_quick_chunk" }
                                     ) { chunk ->
                                         Column(modifier = Modifier.fillParentMaxWidth(0.94f)) {
                                             chunk.forEach { track ->
@@ -778,7 +817,8 @@ fun SearchScreen(
                                 ) {
                                     items(
                                         speedDialTracks.chunked(3),
-                                        key = { chunk -> "dial_${chunk.first().stableId}" }
+                                        key = { chunk -> "dial_${chunk.first().stableId}" },
+                                        contentType = { "home_dial_chunk" }
                                     ) { chunk ->
                                         Column(
                                             modifier = Modifier.width(112.dp),
@@ -797,7 +837,7 @@ fun SearchScreen(
                                                         track = track,
                                                         modifier = Modifier.size(112.dp),
                                                         cornerRadius = 14.dp,
-                                                        artSizePx = 360
+                                                        artSizePx = 308
                                                     )
                                                     Spacer(modifier = Modifier.height(5.dp))
                                                     Text(
@@ -824,33 +864,12 @@ fun SearchScreen(
                         }
                     }
                     if (showOnlineHome && tracks.isNotEmpty()) {
-                        // Shelves are the bundle's source sections
-                        // (Global Top Hits, Indonesian Hits, or one
-                        // Taste genre/artist each), so a label always
-                        // names its contents and global/Indonesian
-                        // never mix inside a shelf. Songs already
-                        // shown above are excluded. Only a bundle
-                        // without sections (old cache) falls back to
-                        // numbered chunks, never repeated titles.
-                        val visibleIds = homePool.map { it.stableId }.toSet()
-                        val sectionShelves = homeSections.mapNotNull { section ->
-                            val rest = section.tracks.filter {
-                                it.stableId in visibleIds &&
-                                    it.stableId !in shownHomeIds
-                            }.distinctBy { it.stableId }
-                            if (rest.isEmpty()) null
-                            else section.title to rest
-                        }
-                        val shelfChunks = if (sectionShelves.isNotEmpty()) {
-                            sectionShelves
-                        } else {
-                            homePool.filterNot { it.stableId in shownHomeIds }
-                                .chunked(10)
-                                .mapIndexed { index, chunk ->
-                                    "More songs ${index + 1}" to chunk
-                                }
-                        }
-                        items(shelfChunks.indices.toList(), key = { "home_shelf_$it" }) { shelfIndex ->
+                        val shelfChunks = homeSlices.shelves
+                        items(
+                            shelfChunks.indices.toList(),
+                            key = { "home_shelf_$it" },
+                            contentType = { "home_shelf" }
+                        ) { shelfIndex ->
                             val (shelfTitle, shelfTracks) = shelfChunks[shelfIndex]
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OnlineSectionTitle(title = shelfTitle)
@@ -858,7 +877,7 @@ fun SearchScreen(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(shelfTracks, key = { "shelf_${shelfIndex}_${it.stableId}" }) { track ->
+                                    items(shelfTracks, key = { "shelf_${shelfIndex}_${it.stableId}" }, contentType = { "home_shelf_card" }) { track ->
                                         Column(
                                             modifier = Modifier
                                                 .width(132.dp)
@@ -871,7 +890,7 @@ fun SearchScreen(
                                                 track = track,
                                                 modifier = Modifier.size(132.dp),
                                                 cornerRadius = 14.dp,
-                                                artSizePx = 420
+                                                artSizePx = 360
                                             )
                                             Spacer(modifier = Modifier.height(5.dp))
                                             Text(
@@ -1040,6 +1059,13 @@ fun SearchScreen(
     }
 }
 
+
+private data class HomeSlices(
+    val featured: List<TrackEntity>,
+    val quickPicks: List<TrackEntity>,
+    val speedDial: List<TrackEntity>,
+    val shelves: List<Pair<String, List<TrackEntity>>>
+)
 
 @Composable
 private fun OnlineSectionTitle(title: String) {

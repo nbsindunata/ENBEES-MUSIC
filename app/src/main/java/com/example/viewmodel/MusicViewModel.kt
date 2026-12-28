@@ -435,24 +435,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.mapTo(HashSet()) { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    // Only the dislike lists may remap the home bundle: combining
+    // with the whole preferences object re-filtered and re-copied
+    // every home track on any preference write (volume, taste,
+    // wallpaper, calibration), handing Compose a brand-new list
+    // and freezing the home (device, 2026-12-28).
+    private val dislikedLists = preferences
+        .map { it.dislikedTrackIdsCsv to it.dislikedIdentityKeysCsv }
+        .distinctUntilChanged()
+
     val onlineTracks: StateFlow<List<TrackEntity>> = combine(
         _rawOnlineTracks,
         favoriteStableIds,
-        preferences
-    ) { list, favIds, prefs ->
-        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
-        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        dislikedLists
+    ) { list, favIds, (dislikedCsv, dislikedKeysCsv) ->
+        val dislikedIds = parsePipeSet(dislikedCsv)
+        val dislikedKeys = parsePipeSet(dislikedKeysCsv)
         list.filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
             .map { it.withSyncedFavorite(favIds) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val onlineHomeSections: StateFlow<List<OnlineHomeSection>> = combine(
         _rawOnlineHomeSections,
         favoriteStableIds,
-        preferences
-    ) { sections, favIds, prefs ->
-        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
-        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        dislikedLists
+    ) { sections, favIds, (dislikedCsv, dislikedKeysCsv) ->
+        val dislikedIds = parsePipeSet(dislikedCsv)
+        val dislikedKeys = parsePipeSet(dislikedKeysCsv)
         sections.map { section ->
             section.copy(
                 tracks = section.tracks
@@ -460,7 +470,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     .map { it.withSyncedFavorite(favIds) }
             )
         }.filter { it.tracks.isNotEmpty() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val onlinePlaylists: StateFlow<List<OnlinePlaylistUi>> = _onlinePlaylists
         .map { list -> list.map { it.toUi() } }
@@ -469,13 +480,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val selectedPlaylistTracks: StateFlow<List<TrackEntity>> = combine(
         _rawSelectedPlaylistTracks,
         favoriteStableIds,
-        preferences
-    ) { list, favIds, prefs ->
-        val dislikedIds = parsePipeSet(prefs.dislikedTrackIdsCsv)
-        val dislikedKeys = parsePipeSet(prefs.dislikedIdentityKeysCsv)
+        dislikedLists
+    ) { list, favIds, (dislikedCsv, dislikedKeysCsv) ->
+        val dislikedIds = parsePipeSet(dislikedCsv)
+        val dislikedKeys = parsePipeSet(dislikedKeysCsv)
         list.filterNot { isTrackDisliked(it, dislikedIds, dislikedKeys) }
             .map { it.withSyncedFavorite(favIds) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _downloadingTrackProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
     val downloadingTrackProgress: StateFlow<Map<String, Int>> = _downloadingTrackProgress.asStateFlow()
