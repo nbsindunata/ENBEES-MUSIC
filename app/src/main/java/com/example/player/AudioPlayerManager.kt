@@ -597,6 +597,15 @@ class AudioPlayerManager(
                     syncFromConnectedController(mediaController)
                 }
             }
+            .onFailure { error ->
+                Log.w("AudioPlayerManager", "MediaController connection failed", error)
+                // Forget the failed attempt so the next connect() retries.
+                if (controllerFuture === future) {
+                    MediaController.releaseFuture(future)
+                    controllerFuture = null
+                    controller = null
+                }
+            }
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -785,6 +794,7 @@ class AudioPlayerManager(
             val c = controller
             if (c == null) {
                 pendingPlayRequest = PendingPlayRequest(finalTracks, safeIndex, smartRecommendedIds, shuffleMode, safeStartPos)
+                connect()
                 return
             }
             pendingPlayRequest = null
