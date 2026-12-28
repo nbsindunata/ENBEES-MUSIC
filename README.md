@@ -43,11 +43,10 @@ Enbees Music memadukan pemutar audio lokal berkualitas tinggi dengan pencarian d
 - Lirik online yang mengikuti jalannya lagu baris demi baris.
 - Tampilan lirik gaya karaoke untuk ikut bernyanyi.
 
-### 📀 Pengalaman Vinyl
-- Tampilan pemutar bergaya *turntable* dengan artwork piringan hitam yang berputar.
-- Mode layar AOD (*always-on display*) bergaya vinyl.
-- Beberapa pilihan layout pemutar, termasuk gaya retro, dengan palet warna yang menyesuaikan artwork.
-- Tema khas coklat dan emas yang minimalis.
+### 📀 Tampilan & Layout Pemutar
+- **11 layout pemutar**: Enbees Signature, Turntable Vinyl, Kaset Retro, Radio Klasik, MiniDisc Y2K, Poster Penuh, Speaker Woofer, Reel-to-Reel Studio, Gunungan, Osiloskop Hi-Res, dan **Roda Klasik** — pemutar putih klasik dengan roda klik untuk volume, kotak layar Now Playing, indikator baterai aktif, dan refleksi artwork.
+- **20 tema** dengan suasana berbeda, dari Enbees Signature coklat-emas dan Naskah Kerajaan sampai Cyberpunk Neon, Tokyo Signal, Putih Bersih, dan Hitam OLED.
+- Mode layar AOD (*always-on display*) bergaya vinyl, dengan palet warna yang menyesuaikan artwork.
 
 ### 🗂️ Playlist & Kebiasaan Mendengarkan
 - Daftar putar cerdas dan playlist buatan sendiri.

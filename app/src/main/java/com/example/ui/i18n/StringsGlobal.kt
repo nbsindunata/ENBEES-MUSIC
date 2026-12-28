@@ -133,7 +133,7 @@ fun japaneseStrings(): AppStrings = AppStrings().apply {
     settingsSubtitle = "言語設定、オーディオ設定 & Enbees Musicアップデート"
     appearanceSectionTitle = "外観とライブラリ"
     darkThemeTitle = "アプリテーマ"
-    darkThemeDesc = "10種類のテーマから選択"
+    darkThemeDesc = "20種類のテーマから選択"
     hiResSortTitle = "Hi-Res楽曲を優先表示"
     hiResSortDesc = "高解像度FLAC・WAVを一覧の最上部に表示"
     autoFetchLyricsTitle = "歌詞の自動取得"
@@ -180,7 +180,7 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "ENBEESから、真のリスナーへ"
@@ -325,7 +325,7 @@ fun koreanStrings(): AppStrings = AppStrings().apply {
     settingsSubtitle = "언어, 오디오 환경설정 및 Enbees Music 업데이트 시스템"
     appearanceSectionTitle = "테마 및 보관함"
     darkThemeTitle = "앱 테마"
-    darkThemeDesc = "10가지 테마 중 선택"
+    darkThemeDesc = "20가지 테마 중 선택"
     hiResSortTitle = "Hi-Res 음원 우선 정렬"
     hiResSortDesc = "고해상도 FLAC 및 WAV 파일을 상단에 표시"
     autoFetchLyricsTitle = "가사 자동 가져오기"
@@ -372,7 +372,7 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "ENBEES가 진정한 리스너에게"
@@ -517,7 +517,7 @@ fun spanishStrings(): AppStrings = AppStrings().apply {
     settingsSubtitle = "Idioma, preferencias de audio y sistema de actualización de Enbees Music"
     appearanceSectionTitle = "Apariencia y Biblioteca"
     darkThemeTitle = "Tema de la App"
-    darkThemeDesc = "Elige entre 10 temas exclusivos"
+    darkThemeDesc = "Elige entre 20 temas exclusivos"
     hiResSortTitle = "Priorizar Pistas Hi-Res"
     hiResSortDesc = "Muestra primero los archivos FLAC y WAV de alta resolución"
     autoFetchLyricsTitle = "Buscar Letras Automáticamente"
@@ -564,7 +564,7 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "DE ENBEES, PARA EL VERDADERO OYENTE"
@@ -709,7 +709,7 @@ fun germanStrings(): AppStrings = AppStrings().apply {
     settingsSubtitle = "Sprache, Audiopräferenzen & Enbees Music Update-System"
     appearanceSectionTitle = "Design & Mediathek"
     darkThemeTitle = "App-Design"
-    darkThemeDesc = "Wähle aus 10 kuratierten Designs"
+    darkThemeDesc = "Wähle aus 20 kuratierten Designs"
     hiResSortTitle = "Hi-Res-Titel priorisieren"
     hiResSortDesc = "Hochauflösende FLAC- & WAV-Dateien ganz oben anzeigen"
     autoFetchLyricsTitle = "Songtexte automatisch laden"
@@ -756,7 +756,7 @@ Bass Boost, Virtualizer, Loudness Enhancer, Pre-amp, and Car Audio Boost.
 Surround 5.1/7.1 and the Binaural, Dolby Atmos, and Sony 360 RA spatial modes are EQ-curve + virtualizer tunings that imitate that sense of space. They are not licensed Dolby/Sony decoders and claim no certification.
 
 ## Look & Lyrics
-{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope.
+{themes} themes and {layouts} player layouts: Enbees Signature, Turntable Vinyl, Retro Cassette, Vintage Radio, MiniDisc Y2K, Full Poster, Woofer Speaker, Reel-to-Reel Studio, Gunungan, Hi-Res Oscilloscope, Roda Klasik.
 Synced karaoke lyrics with automatic adjustment to the duration of the version playing.
 Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()
     enbeesTributeEyebrow = "VON ENBEES, FÜR DEN WAHREN HÖRER"
