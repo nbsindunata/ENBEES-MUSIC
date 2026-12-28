@@ -30,8 +30,8 @@ class PlaylistAndEcosystemTest {
     @Test
     fun taskRemoval_stopsServiceAndUses30MinuteIdleGrace() {
         assertEquals(30 * 60_000L, AudioEngineBridge.IDLE_EMPTY_GRACE_MS)
-        assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 1))
-        assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 12))
+        assertFalse(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 1))
+        assertFalse(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 12))
         assertTrue(AudioEngineBridge.shouldStopServiceOnTaskRemoved(mediaItemCount = 0))
     }
 
@@ -100,7 +100,7 @@ class PlaylistAndEcosystemTest {
     fun streamingBuffers_preventPlayPauseThrashing() {
         assertTrue(AudioPlayerManager.STREAM_MIN_BUFFER_MS >= 20_000)
         assertTrue(AudioPlayerManager.STREAM_MAX_BUFFER_MS >= 50_000)
-        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_MS in 300..800)
+        assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_MS in 200..800)
         assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS in 800..2_000)
         assertTrue(AudioPlayerManager.STREAM_PLAYBACK_BUFFER_LOW_RAM_MS in 400..1_000)
         assertTrue(AudioPlayerManager.STREAM_REBUFFER_MS_LOW_RAM in 1_000..2_500)

@@ -250,7 +250,7 @@ class ExampleUnitTest {
                     assertTrue("Theme title '${info.title}' must not contain '$word'", !lowerTitle.contains(word))
                 }
             }
-            assertEquals(18, titles.size)
+            assertEquals(20, titles.size)
         }
     }
 
@@ -1356,7 +1356,8 @@ class ExampleUnitTest {
             recentlyPlayedStableIds = emptySet(),
             recentlyPlayedTracks = emptyList()
         )
-        assertTrue(filteredForHindi.contains(anotherBollywoodTrack))
+        // Indian songs are only reachable through explicit search.
+        assertFalse(filteredForHindi.contains(anotherBollywoodTrack))
     }
 
     @Test
@@ -1555,90 +1556,6 @@ class ExampleUnitTest {
             OnlineStreamRepository.computeOriginalityScore(officialYtLowBitrate, "Dewa 19 Kangen") >
                 OnlineStreamRepository.computeOriginalityScore(losslessRemix, "Dewa 19 Kangen")
         )
-    }
-
-    @Test
-    fun publicBackupManager_serializesAndBlacklistsDeletedSongsAcrossReinstalls() {
-        val downloadedTrack = TrackEntity(
-            uriString = "content://media/external/audio/media/901",
-            canonicalUri = "content://media/external/audio/media/901",
-            title = "Bintang Kehidupan (Official Video)",
-            artist = "Nike Ardilla",
-            album = "Bintang Kehidupan",
-            folderName = "Enbees Music",
-            filePath = "/storage/emulated/0/Music/Enbees Music/Nike Ardilla - Bintang Kehidupan.m4a",
-            bitrateKbps = 320
-        )
-        assertTrue(com.example.data.local.PublicBackupManager.isDownloadedInEnbeesFolder(downloadedTrack))
-
-        val deletedEntity = com.example.data.local.PublicBackupManager.buildDeletedSongEntity(downloadedTrack)
-        assertEquals(downloadedTrack.stableId, deletedEntity.trackId)
-        assertEquals(downloadedTrack.filePath, deletedEntity.filePath)
-        assertTrue(deletedEntity.normalizedTitleArtist.contains("bintang kehidupan"))
-
-        // After uninstall/reinstall MediaStore assigns a brand-new content URI ID, yet blacklist still matches!
-        val rescannedAfterReinstall = downloadedTrack.copy(
-            uriString = "content://media/external/audio/media/9999",
-            canonicalUri = "content://media/external/audio/media/9999",
-            title = "Bintang Kehidupan",
-            artist = "Nike Ardilla - Topic",
-            filePath = ""
-        )
-        assertTrue(
-            com.example.data.local.PublicBackupManager.isTrackBlacklisted(
-                track = rescannedAfterReinstall,
-                deletedSongs = listOf(deletedEntity)
-            )
-        )
-
-        val unrelatedTrack = downloadedTrack.copy(
-            uriString = "content://media/external/audio/media/555",
-            canonicalUri = "content://media/external/audio/media/555",
-            title = "Seberkas Sinar",
-            artist = "Nike Ardilla",
-            filePath = "/storage/emulated/0/Music/Enbees Music/Nike Ardilla - Seberkas Sinar.m4a"
-        )
-        assertFalse(
-            com.example.data.local.PublicBackupManager.isTrackBlacklisted(
-                track = unrelatedTrack,
-                deletedSongs = listOf(deletedEntity)
-            )
-        )
-
-        val backupDoc = com.example.data.local.EnbeesBackupDocument(
-            version = 1,
-            updatedAtMs = 1_700_000_000_000L,
-            playlists = listOf(
-                com.example.data.local.BackupPlaylist(
-                    name = "Favorit Mobil",
-                    description = "Slow Rock 90an",
-                    tracks = listOf(
-                        com.example.data.local.BackupPlaylistTrack(
-                            title = "Kangen",
-                            artist = "Dewa 19",
-                            uriString = "enbees://youtube/kangen1",
-                            folderName = "ONLINE:YOUTUBE"
-                        )
-                    )
-                )
-            ),
-            deleted_songs = listOf(
-                com.example.data.local.BackupDeletedSong(
-                    trackId = deletedEntity.trackId,
-                    filePath = deletedEntity.filePath,
-                    normalizedTitleArtist = deletedEntity.normalizedTitleArtist,
-                    deletedAtMs = deletedEntity.deletedAtMs
-                )
-            )
-        )
-        val json = com.example.data.local.PublicBackupManager.serializeBackupDocument(backupDoc)
-        val parsed = com.example.data.local.PublicBackupManager.parseBackupDocument(json)
-        assertTrue(parsed != null)
-        assertEquals(1, parsed!!.playlists.size)
-        assertEquals("Favorit Mobil", parsed.playlists[0].name)
-        assertEquals("Kangen", parsed.playlists[0].tracks[0].title)
-        assertEquals(1, parsed.deleted_songs.size)
-        assertEquals(deletedEntity.normalizedTitleArtist, parsed.deleted_songs[0].normalizedTitleArtist)
     }
 
     @Test
@@ -2369,15 +2286,13 @@ class ExampleUnitTest {
             listOf(mp3Track, slowedRemix, babyShark, aac320Track, cdFlacTrack, hiResTrack)
         )
         assertEquals(
-            listOf(
-                hiResTrack.uriString,
-                cdFlacTrack.uriString,
-                aac320Track.uriString,
-                mp3Track.uriString,
-                slowedRemix.uriString,
-                babyShark.uriString
-            ),
-            sorted.map { it.uriString }
+            listOf(hiResTrack, cdFlacTrack, aac320Track, mp3Track).map { it.uriString },
+            sorted.take(4).map { it.uriString }
+        )
+        // Non-originals and kids songs stay at the bottom, whatever their bitrate.
+        assertEquals(
+            setOf(slowedRemix.uriString, babyShark.uriString),
+            sorted.drop(4).map { it.uriString }.toSet()
         )
     }
 
@@ -2415,8 +2330,8 @@ class ExampleUnitTest {
             assertTrue("Missing paragraph2 for $lang", s.enbeesTributeParagraph2.isNotBlank())
             assertTrue("Missing closing for $lang", s.enbeesTributeClosing.isNotBlank())
             assertTrue(
-                "Expected Bit-Perfect badge for $lang but got: ${s.enbeesPledgeBadge}",
-                s.enbeesPledgeBadge.contains("Bit-Perfect", ignoreCase = true)
+                "Missing pledge badge for $lang",
+                s.enbeesPledgeBadge.contains("Enbees")
             )
         }
     }

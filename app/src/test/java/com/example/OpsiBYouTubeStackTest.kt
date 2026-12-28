@@ -374,7 +374,8 @@ class OpsiBYouTubeStackTest {
         }
         val emptyDs = ChunkedDataSource(upstream = alwaysEmptyUpstream)
         assertEquals(totalSize.toLong(), emptyDs.open(spec))
-        assertEquals(C.RESULT_END_OF_INPUT, emptyDs.read(buf, 0, buf.size))
+        // Data is still owed, so giving up is reported as an error.
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { emptyDs.read(buf, 0, buf.size) }
         emptyDs.close()
         // Initial open + MAX_EMPTY_RANGES retries = 4 total opens
         assertEquals(1 + ChunkedDataSource.MAX_EMPTY_RANGES, emptyOpens)
