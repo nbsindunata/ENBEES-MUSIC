@@ -217,16 +217,42 @@ fun PlayerScreen(
     // converges on the true position without either failure. Real
     // seeks (>2s either way) and pause still snap immediately.
     var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(livePositionMs) }
+    // Rate correction instead of position nudges: the old nudge moved
+    // the clock backward up to 50 ms on every late sample, so near a
+    // line boundary the active lyric flipped back and forth and the
+    // list scrolled up and down (seen on Ghost while screen
+    // recording made samples arrive late). The clock now never moves
+    // backward while playing; it only runs a little faster or slower
+    // until it converges on the sampled position. Real seeks and
+    // pause still snap immediately.
+    var clockRate by remember(track.uriString) { mutableFloatStateOf(1f) }
     LaunchedEffect(livePositionMs, track.uriString) {
         // No position bias: lyric timing is adjusted only by the
         // local first-vocal lock and the manual offset, never by
         // aiming the clock past the sampled position.
         val errorMs = livePositionMs - smoothPositionMs
-        smoothPositionMs = when {
-            !playbackState.isPlaying -> livePositionMs
-            errorMs > 2_000L || errorMs < -2_000L -> livePositionMs
-            errorMs in -30L..30L -> smoothPositionMs
-            else -> smoothPositionMs + (errorMs / 4L).coerceIn(-50L, 50L)
+        when {
+            !playbackState.isPlaying || errorMs > 2_000L || errorMs < -2_000L -> {
+                smoothPositionMs = livePositionMs
+                clockRate = 1f
+            }
+            // Far behind (frame loop stalled): jump forward only,
+            // landing a little behind the sample so the rate
+            // correction below finishes the convergence.
+            errorMs > 600L -> {
+                smoothPositionMs = livePositionMs - 300L
+                clockRate = 1.1f
+            }
+            // Far ahead: crawl until the sample catches up, never
+            // step backward across a line boundary.
+            errorMs < -600L -> clockRate = 0.2f
+            errorMs > 300L -> clockRate = 1.35f
+            errorMs > 120L -> clockRate = 1.18f
+            errorMs > 30L -> clockRate = 1.08f
+            errorMs < -300L -> clockRate = 0.65f
+            errorMs < -120L -> clockRate = 0.82f
+            errorMs < -30L -> clockRate = 0.92f
+            else -> clockRate = 1f
         }
     }
     val clockIntervalNanos = if (showLyricsMode) 33_000_000L else 50_000_000L
@@ -240,7 +266,8 @@ fun PlayerScreen(
                     // background) cannot jump the clock ahead on resume.
                     val stepMs = ((nowNanos - lastEmitNanos) / 1_000_000L).coerceIn(0L, 120L)
                     lastEmitNanos = nowNanos
-                    smoothPositionMs = (smoothPositionMs + stepMs).coerceAtMost(duration)
+                    val ratedStepMs = (stepMs * clockRate).toLong().coerceAtLeast(0L)
+                    smoothPositionMs = (smoothPositionMs + ratedStepMs).coerceAtMost(duration)
                 }
             }
         }

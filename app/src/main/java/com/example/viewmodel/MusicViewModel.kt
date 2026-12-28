@@ -317,6 +317,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal var localLyricsLastEstimateAtMs: Long = 0L
     internal var localLyricsListeningSinceMs: Long = 0L
     internal var localLyricsEstimateJob: Job? = null
+    // One-shot lock: once an estimate has been applied for this
+    // session it is never re-estimated, so the shift cannot walk
+    // back and forth under the playing lyrics.
+    internal var localLyricsLockApplied: Boolean = false
 
     internal val _translatedLyricsLines = MutableStateFlow<Map<Int, String>>(emptyMap())
     val translatedLyricsLines: StateFlow<Map<Int, String>> = _translatedLyricsLines.asStateFlow()

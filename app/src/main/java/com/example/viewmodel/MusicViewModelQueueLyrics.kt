@@ -1252,9 +1252,12 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
             }
 
             val durationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs
+            // Duration is not part of the session identity: a
+            // duration that arrives or is revised mid-song used to
+            // reset the session, clear the heard frames and
+            // re-derive the lock, shifting the lyrics again.
             val sessionKey = listOf(
                 track.uriString,
-                durationMs.toString(),
                 lyrics.source,
                 lyrics.syncedLyrics.hashCode().toString()
             ).joinToString("|")
@@ -1270,6 +1273,7 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
                 localLyricsLastFramePositionMs = -1L
                 localLyricsLastEstimateAtMs = 0L
                 localLyricsListeningSinceMs = SystemClock.elapsedRealtime()
+                localLyricsLockApplied = false
                 localLyricsEstimateJob?.cancel()
                 _localLyricsCalibration.value = loadLocalLyricsCalibration(
                     sessionKey,
@@ -1282,6 +1286,7 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
                 )
             }
 
+            if (durationMs > 0L) localLyricsSyncDurationMs = durationMs
             val canListen = localLyricsSyncLines.size >= 4 &&
                 playback.isPlaying && !playback.isBuffering && !powerSaverEnabled
             PcmTapBus.lyricsSyncEnabled = canListen
@@ -1329,7 +1334,13 @@ private fun MusicViewModel.onLocalLyricsVocalFrame(frame: PcmVocalFrame) {
             localLyricsVocalFrames.last().positionMs - localLyricsVocalFrames.first().positionMs
         }
         val now = SystemClock.elapsedRealtime()
-        shouldEstimate = observedMs >= 8_000L &&
+        // One-shot: after the first lock is applied, never
+        // re-estimate. Re-estimating every two seconds with a
+        // smoothing step of up to a second let the shift walk
+        // back and forth, flipping the active line and scrolling
+        // the list up and down while the song played.
+        shouldEstimate = !localLyricsLockApplied &&
+            observedMs >= 8_000L &&
             now - localLyricsLastEstimateAtMs >= 2_000L &&
             localLyricsEstimateJob?.isActive != true
         if (shouldEstimate) localLyricsLastEstimateAtMs = now
@@ -1350,37 +1361,21 @@ private fun MusicViewModel.onLocalLyricsVocalFrame(frame: PcmVocalFrame) {
             trackDurationMs = durationMs
         ) ?: return@launch
         if (sessionKey != localLyricsSyncSessionKey) return@launch
-        val smoothed = smoothLocalLyricsCalibration(estimate)
-        _localLyricsCalibration.value = smoothed
-        if (smoothed.confidence >= 0.72f && smoothed.observedMs >= 30_000L) {
-            saveLocalLyricsCalibration(sessionKey, smoothed)
-        }
-    }
-}
-
-private fun MusicViewModel.smoothLocalLyricsCalibration(
-    estimate: LocalLyricsCalibration
-): LocalLyricsCalibration {
-    val current = _localLyricsCalibration.value
-        ?.takeIf { it.trackUri == estimate.trackUri && it.phase == LocalLyricsSyncPhase.CALIBRATED }
-        ?: return estimate.copy(
-            // A first automatic fit must not wipe a manual offset the
-            // listener already set while sync was still listening.
+        // Apply the lock directly, once. Bounded-step smoothing
+        // toward it over repeated estimates was the other half of
+        // the back-and-forth: the shift kept moving every two
+        // seconds instead of landing and staying.
+        val applied = estimate.copy(
             manualOffsetMs = _localLyricsCalibration.value
                 ?.takeIf { it.trackUri == estimate.trackUri }
                 ?.manualOffsetMs ?: 0L
         )
-    // Never let one new estimate yank the active line across the song.
-    // Repeated estimates converge in bounded steps instead.
-    val shiftStep = (estimate.shiftMs - current.shiftMs).coerceIn(-1_000L, 1_000L)
-    val scaleStep = (estimate.scale - current.scale).coerceIn(-0.025, 0.025)
-    return estimate.copy(
-        manualOffsetMs = current.manualOffsetMs,
-        shiftMs = current.shiftMs + shiftStep,
-        scale = current.scale + scaleStep,
-        confidence = maxOf(current.confidence, estimate.confidence),
-        observedMs = maxOf(current.observedMs, estimate.observedMs)
-    )
+        localLyricsLockApplied = true
+        _localLyricsCalibration.value = applied
+        if (applied.confidence >= 0.72f && applied.observedMs >= 30_000L) {
+            saveLocalLyricsCalibration(sessionKey, applied)
+        }
+    }
 }
 
 private fun MusicViewModel.localLyricsSyncPrefs() =

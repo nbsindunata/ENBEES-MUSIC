@@ -5,6 +5,7 @@ import com.example.ui.components.EnbeesLoadingIndicator
 import android.os.Build
 import com.example.player.PowerDataSaverConfig
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -206,9 +207,14 @@ fun SingleLineKaraokePreview(
         ?: nextLine?.timeMs?.let { nextStart ->
             rawActiveLine?.let { it.timeMs + ((nextStart - it.timeMs) * 0.9f).toLong() }
         }
+    // No upper bound on the gap preview: with one, the previewed
+    // next line flipped back to the finished line 1.5 s before it
+    // started, then forward again when it became active -- the
+    // list visibly scrolled down, up, down. Once previewed, the
+    // next line stays until it is the active line.
     val inGap = rawActiveLine != null && nextLine != null &&
         activeLineEndMs != null && positionMs > activeLineEndMs + 650L &&
-        nextLine.timeMs - positionMs > 1_500L
+        positionMs < nextLine.timeMs
     val activeLine = when {
         inGap -> nextLine
         rawActiveLine != null -> rawActiveLine
@@ -313,7 +319,7 @@ fun KaraokeLyricsView(
         } else {
             val currentEndMs = current.endTimeMs
                 ?: (current.timeMs + ((next.timeMs - current.timeMs) * 0.9f).toLong())
-            positionMs > currentEndMs + 650L && next.timeMs - positionMs > 1_500L
+            positionMs > currentEndMs + 650L && positionMs < next.timeMs
         }
     }
     val displayActiveIndex = if (inInstrumentalGap) gapNextIndex else activeIndex
@@ -369,7 +375,11 @@ fun KaraokeLyricsView(
     val defaultHalfLinePx = remember(density) { with(density) { 26.dp.toPx() }.toInt() }
 
     // Always center the active (white/highlighted) lyric line vertically in the viewport
-    LaunchedEffect(effectiveCenterIndex, parsedSynced.size, viewportHeightPx, userPausedAutoScroll) {
+    // Key on viewport readiness, not its exact height: a height
+    // change mid-animation (status line appearing, panel resize)
+    // relaunched the centering scroll and the list bounced.
+    val viewportReady = viewportHeightPx > 0
+    LaunchedEffect(effectiveCenterIndex, parsedSynced.size, viewportReady, userPausedAutoScroll) {
         if (userPausedAutoScroll || viewportHeightPx <= 0 || effectiveCenterIndex < 0 || effectiveCenterIndex >= parsedSynced.size) {
             return@LaunchedEffect
         }
@@ -387,7 +397,11 @@ fun KaraokeLyricsView(
                 listState.scrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
                 hasInitialCentered = true
             } else {
-                listState.animateScrollToItem(index = effectiveCenterIndex, scrollOffset = centerOffset)
+                listState.animateScrollToItem(
+                    index = effectiveCenterIndex,
+                    scrollOffset = centerOffset,
+                    animationSpec = tween(480, easing = FastOutSlowInEasing)
+                )
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
@@ -556,16 +570,25 @@ fun KaraokeLyricsView(
                                     }
                                     .padding(vertical = 3.dp)
                             ) {
+                                // Same size active and inactive: the
+                                // old 36 vs 30 sp changed the item
+                                // height and wrapping the moment a
+                                // line activated, shifting every
+                                // line below it while the centering
+                                // scroll was still running -- the
+                                // list lurched back and forth. The
+                                // active line is told apart by
+                                // weight, colour, alpha and scale.
                                 val textStyle = if (isActive) {
                                     MaterialTheme.typography.headlineMedium.copy(
-                                        fontSize = 36.sp,
-                                        lineHeight = 43.sp,
+                                        fontSize = 34.sp,
+                                        lineHeight = 41.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 } else {
                                     MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = 30.sp,
-                                        lineHeight = 37.sp,
+                                        fontSize = 34.sp,
+                                        lineHeight = 41.sp,
                                         fontWeight = FontWeight.Bold,
                                         shadow = lyricShadow
                                     )
@@ -596,7 +619,7 @@ fun KaraokeLyricsView(
                                     Text(
                                         text = translated,
                                         style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = if (isActive) 16.5.sp else 15.sp,
+                                            fontSize = 15.5.sp,
                                             lineHeight = 19.sp,
                                             shadow = lyricShadow
                                         ),
@@ -632,8 +655,17 @@ fun KaraokeLyricsView(
                                             ?.size
                                             ?.div(2)
                                             ?: defaultHalfLinePx
+                                        // Same centering offset as the
+                                        // auto-scroll; the positive half
+                                        // alone scrolled the line to
+                                        // the wrong place.
+                                        val centerOffset = -(((viewportHeightPx * 0.38f).toInt()) - measuredHalf)
                                         runCatching {
-                                            listState.animateScrollToItem(effectiveCenterIndex, measuredHalf)
+                                            listState.animateScrollToItem(
+                                                effectiveCenterIndex,
+                                                centerOffset,
+                                                tween(480, easing = FastOutSlowInEasing)
+                                            )
                                         }
                                     }
                                 },
