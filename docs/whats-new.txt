@@ -1,7 +1,6 @@
-• 20 tema baru dengan latar gambar, termasuk Tokyo Signal jejepangan
-• Layout baru Roda Klasik: layar Now Playing, baterai aktif, refleksi artwork
-• DSP Enbees: EQ 10 band, limiter, crossfeed dengan kontrol
-• Profil koreksi headphone AutoEq di Equalizer
-• Beranda lebih bersih, lagu ori saja
-• Pemutaran lebih andal: lagu bermasalah dilewati, DAC tetap memutar dengan kualitas turun
+• Roda Klasik: roda khusus volume, indikator volume live, seekbar atas bisa digeser, tombol AOD tidak terpotong
+• Lirik lebih sinkron dengan lagu
+• Laporan crash kini masuk folder Download/EnbeesMusic, gampang ditemukan dan dikirim
+• Beranda dan rekomendasi antrean lebih bersih, tanpa lagu yang tidak dicari
+• Tombol loop diperbaiki di semua layout: online repeat saja, offline shuffle dan repeat terpisah
 • Perbaikan bug dan peningkatan performa
