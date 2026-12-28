@@ -74,7 +74,17 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon --no-configuration-cache
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --no-daemon --no-configuration-cache 2>&1 | tee test.log
+
+      - name: Show test errors
+        if: failure()
+        run: |
+          SUMMARY=$(grep -E -A3 '^e: |> .* FAILED|tests completed' test.log | head -n 60 || true)
+          SUMMARY="${SUMMARY//'%'/'%25'}"
+          SUMMARY="${SUMMARY//$'\n'/'%0A'}"
+          echo "::error title=Unit test::${SUMMARY}"
 
       - name: Build Debug APK
         run: |
