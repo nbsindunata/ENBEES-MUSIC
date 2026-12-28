@@ -174,6 +174,7 @@ fun EnbeesSignaturePlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -342,7 +343,7 @@ fun EnbeesSignaturePlayerLayout(
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         palette = palette,
-                        onTopActionClick = onTopActionClick,
+                        onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                         onSkipPrevious = onSkipPrevious,
                         onTogglePlayPause = onTogglePlayPause,
                         onSkipNext = onSkipNext,
@@ -397,6 +398,7 @@ fun ModernCoverPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -488,7 +490,7 @@ fun ModernCoverPlayerLayout(
                     playbackState = playbackState,
                     isOnlineTrack = isOnlineTrack,
                     palette = palette,
-                    onTopActionClick = onTopActionClick,
+                    onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
@@ -542,6 +544,7 @@ fun CenteredVinylPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -669,7 +672,7 @@ fun CenteredVinylPlayerLayout(
                     playbackState = playbackState,
                     isOnlineTrack = isOnlineTrack,
                     palette = palette,
-                    onTopActionClick = onTopActionClick,
+                    onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
@@ -1815,6 +1818,26 @@ fun FullPosterPlayerLayout(
                         modifier = Modifier.testTag("poster_repeat_button"),
                         compact = posterCompactRail
                     )
+                    // Shuffle only exists offline; online the rail keeps
+                    // repeat only (recommendations are automatic there).
+                    if (!isOnlineTrack) {
+                        PosterRailGlassButton(
+                            icon = if (playbackState.shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE) {
+                                EnbeesIcons.SmartShuffle
+                            } else {
+                                EnbeesIcons.Shuffle
+                            },
+                            contentDescription = "Shuffle mode",
+                            tint = if (playbackState.shuffleMode != PlaybackShuffleMode.NORMAL) {
+                                Color(0xFFFFD54F)
+                            } else {
+                                Color.White.copy(alpha = 0.90f)
+                            },
+                            onClick = onTopActionClick,
+                            modifier = Modifier.testTag("poster_shuffle_button"),
+                            compact = posterCompactRail
+                        )
+                    }
                     // 2. Overflow menu (...)
                     PosterRailGlassButton(
                         icon = EnbeesIcons.MoreDots,
@@ -2145,6 +2168,7 @@ private fun ClassicTransportRow(
     isOnlineTrack: Boolean,
     palette: PlayerAtmospherePalette,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSkipPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -2178,6 +2202,32 @@ private fun ClassicTransportRow(
                 tint = if (modeActive) palette.accentSoft else palette.onSurfaceMuted,
                 modifier = Modifier.size(22.dp)
             )
+        }
+
+        // Offline the mode button is shuffle, so repeat gets its own
+        // button; online the mode button already is repeat.
+        if (!isOnlineTrack) {
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("player_repeat_button")
+            ) {
+                Icon(
+                    imageVector = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                        EnbeesIcons.RepeatOne
+                    } else {
+                        EnbeesIcons.Repeat
+                    },
+                    contentDescription = "Repeat mode",
+                    tint = if (playbackState.repeatMode != PlaybackRepeatMode.OFF) {
+                        palette.accentSoft
+                    } else {
+                        palette.onSurfaceMuted
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
 
         IconButton(
@@ -2358,6 +2408,7 @@ fun SpeakerConePlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onToggleShuffle: () -> Unit = {},
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -2696,6 +2747,23 @@ fun SpeakerConePlayerLayout(
                     onClick = onCycleRepeat,
                     modifier = Modifier.testTag("speaker_repeat_button")
                 )
+                if (!isOnlineTrack) {
+                    PosterRailGlassButton(
+                        icon = if (playbackState.shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE) {
+                            EnbeesIcons.SmartShuffle
+                        } else {
+                            EnbeesIcons.Shuffle
+                        },
+                        contentDescription = "Shuffle mode",
+                        tint = if (playbackState.shuffleMode != PlaybackShuffleMode.NORMAL) {
+                            palette.accentSoft
+                        } else {
+                            palette.onSurface.copy(alpha = 0.92f)
+                        },
+                        onClick = onToggleShuffle,
+                        modifier = Modifier.testTag("speaker_shuffle_button")
+                    )
+                }
                 PosterRailGlassButton(
                     icon = EnbeesIcons.MoreDots,
                     contentDescription = "More options",
@@ -2844,6 +2912,7 @@ fun ReelToReelPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -3103,7 +3172,7 @@ fun ReelToReelPlayerLayout(
                 )
                 ClassicTransportRow(
                     playbackState = playbackState, isOnlineTrack = isOnlineTrack,
-                    palette = palette, onTopActionClick = onTopActionClick,
+                    palette = palette, onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
                 )
@@ -3166,6 +3235,7 @@ fun GununganPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -3399,7 +3469,7 @@ fun GununganPlayerLayout(
                     )
                     ClassicTransportRow(
                         playbackState = playbackState, isOnlineTrack = isOnlineTrack,
-                        palette = palette, onTopActionClick = onTopActionClick,
+                        palette = palette, onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                         onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
                         onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
                     )
@@ -3445,6 +3515,7 @@ fun OscilloscopePlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -3756,7 +3827,7 @@ fun OscilloscopePlayerLayout(
                 )
                 ClassicTransportRow(
                     playbackState = playbackState, isOnlineTrack = isOnlineTrack,
-                    palette = palette, onTopActionClick = onTopActionClick,
+                    palette = palette, onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious, onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext, onOpenOutputOptions = onOpenOutputOptions
                 )

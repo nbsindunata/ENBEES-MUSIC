@@ -66,6 +66,8 @@ import com.example.ui.components.EnbeesIcons
 import com.example.ui.displayArtist
 import com.example.ui.displayTitle
 import com.example.ui.formatDurationClock
+import com.example.viewmodel.PlaybackRepeatMode
+import com.example.viewmodel.PlaybackShuffleMode
 import com.example.viewmodel.PlayerUiState
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -104,6 +106,7 @@ fun RodaKlasikPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -676,23 +679,80 @@ fun RodaKlasikPlayerLayout(
                                 .padding(4.dp)
                                 .testTag("player_roda_klasik_next")
                         )
-                        // Shuffle/repeat hint (bottom), classic play glyph zone
-                        // is the centre button in this layout.
-                        Icon(
-                            imageVector = if (isOnlineTrack) {
-                                EnbeesIcons.Repeat
-                            } else {
-                                EnbeesIcons.Shuffle
-                            },
-                            contentDescription = if (isOnlineTrack) "Repeat" else "Shuffle",
-                            tint = inkMuted,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = wheelSize * 0.045f)
-                                .size(22.dp)
-                                .clickable(onClick = onTopActionClick)
-                                .padding(3.dp)
-                        )
+                        // Bottom glyph zone: repeat always lives here so
+                        // loop works online and offline, with honest
+                        // icon (RepeatOne) and active tint. Shuffle only
+                        // exists offline and sits bottom-left of it.
+                        val repeatActive = playbackState.repeatMode != PlaybackRepeatMode.OFF
+                        val repeatIcon = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                            EnbeesIcons.RepeatOne
+                        } else {
+                            EnbeesIcons.Repeat
+                        }
+                        val repeatTint = if (repeatActive) Color(0xFF2F6BDE) else inkMuted
+                        if (isOnlineTrack) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = wheelSize * 0.02f)
+                                    .size(44.dp)
+                                    .clickable(onClick = onCycleRepeat)
+                                    .testTag("player_roda_klasik_repeat"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = repeatIcon,
+                                    contentDescription = "Repeat mode",
+                                    tint = repeatTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            val shuffleActive =
+                                playbackState.shuffleMode != PlaybackShuffleMode.NORMAL
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(
+                                        start = wheelSize * 0.17f,
+                                        bottom = wheelSize * 0.055f
+                                    )
+                                    .size(44.dp)
+                                    .clickable(onClick = onTopActionClick)
+                                    .testTag("player_roda_klasik_shuffle"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (playbackState.shuffleMode == PlaybackShuffleMode.SMART_SHUFFLE) {
+                                        EnbeesIcons.SmartShuffle
+                                    } else {
+                                        EnbeesIcons.Shuffle
+                                    },
+                                    contentDescription = "Shuffle mode",
+                                    tint = if (shuffleActive) Color(0xFF2F6BDE) else inkMuted,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(
+                                        end = wheelSize * 0.17f,
+                                        bottom = wheelSize * 0.055f
+                                    )
+                                    .size(44.dp)
+                                    .clickable(onClick = onCycleRepeat)
+                                    .testTag("player_roda_klasik_repeat"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = repeatIcon,
+                                    contentDescription = "Repeat mode",
+                                    tint = repeatTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                         // Centre button: play/pause.
                         Box(
                             modifier = Modifier

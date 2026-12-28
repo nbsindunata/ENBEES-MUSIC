@@ -108,6 +108,7 @@ fun CassetteTapePlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -559,7 +560,7 @@ fun CassetteTapePlayerLayout(
                     isOnlineTrack = isOnlineTrack,
                     isFavorite = track.isFavorite,
                     palette = palette,
-                    onTopActionClick = onTopActionClick,
+                    onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
@@ -615,6 +616,7 @@ fun VintageRadioPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -927,7 +929,7 @@ fun VintageRadioPlayerLayout(
                     isOnlineTrack = isOnlineTrack,
                     isFavorite = track.isFavorite,
                     palette = palette,
-                    onTopActionClick = onTopActionClick,
+                    onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
@@ -982,6 +984,7 @@ fun MiniDiscPlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -1261,7 +1264,7 @@ fun MiniDiscPlayerLayout(
                     isOnlineTrack = isOnlineTrack,
                     isFavorite = track.isFavorite,
                     palette = palette,
-                    onTopActionClick = onTopActionClick,
+                    onTopActionClick = onTopActionClick, onCycleRepeat = onCycleRepeat,
                     onSkipPrevious = onSkipPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipNext = onSkipNext,
@@ -1549,6 +1552,7 @@ private fun RetroTransportBar(
     isFavorite: Boolean,
     palette: PlayerAtmospherePalette,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSkipPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1573,7 +1577,32 @@ private fun RetroTransportBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         IconButton(onClick = onTopActionClick, modifier = Modifier.minimumInteractiveComponentSize()) {
-            Icon(modeIcon, contentDescription = "Mode", tint = if (modeActive) palette.accentSoft else palette.onSurfaceMuted, modifier = Modifier.size(21.dp))
+            Icon(modeIcon, contentDescription = if (isOnlineTrack) "Repeat mode" else "Shuffle mode", tint = if (modeActive) palette.accentSoft else palette.onSurfaceMuted, modifier = Modifier.size(21.dp))
+        }
+        // Offline the mode button is shuffle, so repeat gets its own
+        // button; online the mode button already is repeat.
+        if (!isOnlineTrack) {
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("player_repeat_button")
+            ) {
+                Icon(
+                    imageVector = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                        EnbeesIcons.RepeatOne
+                    } else {
+                        EnbeesIcons.Repeat
+                    },
+                    contentDescription = "Repeat mode",
+                    tint = if (playbackState.repeatMode != PlaybackRepeatMode.OFF) {
+                        palette.accentSoft
+                    } else {
+                        palette.onSurfaceMuted
+                    },
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
         IconButton(onClick = onSkipPrevious, modifier = Modifier.minimumInteractiveComponentSize()) {
             Icon(EnbeesIcons.SkipPrevious, contentDescription = "Previous", tint = palette.onSurface, modifier = Modifier.size(28.dp))

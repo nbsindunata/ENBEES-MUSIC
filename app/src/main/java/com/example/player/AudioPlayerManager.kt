@@ -310,6 +310,12 @@ class AudioPlayerManager(
     private var controllerWindowStartIndex: Int = 0
     private var controllerWindowSize: Int = 0
     private var pendingPlayRequest: PendingPlayRequest? = null
+    // Repeat mode the user asked for. Kept separately from the
+    // controller so a tap while the controller is not connected yet
+    // (or after the service restarted with a fresh player) is not
+    // silently dropped: it is re-applied on connect and on playQueue.
+    private var desiredRepeatMode: RepeatModeOption? = null
+    private var lastTransitionGlobalIndex: Int? = null
     private var pendingUnflushedMs: Long = 0L
     private var lastTickTimeMs: Long = 0L
     private var lastStartedStableId: String? = null
@@ -336,6 +342,19 @@ class AudioPlayerManager(
         Player.REPEAT_MODE_ALL -> RepeatModeOption.ALL
         Player.REPEAT_MODE_ONE -> RepeatModeOption.ONE
         else -> RepeatModeOption.OFF
+    }
+
+    private fun RepeatModeOption.toPlayerRepeatMode(): Int = when (this) {
+        RepeatModeOption.ALL -> Player.REPEAT_MODE_ALL
+        RepeatModeOption.ONE -> Player.REPEAT_MODE_ONE
+        RepeatModeOption.OFF -> Player.REPEAT_MODE_OFF
+    }
+
+    private fun applyDesiredRepeatMode(c: MediaController) {
+        val desired = desiredRepeatMode ?: return
+        if (c.repeatMode != desired.toPlayerRepeatMode()) {
+            c.repeatMode = desired.toPlayerRepeatMode()
+        }
     }
 
     private fun resetSustainedPlayTracking() {
@@ -369,6 +388,36 @@ class AudioPlayerManager(
             }?.takeIf { it >= 0 }
             val matched = globalIdx?.let { queueTracks[it] } ?: mediaItem?.toTrackEntity()
             val index = globalIdx ?: controller?.currentMediaItemIndex ?: -1
+            // Repeat-all only wraps inside the controller window (max
+            // 48 items). When the real queue is longer, ExoPlayer would
+            // loop the window slice and skip the rest of the queue, so
+            // redirect the wrap to the true next queue entry (or back
+            // to the real first track at the queue end).
+            val previousGlobalIndex = lastTransitionGlobalIndex
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+                controller?.repeatMode == Player.REPEAT_MODE_ALL &&
+                controller?.shuffleModeEnabled != true &&
+                queueTracks.size > controllerWindowSize &&
+                previousGlobalIndex != null && globalIdx != null
+            ) {
+                val expectedIndex = if (previousGlobalIndex < queueTracks.lastIndex) {
+                    previousGlobalIndex + 1
+                } else {
+                    0
+                }
+                if (globalIdx != expectedIndex) {
+                    lastTransitionGlobalIndex = expectedIndex
+                    playQueue(
+                        tracks = queueTracks,
+                        startIndex = expectedIndex,
+                        smartRecommendedIds = _state.value.smartRecommendedIds,
+                        shuffleMode = _state.value.shuffleMode,
+                        skipFuzzyDedup = true
+                    )
+                    return
+                }
+            }
+            lastTransitionGlobalIndex = globalIdx ?: index.takeIf { it >= 0 }
             // A transition to a genuinely different track (manual Next/
             // Previous, queue tap, notification/headset skip that bypass
             // this manager, or auto-advance) supersedes any healing
@@ -468,7 +517,9 @@ class AudioPlayerManager(
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
-            _state.value = _state.value.copy(repeatMode = repeatMode.toRepeatModeOption())
+            val mode = repeatMode.toRepeatModeOption()
+            desiredRepeatMode = mode
+            _state.value = _state.value.copy(repeatMode = mode)
         }
 
         @OptIn(UnstableApi::class)
@@ -531,6 +582,7 @@ class AudioPlayerManager(
                 val mediaController = future.get()
                 controller = mediaController
                 mediaController.addListener(playerListener)
+                applyDesiredRepeatMode(mediaController)
                 val pending = pendingPlayRequest
                 pendingPlayRequest = null
                 if (pending != null) {
@@ -553,6 +605,7 @@ class AudioPlayerManager(
         if (count <= 0) {
             controllerWindowStartIndex = 0
             controllerWindowSize = 0
+            desiredRepeatMode = mediaController.repeatMode.toRepeatModeOption()
             _state.value = _state.value.copy(
                 shuffleEnabled = mediaController.shuffleModeEnabled,
                 repeatMode = mediaController.repeatMode.toRepeatModeOption()
@@ -605,6 +658,7 @@ class AudioPlayerManager(
             else -> ShuffleModeOption.NORMAL
         }
 
+        desiredRepeatMode = mediaController.repeatMode.toRepeatModeOption()
         lastStartedStableId = current.stableId
         lastTickTimeMs = System.currentTimeMillis()
         _state.value = _state.value.copy(
@@ -746,6 +800,7 @@ class AudioPlayerManager(
                 localStartIndex,
                 safeStartPos
             )
+            applyDesiredRepeatMode(c)
             c.prepare()
             c.play()
             startProgressLoop()
@@ -853,6 +908,7 @@ class AudioPlayerManager(
                 localCurrIdx,
                 pos
             )
+            applyDesiredRepeatMode(c)
             c.prepare()
             if (wasPlaying) c.play()
         } else {
@@ -1124,12 +1180,18 @@ class AudioPlayerManager(
     }
 
     fun cycleRepeatMode() {
-        val c = controller ?: return
-        c.repeatMode = when (c.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        // Cycle from the UI state and update it immediately, so the
+        // button always responds. Previously this returned silently
+        // when the controller was not connected yet and the tap was
+        // lost; now the choice is stored and applied on connect.
+        val next = when (_state.value.repeatMode) {
+            RepeatModeOption.OFF -> RepeatModeOption.ALL
+            RepeatModeOption.ALL -> RepeatModeOption.ONE
+            RepeatModeOption.ONE -> RepeatModeOption.OFF
         }
+        desiredRepeatMode = next
+        _state.value = _state.value.copy(repeatMode = next)
+        controller?.let { applyDesiredRepeatMode(it) }
     }
 
     fun resetSessionTimer() {
@@ -1254,6 +1316,10 @@ class AudioPlayerManager(
             return false
         }
         if (track.uriString.isBlank()) return false
+        // Repeat on means the current queue loops as-is; a refill that
+        // was already in flight when the user enabled repeat must not
+        // extend it with new recommendations.
+        if (_state.value.repeatMode != RepeatModeOption.OFF) return false
         if (queueTracks.any { it.stableId == track.stableId || it.uriString == track.uriString }) return false
         if (queueTracks.size <= 30 && queueTracks.any { isSameCoreSong(it, track) }) return false
         val newSmartIds = if (isSmartRecommendation) {
@@ -1306,6 +1372,10 @@ class AudioPlayerManager(
             return
         }
 
+        // Appending a new song past the queue end would break repeat
+        // (the loop would grow instead of wrapping). Replacing the
+        // existing next track above stays allowed.
+        if (_state.value.repeatMode != RepeatModeOption.OFF) return
         if (queueTracks.any {
                 it.stableId == nextTrack.stableId || it.uriString == nextTrack.uriString || isSameCoreSong(it, nextTrack)
             }

@@ -428,6 +428,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -455,6 +456,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -481,6 +483,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -507,6 +510,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -533,6 +537,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -560,6 +565,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onCycleRepeat = onCycleRepeat,
+                        onToggleShuffle = onToggleShuffle,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -586,6 +592,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -612,6 +619,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -638,6 +646,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -664,6 +673,7 @@ fun PlayerScreen(
                         onSkipNext = onSkipNext,
                         onToggleFavorite = { onToggleFavorite(track) },
                         onTopActionClick = topAction,
+                        onCycleRepeat = onCycleRepeat,
                         onSeekDrag = seekDragHandler,
                         onSeekFinish = seekFinishHandler,
                         onVolumeChange = onSetMediaVolumeFraction,
@@ -873,6 +883,7 @@ private fun TurntablePlayerLayout(
     onSkipNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTopActionClick: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSeekDrag: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -963,6 +974,22 @@ private fun TurntablePlayerLayout(
                     highlighted = topActive,
                     onClick = onTopActionClick
                 )
+                // Offline the top button is shuffle, so repeat gets its
+                // own rail button; online the top button already is repeat.
+                if (!isOnlineTrack) {
+                    RailCircleButton(
+                        icon = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) {
+                            EnbeesIcons.RepeatOne
+                        } else {
+                            EnbeesIcons.Repeat
+                        },
+                        contentDescription = "Repeat mode",
+                        palette = palette,
+                        highlighted = playbackState.repeatMode != PlaybackRepeatMode.OFF,
+                        onClick = onCycleRepeat,
+                        modifier = Modifier.testTag("player_repeat_button")
+                    )
+                }
                 RailCircleButton(
                     icon = EnbeesIcons.MoreDots,
                     contentDescription = "More options",
