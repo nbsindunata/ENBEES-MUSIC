@@ -252,7 +252,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
-    private val _statusBanner = MutableStateFlow<String?>(null)
+    internal val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     private val _pendingMediaDeletePermission = MutableStateFlow<PendingMediaDeleteRequest?>(null)
