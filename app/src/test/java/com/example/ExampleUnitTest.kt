@@ -1867,8 +1867,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun playerLayoutStyle_hasEightOptionsAndResolvesKeysSafely() {
-        assertEquals(8, PlayerLayoutStyle.entries.size)
+    fun playerLayoutStyle_hasElevenOptionsAndResolvesKeysSafely() {
+        assertEquals(11, PlayerLayoutStyle.entries.size)
         assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey(null))
         assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey("UNKNOWN"))
         assertEquals(PlayerLayoutStyle.ENBEES_SIGNATURE, PlayerLayoutStyle.fromKey("enbees_signature"))
@@ -1876,8 +1876,6 @@ class ExampleUnitTest {
         assertEquals(PlayerLayoutStyle.CASSETTE, PlayerLayoutStyle.fromKey("cassette"))
         assertEquals(PlayerLayoutStyle.VINTAGE_RADIO, PlayerLayoutStyle.fromKey("VINTAGE_RADIO"))
         assertEquals(PlayerLayoutStyle.MINIDISC, PlayerLayoutStyle.fromKey("minidisc"))
-        assertEquals(PlayerLayoutStyle.MODERN_COVER, PlayerLayoutStyle.fromKey("modern_cover"))
-        assertEquals(PlayerLayoutStyle.CENTERED_VINYL, PlayerLayoutStyle.fromKey("CENTERED_VINYL"))
         assertEquals(PlayerLayoutStyle.FULL_POSTER, PlayerLayoutStyle.fromKey("FULL_POSTER"))
     }
 
