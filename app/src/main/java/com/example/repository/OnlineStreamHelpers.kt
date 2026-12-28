@@ -574,7 +574,8 @@ internal object OnlineStreamHelpers {
         "free download beat", "beat tape", "study music", "sleep music",
         "meditation music", "relaxing background", "cafe music", "jazz cafe",
         "bossa nova cafe", "music for studying", "music for sleeping",
-        "chill beats to", "beats to relax", "beats to study"
+        "chill beats to", "beats to relax", "beats to study",
+        "rain sounds", "nature sounds", "sleep sounds", "asmr"
     )
 
     fun isChildrensOrNoveltyText(rawText: String): Boolean {
@@ -597,9 +598,13 @@ internal object OnlineStreamHelpers {
         "\\bfull album\\b", "\\bkumpulan\\b", "\\bnonstop\\b"
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
-    /** Remix/cover/"viral TikTok" uploads, unless the seed is the same kind. */
+    /**
+     * Remix/cover/"viral TikTok" uploads and non-song album filler
+     * (skit/speech/intro/outro), unless the seed is the same kind.
+     * Keeps radio/recommendation queues song-only too, not just home.
+     */
     fun isUnoriginalVersion(cand: TrackEntity, seed: TrackEntity): Boolean =
-        UNORIGINAL_TITLE_PATTERNS.any {
+        (UNORIGINAL_TITLE_PATTERNS + NON_SONG_DISCOVERY_TITLE_PATTERNS).any {
             it.containsMatchIn(cand.title.trim()) && !it.containsMatchIn(seed.title.trim())
         }
 
@@ -609,22 +614,154 @@ internal object OnlineStreamHelpers {
         "\\breverb\\b", "\\bmashup\\b", "\\bbreakbeat\\b",
         "\\bcover (by|version)\\b", "[(\\[]cover\\b",
         "[(\\[]live\\b", "\\blive (version|at|session|recording)\\b",
-        "\\b- live\\b", "\\bacoustic version\\b", "[(\\[]acoustic\\b",
+        "-\\s*live\\b", "\\bacoustic version\\b", "[(\\[]acoustic\\b",
         "\\bpiano version\\b", "\\btribute\\b", "\\b8d\\b",
-        "\\bextended (mix|version)\\b", "\\bdj mix\\b", "\\bkoplo\\b",
+        "\\bextended (mix|version)\\b", "[(\\[]extended[)\\]]",
+        "\\b(dj|club|dance) mix\\b", "\\bbootleg\\b",
+        "[(\\[]demo\\b", "\\bdemo version\\b",
+        "\\bcompilation\\b", "\\bfull album\\b", "\\bnonstop\\b",
+        "\\b1 hour\\b", "\\btop (hits|100|50|40)\\b", "\\bbest songs\\b",
+        "\\bplaylist\\b", "\\blyrics? video\\b", "\\bofficial (music )?video\\b",
+        "\\bmusic video\\b", "\\bcover song\\b", "- cover\\b",
         "\\bviral\\b", "\\btik ?tok\\b", "\\bjedag ?jedug\\b",
         "\\bfull ?bass\\b"
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    // Album filler that is not a song at all: skits, award speeches,
+    // intros/outros and interludes. YT Music Songs search returns
+    // these as regular album tracks (e.g. BTS "Skit : Billboard
+    // Music Awards Speech" reached Featured under Taste Pop), and
+    // duration does not separate them from real songs. Title only,
+    // word-boundary anchored, so real songs like "Speechless" or
+    // "Introduction" survive.
+    private val NON_SONG_DISCOVERY_TITLE_PATTERNS = listOf(
+        "^\\s*skit\\b", "\\bskit\\s*[:\\-\u2013\u2014(]", "[(\\[]skit[)\\]]",
+        "\\bspeech\\b", "\\bmonologue\\b", "\\bspoken word\\b",
+        "\\bvoice (memo|message|note)\\b", "\\bvoicemail\\b",
+        "\\binterview\\b", "\\bcommentary\\b",
+        "^\\s*(intro|outro|interlude|intermission|prologue|epilogue)\\b",
+        "[(\\[](intro|outro|interlude|intermission)[)\\]]",
+        "\\b(intro|outro|interlude)\\s*[:\\-\u2013\u2014]"
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     /**
      * Home/Unggulan is original songs only. The variant marker is
      * often only in the album name (e.g. album "... (The
      * Chainsmokers Remix)" with a clean title), so title, artist
-     * and album are all checked. Explicit search never uses this.
+     * and album are all checked, plus non-song album filler
+     * (skit/speech/intro/outro) in the title. Explicit search
+     * never uses this.
      */
+    // Bare trailing markers ("Anime Opening Cover", "Song - Live")
+    // only count at the end of the title itself: in the combined
+    // title/artist/album text they are never at the end, and a
+    // mid-title "cover"/"live" can be part of a real song name.
+    private val NON_ORIGINAL_TITLE_END_PATTERNS = listOf(
+        "\\bcover\\s*$", "-\\s*live\\s*$", "\\blive\\s*$"
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
     fun isNonOriginalDiscoveryTrack(track: TrackEntity): Boolean {
         val text = "${track.title} ${track.artist} ${track.album}"
-        return NON_ORIGINAL_DISCOVERY_PATTERNS.any { it.containsMatchIn(text) }
+        return NON_ORIGINAL_DISCOVERY_PATTERNS.any { it.containsMatchIn(text) } ||
+            NON_SONG_DISCOVERY_TITLE_PATTERNS.any { it.containsMatchIn(track.title) } ||
+            NON_ORIGINAL_TITLE_END_PATTERNS.any {
+                it.containsMatchIn(track.title.trim())
+            }
+    }
+
+
+    /** One YouTube Music home query plus the locale it must run in. */
+    data class TasteHomeQuery(val query: String, val globalLocale: Boolean)
+
+    // Explicit query per curated Taste genre. Query language decides
+    // what YouTube Music returns: an Indonesian-phrased query for a
+    // global genre ("Pop hits terpopuler") answered with local chart
+    // album tracks, including a BTS skit in Featured. Global genres
+    // therefore query in English with a global locale; Indonesian
+    // genres query in Indonesian. No genre falls through to a
+    // generic template by accident.
+    private val TASTE_GENRE_QUERIES: Map<String, TasteHomeQuery> = mapOf(
+        "pop" to TasteHomeQuery("top pop hits official audio", true),
+        "indonesian pop" to TasteHomeQuery("lagu pop indonesia hits terpopuler", false),
+        "alternative r&b" to TasteHomeQuery("alternative r&b top hits official audio", true),
+        "r&b / soul" to TasteHomeQuery("r&b soul top hits official audio", true),
+        "indie / alt" to TasteHomeQuery("indie alternative top hits official audio", true),
+        "rock" to TasteHomeQuery("rock top hits official audio", true),
+        "metal" to TasteHomeQuery("metal top hits official audio", true),
+        "hip-hop / rap" to TasteHomeQuery("hip hop rap top hits official audio", true),
+        "j-pop / city pop" to TasteHomeQuery("j-pop city pop top hits official audio", true),
+        "k-pop" to TasteHomeQuery("k-pop top hits official audio", true),
+        "jazz / acoustic" to TasteHomeQuery("jazz acoustic top hits official audio", true),
+        "blues" to TasteHomeQuery("blues top hits official audio", true),
+        "electronic / edm" to TasteHomeQuery("electronic edm top hits official audio", true),
+        "lo-fi chill" to TasteHomeQuery("lo-fi chill songs official audio", true),
+        "dangdut" to TasteHomeQuery("lagu dangdut hits terpopuler", false),
+        "koplo" to TasteHomeQuery("lagu koplo hits terpopuler", false),
+        "malay pop" to TasteHomeQuery("lagu pop melayu malaysia hits terpopuler", false),
+        "slow rock" to TasteHomeQuery("lagu slow rock indonesia hits terpopuler", false),
+        "folk" to TasteHomeQuery("folk top hits official audio", true),
+        "country" to TasteHomeQuery("country top hits official audio", true),
+        "classical" to TasteHomeQuery("classical music top hits official audio", true),
+        "reggae" to TasteHomeQuery("reggae top hits official audio", true),
+        "latin" to TasteHomeQuery("latin top hits official audio", true),
+        "anime / ost" to TasteHomeQuery("anime songs official audio", true)
+    )
+
+    private val INDONESIAN_TASTE_ARTISTS = setOf(
+        "tulus", "niki", "hindia", "bernadya", "sal priadi",
+        "raim laode", "denny caknan", "judika"
+    )
+
+    /**
+     * The whole Taste home plan, and nothing else. Taste set means
+     * only Taste queries: no Billboard/global or Indonesian filler
+     * is mixed in, so Pop alone is English/global pop only and
+     * Dangdut alone is Indonesian only. At most three artists and
+     * three genres run, interleaved so no single pick owns the top.
+     * No Taste keeps the established default: global trending plus
+     * honestly Indonesian shelves. The local library is never read.
+     */
+    fun buildTasteHomeQueries(
+        favoriteGenres: List<String>,
+        favoriteArtists: List<String>
+    ): List<TasteHomeQuery> {
+        val genres = favoriteGenres.map { it.trim() }
+            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }.take(3)
+        val artists = favoriteArtists.map { it.trim() }
+            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }.take(3)
+        if (genres.isEmpty() && artists.isEmpty()) {
+            return listOf(
+                TasteHomeQuery("billboard hot 100 top songs", true),
+                TasteHomeQuery("global top 50 songs", true),
+                TasteHomeQuery("lagu indonesia hits terpopuler", false),
+                TasteHomeQuery("lagu viral indonesia terpopuler", false)
+            )
+        }
+        val genreQueries = genres.map { genre ->
+            TASTE_GENRE_QUERIES[genre.lowercase()] ?: run {
+                val lower = genre.lowercase()
+                if (listOf("indonesia", "dangdut", "koplo", "melayu", "malay")
+                        .any { lower.contains(it) }
+                ) {
+                    TasteHomeQuery("$genre hits terpopuler", false)
+                } else {
+                    TasteHomeQuery("$genre top hits official audio", true)
+                }
+            }
+        }
+        val artistQueries = artists.map { artist ->
+            if (artist.lowercase() in INDONESIAN_TASTE_ARTISTS) {
+                TasteHomeQuery("$artist lagu hits terpopuler", false)
+            } else {
+                TasteHomeQuery("$artist top songs official audio", true)
+            }
+        }
+        val plan = mutableListOf<TasteHomeQuery>()
+        for (index in 0 until maxOf(genreQueries.size, artistQueries.size)) {
+            genreQueries.getOrNull(index)?.let(plan::add)
+            artistQueries.getOrNull(index)?.let(plan::add)
+        }
+        return plan.distinctBy { it.query.lowercase() }
     }
 
     fun isGenericBackgroundBeatTrack(track: TrackEntity): Boolean =

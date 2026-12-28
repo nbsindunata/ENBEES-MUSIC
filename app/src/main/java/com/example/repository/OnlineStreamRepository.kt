@@ -1011,14 +1011,31 @@ class OnlineStreamRepository(
     }
 
     /**
-     * Online Home, YouTube-Music-first staged loading (user direction
-     * 2026-12-26, Vivi lesson): the home must look ready immediately,
-     * not spin while eight platforms race. Cached bundle emits first
-     * when present; then YouTube results emit as soon as they land;
-     * the other platforms join gradually afterwards and each arrival
-     * re-emits the merged bundle. Manual search stays all-platform
-     * (searchUnifiedStreaming). Artwork enrichment runs last so it
-     * never delays first paint.
+     * Online Home (remade 2026-12-28). One simple path, no reranking:
+     *
+     * 1. [OnlineStreamHelpers.buildTasteHomeQueries] turns the Taste
+     *    selection into explicit YouTube Music queries. Global genres
+     *    and artists query in English with a global locale, Indonesian
+     *    genres and artists query in Indonesian. Taste set means only
+     *    Taste queries run: no global or Indonesian filler shelves are
+     *    mixed in, so Pop alone shows English/global pop only.
+     * 2. Every query is YouTube Music Songs search only. There is no
+     *    regular-YouTube or other-platform fallback on the home, and
+     *    the local library never personalizes it.
+     * 3. Results keep YouTube Music's own order, interleaved round
+     *    robin across queries so every Taste pick is represented near
+     *    the top. No hype score, genre-text match, or trending resort
+     *    can promote an unrelated old song or album filler.
+     * 4. Only original songs survive: remix/cover/live/karaoke and
+     *    other variants, compilations, kids/novelty, generic beats,
+     *    banned Indian discovery tracks, and non-song album filler
+     *    (skit/speech/intro/outro) are filtered here and again in
+     *    [filterOutDislikedBundle] for cached bundles.
+     *
+     * A cached bundle paints first. Fresh results emit once the
+     * queries land (or after 2.5s, whichever is sooner, so one slow
+     * query never blocks the home), then again when stragglers and
+     * artwork enrichment finish.
      */
     fun searchDiscoveryStreaming(
         favoriteGenres: List<String>,
@@ -1026,29 +1043,18 @@ class OnlineStreamRepository(
         dislikedIds: Set<String> = emptySet(),
         dislikedIdentityKeys: Set<String> = emptySet()
     ): Flow<Result<OnlineSearchResultBundle>> = channelFlow {
-        val cleanArtists = favoriteArtists.map { it.trim() }
-            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
-        val cleanGenres = favoriteGenres.map { it.trim() }
-            .filter { it.isNotBlank() }.distinctBy { it.lowercase() }
-        val personalized = cleanArtists.isNotEmpty() || cleanGenres.isNotEmpty()
-        // Home follows the user's Taste selection when set (artists
-        // first, then genres), filled out with curated trending.
-        // YT Music Songs search + junk filters keep uploads out.
-        val tasteQueries = (cleanArtists.take(2).map { "$it lagu" } +
-            cleanGenres.take(2).map { "$it hits terpopuler" })
-        // Default (no Taste set): top global only.
-        val queries = if (tasteQueries.isEmpty()) listOf(
-            "billboard hot 100 top songs",
-            "global top 50 songs",
-            "lagu indonesia hits terpopuler",
-            "lagu viral indonesia terpopuler"
-        ) else (tasteQueries + listOf(
-            "billboard hot 100 top songs",
-            "global top 50 songs"
-        )).distinct().take(4)
+        val plan = OnlineStreamHelpers.buildTasteHomeQueries(
+            favoriteGenres, favoriteArtists
+        )
+        val personalized = favoriteGenres.any { it.isNotBlank() } ||
+            favoriteArtists.any { it.isNotBlank() }
+        // v2: bundles cached by the old reranked Taste path must not
+        // repaint the home after this remake.
         val cacheKey = if (personalized) {
-            "yt-taste|" + (cleanArtists + cleanGenres).joinToString("|").lowercase()
-        } else "yt-home-global4"
+            "yt-taste-v2|" + plan.joinToString("|") {
+                it.query.lowercase() + if (it.globalLocale) "@en" else "@id"
+            }
+        } else "yt-home-v2"
         val cached = searchCache[cacheKey]
         if (cached != null &&
             System.currentTimeMillis() - cached.timestampMs < 30 * 60_000L &&
@@ -1059,98 +1065,87 @@ class OnlineStreamRepository(
             ))
         }
 
-        val normArtists = cleanArtists.map { MetadataParser.normalize(it) }
-            .filter { it.isNotBlank() }.toSet()
-        val normGenres = cleanGenres.map { it.lowercase() }
-        fun present(bundles: List<OnlineSearchResultBundle>): OnlineSearchResultBundle {
-            val rawMerged = buildMergedSearchBundle(bundles, "")
-            // Home shows original songs only: no covers, live,
-            // remix, karaoke, compilations or junk uploads.
-            val junkMarkers = listOf(
-                "cover", "live", "remix", "karaoke", "instrumental",
-                "acoustic version", "sped up", "slowed", "nightcore",
-                "compilation", "full album", "nonstop", "1 hour",
-                "top hits", "top 100", "top 50", "top 40", "hits 20", "pop-20", "pop 20", "best songs", "playlist", "lyrics video", "sexy love", "love songs", "romantic songs", "instrumental music", "background music", "relaxing music", "sleep music", "study music", "cafe music", "jazz music",
-                "status wa", "story wa", "terbaru", "lagu galau",
-                "lagu romantis", "lagu populer", "lagu sedih",
-                "slow rock indonesia", "pop rock indonesia",
-                "lagu indonesia", "official video", "music video"
-            )
-            val merged = rawMerged.copy(tracks = rawMerged.tracks.filter { track ->
-                val text = "${track.title} ${track.artist} ${track.album}".lowercase()
-                !track.title.contains("|") &&
-                    junkMarkers.none { text.contains(it) } &&
-                    (track.durationMs == 0L || track.durationMs in 60_000L..600_000L)
-            })
-            if (!personalized) {
-                val order = bundles.flatMap { it.tracks }
-                    .mapIndexed { index, track -> track.uriString to index }.toMap()
-                return merged.copy(tracks = merged.tracks.sortedBy {
-                    order[it.uriString] ?: Int.MAX_VALUE
-                })
+        fun present(
+            bundlesByQuery: List<Pair<Int, List<TrackEntity>>>
+        ): OnlineSearchResultBundle {
+            val bundles = bundlesByQuery.sortedBy { it.first }.map { it.second }
+            val tracks = mutableListOf<TrackEntity>()
+            val seenUris = mutableSetOf<String>()
+            val seenSongs = mutableSetOf<String>()
+            fun accept(track: TrackEntity) {
+                if (track.durationMs != 0L &&
+                    track.durationMs !in 60_000L..600_000L
+                ) return
+                if (isNonOriginalDiscoveryTrack(track) ||
+                    isBannedIndianDiscoveryTrack(track) ||
+                    isChildrensOrNoveltyTrack(track) ||
+                    isGenericBackgroundBeatTrack(track)
+                ) return
+                val songKey = MetadataParser.normalize(track.title) +
+                    "|" + MetadataParser.normalize(track.artist)
+                if (!seenUris.add(track.uriString) ||
+                    !seenSongs.add(songKey)
+                ) return
+                tracks.add(track)
             }
-            val reranked = merged.tracks.sortedByDescending { track ->
-                val parsed = MetadataParser.parse(track)
-                val artistNorm = MetadataParser.normalize(parsed.trueArtist)
-                val lowerText = "${track.title} ${track.artist} ${track.album}".lowercase()
-                val artistMatch = if (artistNorm.isNotBlank() && artistNorm in normArtists) 3.0 else 0.0
-                val genreMatch = if (normGenres.any { g -> lowerText.contains(g) }) 1.4 else 0.0
-                artistMatch + genreMatch + computeHypeQualityScore(track)
+            if (personalized) {
+                // Round robin: every Taste pick is represented near
+                // the top, in YouTube Music's own order per query.
+                val maxSize = bundles.maxOfOrNull { it.size } ?: 0
+                for (index in 0 until maxSize) {
+                    for (bundle in bundles) {
+                        bundle.getOrNull(index)?.let(::accept)
+                    }
+                }
+            } else {
+                // No Taste: global trending first, Indonesian
+                // shelves after. Interleaving would put an
+                // Indonesian song in Featured and mix the shelves
+                // the labels promise to keep separate.
+                for (bundle in bundles) {
+                    for (track in bundle) accept(track)
+                }
             }
-            return merged.copy(tracks = reranked)
+            return OnlineSearchResultBundle(tracks, emptyList())
         }
 
         val mutex = Mutex()
-        val collected = mutableListOf<Pair<Int, OnlineSearchResultBundle>>()
+        val collected = mutableListOf<Pair<Int, List<TrackEntity>>>()
         var lastEmitted: OnlineSearchResultBundle? = null
-        val ytGate = CompletableDeferred<Unit>()
-        suspend fun offer(bundle: OnlineSearchResultBundle?, queryIndex: Int = 0) {
-            if (bundle == null) return
+        suspend fun emitCollected() {
             val merged = mutex.withLock {
-                collected.add(queryIndex to bundle)
-                present(collected.sortedBy { it.first }.map { it.second })
-                    .also { lastEmitted = it }
+                present(collected.toList()).also { lastEmitted = it }
             }
-            if (merged.tracks.isNotEmpty() || merged.playlists.isNotEmpty()) {
+            if (merged.tracks.isNotEmpty()) {
                 send(Result.success(
                     filterOutDislikedBundle(merged, dislikedIds, dislikedIdentityKeys)
                 ))
             }
         }
 
-        val jobs = mutableListOf<kotlinx.coroutines.Job>()
-        // Stage 1: official YouTube Music home first (original
-        // songs), search queries only as fallback filler.
-        // YT Music home browse removed: it returns localized
-        // personalized junk (dangdut uploads) ahead of queries.
-        queries.forEachIndexed { queryIndex, q ->
-            jobs += launch(Dispatchers.IO) {
-                val b = withTimeoutOrNull(7500L) {
-                    val songs = runCatching { fetchYouTubeMusicSongs(q, globalLocale = tasteQueries.isEmpty() && (q.contains("billboard") || q.contains("global"))) }
-                        .getOrDefault(emptyList())
-                    if (songs.isNotEmpty()) {
-                        OnlineSearchResultBundle(songs, emptyList())
-                    } else {
-                        runCatching { fetchYouTube(q) }.getOrNull()
-                    }
+        val jobs = plan.mapIndexed { queryIndex, tasteQuery ->
+            launch(Dispatchers.IO) {
+                val songs = withTimeoutOrNull(7500L) {
+                    runCatching {
+                        fetchYouTubeMusicSongs(
+                            tasteQuery.query,
+                            globalLocale = tasteQuery.globalLocale
+                        )
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+                if (songs.isNotEmpty()) {
+                    mutex.withLock { collected.add(queryIndex to songs) }
                 }
-                if (b != null && b.tracks.isNotEmpty() && !ytGate.isCompleted) {
-                    ytGate.complete(Unit)
-                }
-                offer(b, queryIndex)
             }
         }
-        // Gate opens on first YouTube bundle, or after 2.5s so a slow
-        // YouTube never blocks the rest forever.
-        launch(Dispatchers.IO) {
-            delay(2500L)
-            if (!ytGate.isCompleted) ytGate.complete(Unit)
+        // First fresh paint waits briefly for the whole plan so the
+        // round-robin order is coherent, never for a straggler.
+        val allLandedEarly = withTimeoutOrNull(2500L) { jobs.joinAll() } != null
+        emitCollected()
+        if (!allLandedEarly) {
+            jobs.joinAll()
+            emitCollected()
         }
-        // Home is full YouTube Music (user direction 2026-12-26):
-        // casual users get a fast, coherent home + official radio;
-        // multi-platform only appears in manual search, where
-        // audiophile users pick the highest-quality copy.
-        jobs.joinAll()
 
         val finalBundle = lastEmitted
         if (finalBundle == null || finalBundle.tracks.isEmpty()) {
@@ -1161,9 +1156,10 @@ class OnlineStreamRepository(
             }
             return@channelFlow
         }
-        // Stage 3: official artwork enrichment, after the home is live.
+        // Artwork enrichment last, order preserved: it must never
+        // reshuffle songs under the user's finger.
         val enriched = runCatching {
-            enrichDiscoveryArtwork(finalBundle, resortTrending = !personalized)
+            enrichDiscoveryArtwork(finalBundle, resortTrending = false)
         }.getOrDefault(finalBundle)
         if (enriched.tracks.isNotEmpty()) {
             searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), enriched)
@@ -1172,93 +1168,6 @@ class OnlineStreamRepository(
             send(Result.success(
                 filterOutDislikedBundle(enriched, dislikedIds, dislikedIdentityKeys)
             ))
-        }
-    }
-
-    suspend fun searchPersonalizedDiscovery(
-        favoriteGenres: List<String>,
-        favoriteArtists: List<String>,
-        spotifyTopArtists: List<String> = emptyList(),
-        spotifyTopTracks: List<String> = emptyList(),
-        dislikedIds: Set<String> = emptySet(),
-        dislikedIdentityKeys: Set<String> = emptySet()
-    ): Result<OnlineSearchResultBundle> = withContext(Dispatchers.IO) {
-        val cleanArtists = (spotifyTopArtists + favoriteArtists)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-        val cleanGenres = favoriteGenres
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-        val cleanSpotifyTracks = spotifyTopTracks
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-
-        if (cleanArtists.isEmpty() && cleanGenres.isEmpty() && cleanSpotifyTracks.isEmpty()) {
-            return@withContext searchUnified("", includeJioSaavn = false).map { bundle ->
-                filterOutDislikedBundle(bundle, dislikedIds, dislikedIdentityKeys)
-            }
-        }
-
-        val discoveryQueries = buildList {
-            cleanSpotifyTracks.take(2).forEach { trackQuery ->
-                add("$trackQuery official audio")
-            }
-            cleanArtists.take(3).forEach { artist ->
-                add("$artist top hits official audio")
-            }
-            cleanGenres.take(3).forEach { genre ->
-                add("$genre trending hits official audio")
-            }
-        }.distinct().take(4)
-
-        val cacheKey = "personalized|" + discoveryQueries.joinToString("|").lowercase()
-        val cached = searchCache[cacheKey]
-        val now = System.currentTimeMillis()
-        if (cached != null && now - cached.timestampMs < 3 * 60_000L) {
-            return@withContext Result.success(
-                filterOutDislikedBundle(cached.bundle, dislikedIds, dislikedIdentityKeys)
-            )
-        }
-
-        coroutineScope {
-            val bundles = discoveryQueries.flatMap { q ->
-                listOf(
-                    async { withTimeoutOrNull(7500L) { runCatching { fetchYouTube(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3400L) { runCatching { fetchSoundCloud(q) }.getOrNull() } },
-                    async { withTimeoutOrNull(3200L) { runCatching { fetchAudius(q) }.getOrNull() } }
-                )
-            }.awaitAll().filterNotNull()
-
-            if (bundles.isEmpty()) {
-                return@coroutineScope searchUnified("", includeJioSaavn = false).map { bundle ->
-                    filterOutDislikedBundle(bundle, dislikedIds, dislikedIdentityKeys)
-                }
-            }
-
-            val normArtists = cleanArtists.map { MetadataParser.normalize(it) }.filter { it.isNotBlank() }.toSet()
-            val normGenres = cleanGenres.map { it.lowercase() }
-            val merged = buildMergedSearchBundle(bundles, "")
-            val rerankedTracks = merged.tracks.sortedByDescending { track ->
-                val parsed = MetadataParser.parse(track)
-                val artistNorm = MetadataParser.normalize(parsed.trueArtist)
-                val lowerText = "${track.title} ${track.artist} ${track.album}".lowercase()
-                val artistMatch = if (artistNorm.isNotBlank() && artistNorm in normArtists) 3.0 else 0.0
-                val genreMatch = if (normGenres.any { g -> lowerText.contains(g) }) 1.4 else 0.0
-                artistMatch + genreMatch + computeHypeQualityScore(track)
-            }
-            // Keep the personalized order, just attach official artwork to
-            // the tracks that will actually be shown near the top.
-            val finalBundle = enrichDiscoveryArtwork(
-                merged.copy(tracks = rerankedTracks),
-                resortTrending = false
-            )
-            if (finalBundle.tracks.isNotEmpty()) {
-                searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), finalBundle)
-            }
-            Result.success(filterOutDislikedBundle(finalBundle, dislikedIds, dislikedIdentityKeys))
         }
     }
 
@@ -1286,7 +1195,11 @@ class OnlineStreamRepository(
         bundle: OnlineSearchResultBundle
     ): OnlineSearchResultBundle = bundle.copy(
         tracks = bundle.tracks.filterNot {
-            isBannedIndianDiscoveryTrack(it) || isNonOriginalDiscoveryTrack(it)
+            isBannedIndianDiscoveryTrack(it) ||
+                isNonOriginalDiscoveryTrack(it) ||
+                isChildrensOrNoveltyTrack(it) ||
+                isGenericBackgroundBeatTrack(it) ||
+                (it.durationMs != 0L && it.durationMs !in 60_000L..600_000L)
         },
         playlists = bundle.playlists.filterNot { playlist ->
             playlist.platform == OnlinePlatform.JIOSAAVN ||

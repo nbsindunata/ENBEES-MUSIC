@@ -12,6 +12,7 @@ import com.example.player.AudioPlayerManager
 import com.example.repository.OnlinePlatform
 import com.example.repository.OnlinePlaylistSuggestion
 import com.example.repository.OnlineSearchFilter
+import com.example.repository.OnlineStreamHelpers
 import com.example.repository.OnlineStreamRepository
 import com.example.viewmodel.LibrarySortOption
 import com.example.viewmodel.SmartPlaylistType
@@ -2630,6 +2631,182 @@ class ExampleUnitTest {
         assertFalse(
             OnlineStreamRepository.isNonOriginalDiscoveryTrack(
                 track("Live Forever", "Oasis", "(What's the Story) Morning Glory?")
+            )
+        )
+        // Non-song album filler never enters home/Featured, even
+        // when YT Music returns it as a regular album track.
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track(
+                    "Skit : Billboard Music Awards Speech",
+                    "BTS",
+                    "Love Yourself 承 'Her'"
+                )
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Intro", "Someone", "Album")
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Song (Outro)", "Someone", "Album")
+            )
+        )
+        // Word boundaries: real songs that merely start with the
+        // same letters stay.
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Speechless", "Dan + Shay", "Dan + Shay")
+            )
+        )
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("All of Me", "John Legend", "Love in the Future")
+            )
+        )
+    }
+
+    @Test
+    fun tasteHomeQueries_popAloneIsGlobalEnglishOnly() {
+        val pop = OnlineStreamHelpers.buildTasteHomeQueries(
+            listOf("Pop"), emptyList()
+        )
+        assertEquals(1, pop.size)
+        assertEquals("top pop hits official audio", pop[0].query)
+        assertTrue(pop[0].globalLocale)
+
+        val indonesian = OnlineStreamHelpers.buildTasteHomeQueries(
+            listOf("Indonesian Pop", "Dangdut"), emptyList()
+        )
+        assertEquals(2, indonesian.size)
+        assertTrue(indonesian.none { it.globalLocale })
+
+        val artists = OnlineStreamHelpers.buildTasteHomeQueries(
+            emptyList(), listOf("Taylor Swift", "Tulus")
+        )
+        assertEquals(2, artists.size)
+        assertTrue(artists[0].globalLocale)
+        assertFalse(artists[1].globalLocale)
+
+        val noTaste = OnlineStreamHelpers.buildTasteHomeQueries(
+            emptyList(), emptyList()
+        )
+        assertEquals(4, noTaste.size)
+        assertEquals(2, noTaste.count { it.globalLocale })
+    }
+
+    @Test
+    fun tasteHomeQueries_everyCuratedGenreHasOwnLocale() {
+        // All 24 dialog genres, one at a time: Indonesian genres
+        // query in Indonesian with the ID locale, every other genre
+        // in English with the global locale, and no genre falls
+        // through to a generic template.
+        val indonesian = setOf(
+            "Indonesian Pop", "Dangdut", "Koplo", "Malay Pop", "Slow Rock"
+        )
+        val genres = listOf(
+            "Pop", "Indonesian Pop", "Alternative R&B", "R&B / Soul",
+            "Indie / Alt", "Rock", "Metal", "Hip-Hop / Rap",
+            "J-Pop / City Pop", "K-Pop", "Jazz / Acoustic", "Blues",
+            "Electronic / EDM", "Lo-Fi Chill", "Dangdut", "Koplo",
+            "Malay Pop", "Slow Rock", "Folk", "Country",
+            "Classical", "Reggae", "Latin", "Anime / OST"
+        )
+        for (genre in genres) {
+            val plan = OnlineStreamHelpers.buildTasteHomeQueries(
+                listOf(genre), emptyList()
+            )
+            assertEquals(genre, 1, plan.size)
+            assertEquals(genre, genre !in indonesian, plan[0].globalLocale)
+            if (genre in indonesian) {
+                assertTrue(genre, plan[0].query.startsWith("lagu "))
+            } else {
+                assertTrue(genre, plan[0].query.contains("official audio"))
+            }
+        }
+        // Genre names must survive into the query: Jazz / Acoustic
+        // is not jazz only, Malay Pop is pop, Anime / OST is not
+        // openings only.
+        assertTrue(
+            OnlineStreamHelpers.buildTasteHomeQueries(
+                listOf("Jazz / Acoustic"), emptyList()
+            )[0].query.contains("acoustic")
+        )
+        assertTrue(
+            OnlineStreamHelpers.buildTasteHomeQueries(
+                listOf("Malay Pop"), emptyList()
+            )[0].query.contains("pop melayu")
+        )
+        assertFalse(
+            OnlineStreamHelpers.buildTasteHomeQueries(
+                listOf("Anime / OST"), emptyList()
+            )[0].query.contains("opening")
+        )
+    }
+
+    @Test
+    fun discovery_bareTrailingCoverAndLive_neverEnterHome() {
+        fun track(title: String) = TrackEntity(
+            uriString = "enbees://youtube/${title.hashCode()}",
+            title = title,
+            artist = "Someone",
+            album = "YouTube",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Anime Opening Cover")
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Song - Live")
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Song (Official Lyric Video)")
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Song (Demo)")
+            )
+        )
+        // Real songs whose names merely contain the words stay.
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Live and Let Die")
+            )
+        )
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Undercover")
+            )
+        )
+    }
+
+    @Test
+    fun discovery_compilationsOut_koploGenreStays() {
+        fun track(title: String) = TrackEntity(
+            uriString = "enbees://youtube/${title.hashCode()}",
+            title = title,
+            artist = "Someone",
+            album = "Album",
+            folderName = "ONLINE:YOUTUBE"
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Top Hits 2026 Compilation")
+            )
+        )
+        // Koplo is a Taste genre, not a variant marker: an original
+        // koplo song must survive the home filter.
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Sakit Gigi Koplo")
             )
         )
     }

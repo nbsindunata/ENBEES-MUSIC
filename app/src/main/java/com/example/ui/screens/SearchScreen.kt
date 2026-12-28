@@ -812,13 +812,19 @@ fun SearchScreen(
                         }
                     }
                     if (showOnlineHome && tracks.size > 12) {
+                        // Shelf chunks are slices of one interleaved
+                        // list, so their contents follow the Taste
+                        // plan, not a fixed global/Indonesian split.
+                        // Titles stay neutral: a Pop-only home must
+                        // not label pop songs "Indonesian Hits", and
+                        // a Dangdut-only home is not "Global".
                         val shelfTitles = listOf(
-                            "Global Top Hits",
-                            "Billboard Favorites",
-                            "More Global Hits",
-                            "Today's Indonesian Hits",
-                            "Lagu Viral Indonesia",
-                            "Chill & Relax"
+                            "More for you",
+                            "More hits",
+                            "Keep listening",
+                            "More songs",
+                            "Discover more",
+                            "More to explore"
                         )
                         val shelfChunks = tracks.distinctBy { it.stableId }
                             .drop(12).chunked(10)
