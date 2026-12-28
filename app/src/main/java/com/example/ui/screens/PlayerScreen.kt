@@ -198,36 +198,41 @@ fun PlayerScreen(
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragSeekFraction by remember { mutableFloatStateOf(0f) }
 
-    // Smooth interpolated clock throttled for silky sweeps without 120Hz full-tree recomposition storms
+    // Smooth interpolated clock throttled for silky sweeps without 120Hz full-tree recomposition storms.
+    // The clock free-runs by real elapsed time between the 500ms
+    // position samples, and each sample only nudges it a quarter of
+    // the error (max 50ms). The old design interpolated up to 650ms
+    // ahead of the last sample and refused every backward correction
+    // under 2s, so the clock ratcheted ahead of the vocal and stayed
+    // there: lyrics ran early, worst in the fullscreen karaoke sweep.
+    // Snapping to every sample instead made lyrics oscillate, because
+    // samples are taken earlier and delivered late. A bounded nudge
+    // converges on the true position without either failure. Real
+    // seeks (>2s either way) and pause still snap immediately.
     var smoothPositionMs by remember(track.uriString) { mutableLongStateOf(livePositionMs) }
     LaunchedEffect(livePositionMs, track.uriString) {
-        // Position samples arrive every 500ms and can lag the
-        // interpolated clock (sample taken earlier, delivered late, or
-        // quantized by the controller). Snapping back to a lagging
-        // sample made lyrics oscillate early/late. While playing, only
-        // accept a backward step when it is a real seek (>2s); small
-        // backward samples keep the monotonic clock.
-        val backwardMs = smoothPositionMs - livePositionMs
-        if (!(playbackState.isPlaying && backwardMs in 1L..2_000L)) {
-            smoothPositionMs = livePositionMs
+        // Samples are already slightly stale when they arrive, so aim
+        // a touch past the sampled value instead of converging late.
+        val errorMs = livePositionMs + 60L - smoothPositionMs
+        smoothPositionMs = when {
+            !playbackState.isPlaying -> livePositionMs
+            errorMs > 2_060L || errorMs < -1_940L -> livePositionMs
+            errorMs in -30L..30L -> smoothPositionMs
+            else -> smoothPositionMs + (errorMs / 4L).coerceIn(-50L, 50L)
         }
     }
     val clockIntervalNanos = if (showLyricsMode) 33_000_000L else 50_000_000L
-    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, livePositionMs, track.uriString, clockIntervalNanos) {
+    LaunchedEffect(playbackState.isPlaying, playbackState.isBuffering, track.uriString, clockIntervalNanos) {
         if (!playbackState.isPlaying || playbackState.isBuffering) return@LaunchedEffect
-        val basePos = livePositionMs
-        val startNanos = withFrameNanos { it }
-        var lastEmitNanos = startNanos
+        var lastEmitNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { nowNanos ->
                 if (nowNanos - lastEmitNanos >= clockIntervalNanos) {
+                    // Cap one step so a stalled frame loop (buffering,
+                    // background) cannot jump the clock ahead on resume.
+                    val stepMs = ((nowNanos - lastEmitNanos) / 1_000_000L).coerceIn(0L, 120L)
                     lastEmitNanos = nowNanos
-                    val elapsedMs = ((nowNanos - startNanos) / 1_000_000L).coerceIn(0L, 650L)
-                    val candidateMs = (basePos + elapsedMs).coerceAtMost(duration)
-                    val backwardMs = smoothPositionMs - candidateMs
-                    if (!(backwardMs in 1L..2_000L)) {
-                        smoothPositionMs = candidateMs
-                    }
+                    smoothPositionMs = (smoothPositionMs + stepMs).coerceAtMost(duration)
                 }
             }
         }
@@ -244,7 +249,20 @@ fun PlayerScreen(
     // previous track's entity for a beat; never show it against the
     // new song.
     val activeLyrics = lyrics?.takeIf { it.trackUri == track.uriString }
-    val parsedSynced = remember(activeLyrics?.syncedLyrics, activeLyrics?.source, track.durationMs) {
+    // Bluetooth output latency: the position clock tracks decoded
+    // audio, but a TWS like the soundcore A20i plays it roughly
+    // 150-300ms later (A2DP AAC/SBC), so unshifted lyrics visibly run
+    // ahead of the vocal. Shift only the displayed timestamps by a
+    // conservative 200ms while Bluetooth is the output; stored
+    // lyrics (manual, AI, user-adjusted included) are never rewritten,
+    // and wired, USB and phone speaker get no shift.
+    val lyricsOutputDelayMs = if (audioOutputState.isBluetooth) 200L else 0L
+    val parsedSynced = remember(
+        activeLyrics?.syncedLyrics,
+        activeLyrics?.source,
+        track.durationMs,
+        lyricsOutputDelayMs
+    ) {
         val raw = activeLyrics?.syncedLyrics.orEmpty()
         val source = activeLyrics?.source.orEmpty()
         // Auto-fetched lyrics may come from a shorter/longer version of
@@ -253,13 +271,29 @@ fun PlayerScreen(
         val isAutoLyrics = listOf("LRCLIB", "YouLyPlus", "Lyrics.ovh", "LyricsPlus")
             .any { source.contains(it, ignoreCase = true) } &&
             !source.contains("Adjusted", ignoreCase = true)
-        LrcParser.parseSyncedLrc(
+        val parsed = LrcParser.parseSyncedLrc(
             if (isAutoLyrics) {
                 LrcParser.resyncSyncedLrcToTrackDuration(raw, track.durationMs)
             } else {
                 raw
             }
         )
+        if (lyricsOutputDelayMs == 0L) {
+            parsed
+        } else {
+            parsed.map { line ->
+                line.copy(
+                    timeMs = line.timeMs + lyricsOutputDelayMs,
+                    endTimeMs = line.endTimeMs?.plus(lyricsOutputDelayMs),
+                    words = line.words.map { word ->
+                        word.copy(
+                            startMs = word.startMs + lyricsOutputDelayMs,
+                            endMs = word.endMs + lyricsOutputDelayMs
+                        )
+                    }
+                )
+            }
+        }
     }
     val audioSpecLine = remember(track.uriString, track.formatLabel, track.sampleRateHz, track.bitrateKbps, track.bitDepth, track.isLossless) {
         "${track.technicalSummary()} • Stereo"

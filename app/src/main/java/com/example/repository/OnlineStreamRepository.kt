@@ -589,7 +589,8 @@ class OnlineStreamRepository(
                     list.filterNot { track ->
                         isChildrensOrNoveltyTrack(track) ||
                             isGenericBackgroundBeatTrack(track) ||
-                            isBannedIndianDiscoveryTrack(track)
+                            isBannedIndianDiscoveryTrack(track) ||
+                            isNonOriginalDiscoveryTrack(track)
                     }
                 } else {
                     list
@@ -1087,7 +1088,7 @@ class OnlineStreamRepository(
                 "lagu indonesia", "official video", "music video"
             )
             val merged = rawMerged.copy(tracks = rawMerged.tracks.filter { track ->
-                val text = "${track.title} ${track.artist}".lowercase()
+                val text = "${track.title} ${track.artist} ${track.album}".lowercase()
                 !track.title.contains("|") &&
                     junkMarkers.none { text.contains(it) } &&
                     (track.durationMs == 0L || track.durationMs in 60_000L..600_000L)
@@ -1277,9 +1278,10 @@ class OnlineStreamRepository(
         dislikedIds: Set<String>,
         dislikedIdentityKeys: Set<String>
     ): OnlineSearchResultBundle {
-        // Discovery/home only: Indian songs never appear here, even
-        // from a bundle cached before this ban. Explicit search does
-        // not pass through this filter.
+        // Discovery/home only: Indian songs and non-original variants
+        // (remix/cover/live) never appear here, even from a bundle
+        // cached before these bans. Explicit search does not pass
+        // through this filter.
         val banned = banIndianFromDiscoveryBundle(bundle)
         if (dislikedIds.isEmpty() && dislikedIdentityKeys.isEmpty()) return banned
         val filteredTracks = banned.tracks.filterNot { track ->
@@ -1294,7 +1296,9 @@ class OnlineStreamRepository(
     private fun banIndianFromDiscoveryBundle(
         bundle: OnlineSearchResultBundle
     ): OnlineSearchResultBundle = bundle.copy(
-        tracks = bundle.tracks.filterNot { isBannedIndianDiscoveryTrack(it) },
+        tracks = bundle.tracks.filterNot {
+            isBannedIndianDiscoveryTrack(it) || isNonOriginalDiscoveryTrack(it)
+        },
         playlists = bundle.playlists.filterNot { playlist ->
             playlist.platform == OnlinePlatform.JIOSAAVN ||
                 isIndianOrBollywoodText("${playlist.title} ${playlist.creator}")
@@ -6787,6 +6791,30 @@ class OnlineStreamRepository(
             UNORIGINAL_TITLE_PATTERNS.any {
                 it.containsMatchIn(cand.title.trim()) && !it.containsMatchIn(seed.title.trim())
             }
+
+        private val NON_ORIGINAL_DISCOVERY_PATTERNS = listOf(
+            "\\bremix\\b", "\\bkaraoke\\b", "\\binstrumental\\b",
+            "\\bsped ?up\\b", "\\bslowed\\b", "\\bnightcore\\b",
+            "\\breverb\\b", "\\bmashup\\b", "\\bbreakbeat\\b",
+            "\\bcover (by|version)\\b", "[(\\[]cover\\b",
+            "[(\\[]live\\b", "\\blive (version|at|session|recording)\\b",
+            "\\b- live\\b", "\\bacoustic version\\b", "[(\\[]acoustic\\b",
+            "\\bpiano version\\b", "\\btribute\\b", "\\b8d\\b",
+            "\\bextended (mix|version)\\b", "\\bdj mix\\b", "\\bkoplo\\b",
+            "\\bviral\\b", "\\btik ?tok\\b", "\\bjedag ?jedug\\b",
+            "\\bfull ?bass\\b"
+        ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+        /**
+         * Home/Unggulan is original songs only. The variant marker is
+         * often only in the album name (e.g. album "... (The
+         * Chainsmokers Remix)" with a clean title), so title, artist
+         * and album are all checked. Explicit search never uses this.
+         */
+        fun isNonOriginalDiscoveryTrack(track: TrackEntity): Boolean {
+            val text = "${track.title} ${track.artist} ${track.album}"
+            return NON_ORIGINAL_DISCOVERY_PATTERNS.any { it.containsMatchIn(text) }
+        }
 
         fun isGenericBackgroundBeatTrack(track: TrackEntity): Boolean =
             isGenericBackgroundBeatText("${track.title} ${track.artist} ${track.album}")

@@ -2132,7 +2132,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 delay(if (isOnlineTrack) 120L else 400L)
 
                 if (isOnlineTrack) {
-                    val alreadyHasLyrics = lyricsRepository.hasSavedLyrics(track.uriString)
+                    val alreadyHasLyrics = lyricsRepository.hasSavedLyrics(track)
                     if (!alreadyHasLyrics) {
                         _isAutoFetchingLyrics.value = true
                     }
@@ -2201,7 +2201,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         _isAutoFetchingLyrics.value = false
                     }
                 } else {
-                    if (lyricsRepository.hasSavedLyrics(track.uriString)) {
+                    if (lyricsRepository.hasSavedLyrics(track)) {
                         autoFetchedTrackUris.add(track.uriString)
                         _isAutoFetchingLyrics.value = false
                         return@collectLatest

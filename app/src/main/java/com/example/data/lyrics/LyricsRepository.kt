@@ -52,6 +52,62 @@ class LyricsRepository(
             src.startsWith("Lyrics.ovh", ignoreCase = true)
     }
 
+    private val versionMarkerPatterns: List<Pair<String, Regex>> = listOf(
+        "remix" to Regex("\\bremix\\b", RegexOption.IGNORE_CASE),
+        "cover" to Regex("\\bcover (by|version)\\b|[(\\[]cover\\b", RegexOption.IGNORE_CASE),
+        "live" to Regex("[(\\[]live\\b|\\blive (version|at|session|recording)\\b|\\b- live\\b", RegexOption.IGNORE_CASE),
+        "acoustic" to Regex("\\bacoustic version\\b|[(\\[]acoustic\\b", RegexOption.IGNORE_CASE),
+        "karaoke" to Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE),
+        "instrumental" to Regex("\\binstrumental\\b", RegexOption.IGNORE_CASE),
+        "spedup" to Regex("\\bsped ?up\\b", RegexOption.IGNORE_CASE),
+        "slowed" to Regex("\\bslowed\\b", RegexOption.IGNORE_CASE),
+        "nightcore" to Regex("\\bnightcore\\b", RegexOption.IGNORE_CASE),
+        "reverb" to Regex("\\breverb\\b", RegexOption.IGNORE_CASE),
+        "mashup" to Regex("\\bmashup\\b", RegexOption.IGNORE_CASE),
+        "extended" to Regex("\\bextended (mix|version)\\b", RegexOption.IGNORE_CASE)
+    )
+
+    private fun versionMarkersOf(text: String): Set<String> =
+        versionMarkerPatterns.filter { it.second.containsMatchIn(text) }
+            .map { it.first }.toSet()
+
+    /** Manual, AI and user-adjusted lyrics are the user's own; never touched. */
+    private fun isUserLyrics(entity: LyricsEntity): Boolean {
+        val src = entity.source
+        return src.contains("Manual", ignoreCase = true) ||
+            src.contains("File .LRC", ignoreCase = true) ||
+            src.contains("AI", ignoreCase = true) ||
+            src.contains("Adjusted", ignoreCase = true) ||
+            src.contains("Sync", ignoreCase = true)
+    }
+
+    /**
+     * Synced lyrics only fit when the version matches: a remix with a
+     * longer intro must not get the original's timing (lyrics run
+     * during the intro), and the original must not get a remix's.
+     * Same-marker versions also need a known, close duration.
+     */
+    private fun lyricsVersionMatches(
+        track: TrackEntity,
+        candidateTitle: String,
+        candidateAlbum: String,
+        candidateDurationSec: Double?
+    ): Boolean {
+        val trackMarkers = versionMarkersOf("${track.title} ${track.album}")
+        val candidateMarkers = versionMarkersOf("$candidateTitle $candidateAlbum")
+        if (trackMarkers != candidateMarkers) return false
+        if (trackMarkers.isNotEmpty()) {
+            val trackDurSec = track.durationMs / 1000.0
+            if (trackDurSec <= 0.0 || candidateDurationSec == null ||
+                candidateDurationSec <= 0.0 ||
+                abs(candidateDurationSec - trackDurSec) > 20.0
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
     /**
      * A lyrics result only counts as this song when the title really
      * matches AND the artist is confirmed, or the title is exact with a
@@ -126,6 +182,23 @@ class LyricsRepository(
             !isLegacyAutoLyrics(existing)
     }
 
+    /**
+     * Auto lyrics saved for a versioned track (remix/cover/live) may
+     * carry the original's timing; they do not count as saved, so the
+     * strict version-aware refetch runs. User lyrics always count.
+     */
+    suspend fun hasSavedLyrics(track: TrackEntity): Boolean = withContext(Dispatchers.IO) {
+        val existing = lyricsDao.getLyricsForTrack(track.uriString)
+        if (existing == null ||
+            (existing.syncedLyrics.isBlank() && existing.plainLyrics.isBlank()) ||
+            isLegacyAutoLyrics(existing)
+        ) {
+            return@withContext false
+        }
+        if (isUserLyrics(existing)) return@withContext true
+        versionMarkersOf("${track.title} ${track.album}").isEmpty()
+    }
+
     suspend fun autoFetchOnlineForTrack(
         track: TrackEntity,
         preferredArtist: String? = null,
@@ -133,7 +206,10 @@ class LyricsRepository(
     ): LyricsEntity? = withContext(Dispatchers.IO) {
         val existing = lyricsDao.getLyricsForTrack(track.uriString)
         val legacyExisting = existing?.takeIf {
-            (it.syncedLyrics.isNotBlank() || it.plainLyrics.isNotBlank()) && isLegacyAutoLyrics(it)
+            (it.syncedLyrics.isNotBlank() || it.plainLyrics.isNotBlank()) &&
+                (isLegacyAutoLyrics(it) ||
+                    (!isUserLyrics(it) &&
+                        versionMarkersOf("${track.title} ${track.album}").isNotEmpty()))
         }
         if (existing != null && legacyExisting == null &&
             (existing.syncedLyrics.isNotBlank() || existing.plainLyrics.isNotBlank())
@@ -186,7 +262,15 @@ class LyricsRepository(
                 } else {
                     candArtist.isNotBlank()
                 }
-                if (metadataOk && syncedTimingPlausible(youly.syncedElrc, trackDurSec)) {
+                if (metadataOk &&
+                    lyricsVersionMatches(
+                        track,
+                        youly.metadataTitle.ifBlank { candTitle },
+                        "",
+                        youly.metadataDurationSec
+                    ) &&
+                    syncedTimingPlausible(youly.syncedElrc, trackDurSec)
+                ) {
                     val entity = LyricsEntity(
                         trackUri = track.uriString,
                         plainLyrics = youly.plainLyrics,
@@ -222,6 +306,12 @@ class LyricsRepository(
                     candidateArtist = exact.artistName.orEmpty(),
                     expectedDurationSec = trackDurSec,
                     candidateDurationSec = exact.duration
+                ) &&
+                lyricsVersionMatches(
+                    track,
+                    exact.trackName.orEmpty().ifBlank { candTitle },
+                    exact.albumName.orEmpty(),
+                    exact.duration
                 ) &&
                 syncedTimingPlausible(exact.syncedLyrics.orEmpty(), trackDurSec)
             ) {
@@ -264,6 +354,9 @@ class LyricsRepository(
                                 candidateArtist = candArtist,
                                 expectedDurationSec = trackDurSec,
                                 candidateDurationSec = cand.duration
+                            ) ||
+                            !lyricsVersionMatches(
+                                track, candTitle, cand.albumName.orEmpty(), cand.duration
                             ) ||
                             !syncedTimingPlausible(cand.syncedLyrics.orEmpty(), trackDurSec)
                         ) {
@@ -318,8 +411,11 @@ class LyricsRepository(
             }
         }
 
-        // 3. Fallback: lyrics.ovh plain lyrics for online or local tracks with artist + title
+        // 3. Fallback: lyrics.ovh plain lyrics for online or local tracks with artist + title.
+        // Plain text has no version timing, but a variant track only
+        // gets lyrics whose version matches, so skip it there.
         for ((candArtist, candTitle) in candidatePairs) {
+            if (versionMarkersOf("${track.title} ${track.album}").isNotEmpty()) break
             if (candArtist.isBlank() || candTitle.isBlank()) continue
             val plain = fetchLyricsOvh(candArtist, candTitle)
             if (!plain.isNullOrBlank()) {
@@ -339,9 +435,18 @@ class LyricsRepository(
             lyricsDao.saveLyrics(fallback)
             return@withContext fallback
         }
-        // Strict refetch found nothing better; keep showing the old lyrics
-        // rather than blanking a song that at least had some.
-        legacyExisting
+        // Strict refetch found nothing better. Old auto lyrics are only
+        // kept when they can plausibly fit this version; wrong-version
+        // timing (original lyrics on a remix) is removed instead of
+        // running during the intro. User lyrics never reach here.
+        if (legacyExisting != null &&
+            versionMarkersOf("${track.title} ${track.album}").isNotEmpty()
+        ) {
+            lyricsDao.deleteLyrics(track.uriString)
+            null
+        } else {
+            legacyExisting
+        }
     }
 
     suspend fun fetchOnlineForTrack(
@@ -395,6 +500,12 @@ class LyricsRepository(
                 }
             )
             if (youly != null && metadataOk && youly.hasWordTiming && youly.syncedElrc.isNotBlank() &&
+                lyricsVersionMatches(
+                    track,
+                    youly.metadataTitle.ifBlank { candTitle },
+                    "",
+                    youly.metadataDurationSec
+                ) &&
                 syncedTimingPlausible(youly.syncedElrc, trackDurSec)
             ) {
                 val entity = LyricsEntity(
@@ -430,6 +541,12 @@ class LyricsRepository(
                     expectedDurationSec = trackDurSec,
                     candidateDurationSec = exact.duration
                 ) &&
+                lyricsVersionMatches(
+                    track,
+                    exact.trackName.orEmpty().ifBlank { candTitle },
+                    exact.albumName.orEmpty(),
+                    exact.duration
+                ) &&
                 syncedTimingPlausible(exact.syncedLyrics.orEmpty(), trackDurSec)
             ) {
                 val entity = LyricsEntity(
@@ -461,6 +578,11 @@ class LyricsRepository(
                             candidateArtist = cand.artistName.orEmpty(),
                             expectedDurationSec = trackDurSec,
                             candidateDurationSec = cand.duration
+                        ) && lyricsVersionMatches(
+                            track,
+                            cand.trackName.orEmpty(),
+                            cand.albumName.orEmpty(),
+                            cand.duration
                         ) && syncedTimingPlausible(cand.syncedLyrics.orEmpty(), trackDurSec)
                     }
                     .sortedByDescending { cand ->
@@ -473,8 +595,9 @@ class LyricsRepository(
             }
         }
 
-        // 3. Fallback: lyrics.ovh
+        // 3. Fallback: lyrics.ovh (not for variant versions, see above)
         for ((candArtist, candTitle) in candidatePairs) {
+            if (versionMarkersOf("${track.title} ${track.album}").isNotEmpty()) break
             if (candArtist.isBlank() || candTitle.isBlank()) continue
             val plain = fetchLyricsOvh(candArtist, candTitle)
             if (!plain.isNullOrBlank()) {

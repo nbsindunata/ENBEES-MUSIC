@@ -2597,7 +2597,40 @@ class ExampleUnitTest {
         assertEquals(otherClientBackup, com.example.player.BackupStreamRegistry.popNextBackupStream(primary))
         assertFalse(com.example.player.BackupStreamRegistry.hasBackup(primary))
     }
+
+    @Test
+    fun discovery_nonOriginalVariants_neverEnterHome() {
+        fun track(title: String, artist: String, album: String) = TrackEntity(
+            uriString = "enbees://youtube/${title.hashCode()}",
+            title = title,
+            artist = artist,
+            album = album,
+            folderName = "ONLINE:YOUTUBE"
+        )
+        // Remix marker only in the album name, clean title and artist.
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track(
+                    "The Fate of Ophelia",
+                    "Taylor Swift",
+                    "The Fate of Ophelia (The Chainsmokers Remix)"
+                )
+            )
+        )
+        assertTrue(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Song (Cover)", "Someone", "Album")
+            )
+        )
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("The Fate of Ophelia", "Taylor Swift", "The Life of a Showgirl")
+            )
+        )
+        assertFalse(
+            OnlineStreamRepository.isNonOriginalDiscoveryTrack(
+                track("Live Forever", "Oasis", "(What's the Story) Morning Glory?")
+            )
+        )
+    }
 }
-
-
-
