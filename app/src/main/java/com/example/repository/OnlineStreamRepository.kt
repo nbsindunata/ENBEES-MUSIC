@@ -6430,8 +6430,34 @@ class OnlineStreamRepository(
         private data class RankedSearchTrack(
             val track: TrackEntity,
             val relevanceBucket: Int,
-            val originalityScore: Int
+            val originalityScore: Int,
+            val congruenceScore: Int
         )
+
+        /**
+         * Manual-search originality tie-break after audio quality:
+         * official/lyric identity signals plus artwork presence and a
+         * plausible song duration. Platform alone earns nothing here,
+         * so an official JioSaavn AAC copy cannot outrank a hi-res
+         * copy of the same song merely for being official.
+         */
+        private fun searchCongruenceScore(track: TrackEntity, originalityScore: Int): Int {
+            var score = originalityScore
+            val art = track.filePath
+            score += when {
+                art.contains("mzstatic.com", ignoreCase = true) -> 15
+                art.startsWith("http", ignoreCase = true) &&
+                    !art.contains("waveform", ignoreCase = true) -> 6
+                else -> 0
+            }
+            score += when {
+                track.durationMs in 120_000L..600_000L -> 6
+                track.durationMs in 60_000L..900_000L -> 3
+                track.durationMs > 900_000L -> -10
+                else -> 0
+            }
+            return score
+        }
 
         fun sortTrendingPopularHiResFirst(tracks: List<TrackEntity>): List<TrackEntity> {
             if (tracks.size <= 1) return tracks
@@ -6533,14 +6559,24 @@ class OnlineStreamRepository(
                 RankedSearchTrack(
                     track = track,
                     relevanceBucket = relevanceBucket,
-                    originalityScore = originalityScore
+                    originalityScore = originalityScore,
+                    congruenceScore = searchCongruenceScore(track, originalityScore)
                 )
             }
 
+            // Manual search (expert path): among results that match the
+            // query and are not non-original variants, highest audio
+            // quality first from any platform, then originality and
+            // identity congruence (lyrics/duration/artwork signals).
+            // Relevance stays the gate so an unrelated hi-res file does
+            // not top a specific-song search, and remix/cover/spam
+            // variants stay below originals unless the query asked for
+            // them. Blank-query home/trending ranking is untouched.
             return ranked.sortedWith(
                 compareByDescending<RankedSearchTrack> { it.relevanceBucket }
-                    .thenByDescending { it.originalityScore }
+                    .thenByDescending { it.originalityScore >= 0 }
                     .thenComparator { a, b -> AUDIO_QUALITY_COMPARATOR.compare(a.track, b.track) }
+                    .thenByDescending { it.congruenceScore }
             ).map { it.track }
         }
 

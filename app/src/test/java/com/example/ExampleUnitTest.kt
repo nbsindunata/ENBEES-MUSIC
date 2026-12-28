@@ -506,6 +506,41 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun manualSearch_qualityFirst_officialJioSaavnDoesNotOutrankHiRes() {
+        val officialJioSaavn = TrackEntity(
+            uriString = "https://aac.saavncdn.com/kangen_320.mp4",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Dewa 19",
+            folderName = "ONLINE:JIOSAAVN",
+            formatLabel = "AAC",
+            sampleRateHz = 44100,
+            bitDepth = 16,
+            bitrateKbps = 320,
+            durationMs = 312_000L
+        )
+        val hiResArchive = TrackEntity(
+            uriString = "https://archive.org/download/kangen/kangen_24_96.flac",
+            title = "Kangen",
+            artist = "Dewa 19",
+            album = "Archive",
+            folderName = "ONLINE:ARCHIVE",
+            formatLabel = "FLAC",
+            sampleRateHz = 96000,
+            bitDepth = 24,
+            bitrateKbps = 2900,
+            isLossless = true,
+            isHiRes = true,
+            durationMs = 312_000L
+        )
+        val sorted = OnlineStreamRepository.sortBySearchRelevanceThenQuality(
+            tracks = listOf(officialJioSaavn, hiResArchive),
+            query = "Dewa 19 Kangen"
+        )
+        assertEquals(listOf(hiResArchive, officialJioSaavn), sorted)
+    }
+
+    @Test
     fun youTubeCipherOperations_andApiHostMatching_workDeterministically() {
         assertTrue(com.example.data.online.YouTubeAuthHelper.isYouTubeApiHost("https://youtubei.googleapis.com/youtubei/v1/player"))
         assertTrue(com.example.data.online.YouTubeAuthHelper.isYouTubeApiHost("https://www.youtube.com/watch?v=abc"))
