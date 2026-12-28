@@ -181,20 +181,20 @@ class PlaylistAndEcosystemTest {
 
     @Test
     fun typographyForTheme_usesThemeDistinctDisplayAndBodyFamilies() {
-        val rosewood = typographyForTheme(AppThemeOption.ROSEWOOD_QUARTZ)
-        val crimson = typographyForTheme(AppThemeOption.CRIMSON_ONYX)
-        val espresso = typographyForTheme(AppThemeOption.ESPRESSO_GOLD)
+        val rosewood = typographyForTheme(AppThemeOption.SAKURA_KYOTO)
+        val crimson = typographyForTheme(AppThemeOption.CYBERPUNK_NEON)
+        val espresso = typographyForTheme(AppThemeOption.KEDAI_KOPI)
 
-        assertEquals(displayFontForTheme(AppThemeOption.ROSEWOOD_QUARTZ), rosewood.displaySmall.fontFamily)
-        assertEquals(bodyFontForTheme(AppThemeOption.ROSEWOOD_QUARTZ), rosewood.bodyMedium.fontFamily)
-        assertEquals(displayFontForTheme(AppThemeOption.CRIMSON_ONYX), crimson.headlineMedium.fontFamily)
+        assertEquals(displayFontForTheme(AppThemeOption.SAKURA_KYOTO), rosewood.displaySmall.fontFamily)
+        assertEquals(bodyFontForTheme(AppThemeOption.SAKURA_KYOTO), rosewood.bodyMedium.fontFamily)
+        assertEquals(displayFontForTheme(AppThemeOption.CYBERPUNK_NEON), crimson.headlineMedium.fontFamily)
         assertNotEquals(
-            displayFontForTheme(AppThemeOption.ROSEWOOD_QUARTZ),
-            displayFontForTheme(AppThemeOption.CRIMSON_ONYX)
+            displayFontForTheme(AppThemeOption.SAKURA_KYOTO),
+            displayFontForTheme(AppThemeOption.CYBERPUNK_NEON)
         )
         assertNotEquals(
-            bodyFontForTheme(AppThemeOption.ESPRESSO_GOLD),
-            bodyFontForTheme(AppThemeOption.ROSEWOOD_QUARTZ)
+            bodyFontForTheme(AppThemeOption.KEDAI_KOPI),
+            bodyFontForTheme(AppThemeOption.SAKURA_KYOTO)
         )
         assertEquals(espresso.labelSmall.fontFamily, rosewood.labelSmall.fontFamily)
     }

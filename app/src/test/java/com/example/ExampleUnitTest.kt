@@ -222,16 +222,16 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun appThemeOption_hasEighteenDistinctThemesAndSafeFallbacks() {
-        assertEquals(18, AppThemeOption.entries.size)
+    fun appThemeOption_hasTwentyDistinctThemesAndSafeFallbacks() {
+        assertEquals(20, AppThemeOption.entries.size)
         assertEquals(AppThemeOption.ENBEES_SIGNATURE, AppThemeOption.fromKey("unknown", darkFallback = true))
         assertEquals(AppThemeOption.ROYAL_MANUSCRIPT, AppThemeOption.fromKey("unknown", darkFallback = false))
         assertEquals(AppThemeOption.ROYAL_MANUSCRIPT, AppThemeOption.ENBEES_SIGNATURE.toggledCounterpart())
         assertEquals(AppThemeOption.ENBEES_SIGNATURE, AppThemeOption.ROYAL_MANUSCRIPT.toggledCounterpart())
-        assertEquals(AppThemeOption.MIDNIGHT_SAPPHIRE, AppThemeOption.fromKey("midnight_sapphire"))
-        assertEquals(AppThemeOption.OBSIDIAN_GOLD, AppThemeOption.fromKey("obsidian_gold"))
-        assertEquals(AppThemeOption.ROSEWOOD_QUARTZ, AppThemeOption.VELVET_BURGUNDY.toggledCounterpart())
-        assertEquals(AppThemeOption.VELVET_BURGUNDY, AppThemeOption.ROSEWOOD_QUARTZ.toggledCounterpart())
+        assertEquals(AppThemeOption.DEEP_SPACE, AppThemeOption.fromKey("midnight_sapphire"))
+        assertEquals(AppThemeOption.HITAM_OLED, AppThemeOption.fromKey("obsidian_gold"))
+        assertEquals(AppThemeOption.SAKURA_KYOTO, AppThemeOption.SYNTHWAVE.toggledCounterpart())
+        assertEquals(AppThemeOption.SYNTHWAVE, AppThemeOption.SAKURA_KYOTO.toggledCounterpart())
     }
 
     @Test
@@ -575,28 +575,28 @@ class ExampleUnitTest {
 
     @Test
     fun typographyForTheme_mapsDistinctCharacterFontsPerTheme() {
-        val espressoTypo = typographyForTheme(AppThemeOption.ESPRESSO_GOLD)
-        val forgeTypo = typographyForTheme(AppThemeOption.OBSIDIAN_FORGE)
-        val sapphireTypo = typographyForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE)
+        val espressoTypo = typographyForTheme(AppThemeOption.KEDAI_KOPI)
+        val forgeTypo = typographyForTheme(AppThemeOption.PREAMP_RACK)
+        val sapphireTypo = typographyForTheme(AppThemeOption.DEEP_SPACE)
 
         assertNotEquals(
-            displayFontForTheme(AppThemeOption.ESPRESSO_GOLD),
-            displayFontForTheme(AppThemeOption.OBSIDIAN_FORGE)
+            displayFontForTheme(AppThemeOption.KEDAI_KOPI),
+            displayFontForTheme(AppThemeOption.PREAMP_RACK)
         )
         assertNotEquals(
-            bodyFontForTheme(AppThemeOption.ESPRESSO_GOLD),
-            bodyFontForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE)
+            bodyFontForTheme(AppThemeOption.KEDAI_KOPI),
+            bodyFontForTheme(AppThemeOption.DEEP_SPACE)
         )
         assertEquals(
-            displayFontForTheme(AppThemeOption.OBSIDIAN_FORGE),
+            displayFontForTheme(AppThemeOption.PREAMP_RACK),
             forgeTypo.displaySmall.fontFamily
         )
         assertEquals(
-            bodyFontForTheme(AppThemeOption.MIDNIGHT_SAPPHIRE),
+            bodyFontForTheme(AppThemeOption.DEEP_SPACE),
             sapphireTypo.bodyLarge.fontFamily
         )
         assertEquals(
-            displayFontForTheme(AppThemeOption.ESPRESSO_GOLD),
+            displayFontForTheme(AppThemeOption.KEDAI_KOPI),
             espressoTypo.headlineMedium.fontFamily
         )
     }
