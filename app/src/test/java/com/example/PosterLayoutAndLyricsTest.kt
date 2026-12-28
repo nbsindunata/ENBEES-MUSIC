@@ -2,6 +2,7 @@ package com.example
 
 import androidx.core.graphics.ColorUtils
 import com.example.data.lyrics.LrcLine
+import com.example.player.PcmTapBus
 import com.example.ui.screens.LyricAlignment
 import com.example.ui.screens.LyricsStyle
 import com.example.ui.screens.POSTER_ENTER_LEAD_MS
@@ -63,7 +64,7 @@ class PosterLayoutAndLyricsTest {
     }
 
     @Test
-    fun posterSpectrumTap_observesOnlyWhenForegroundOrAutoSync() {
+    fun posterSpectrumTap_observesOnlyWhenForeground_lyricsSyncIsIndependent() {
         val tap = PosterSpectrumTap()
         assertFalse(tap.observing)
         tap.active = true
@@ -72,8 +73,25 @@ class PosterLayoutAndLyricsTest {
         assertTrue(tap.observing)
         tap.uiForeground = false
         assertFalse(tap.observing)
-        tap.autoSyncActive = true
-        assertTrue(tap.observing)
+
+        // Local lyric sync is a separate PCM consumer: it keeps the tap
+        // hearing without forcing the Poster visual to observe, and
+        // closing Poster must not stop lyric calibration.
+        val previousVisual = PcmTapBus.visualEnabled
+        val previousLyrics = PcmTapBus.lyricsSyncEnabled
+        try {
+            PcmTapBus.visualEnabled = false
+            PcmTapBus.lyricsSyncEnabled = true
+            assertTrue(PcmTapBus.enabled)
+            assertFalse(tap.observing)
+            tap.release()
+            assertTrue(PcmTapBus.enabled)
+            PcmTapBus.lyricsSyncEnabled = false
+            assertFalse(PcmTapBus.enabled)
+        } finally {
+            PcmTapBus.visualEnabled = previousVisual
+            PcmTapBus.lyricsSyncEnabled = previousLyrics
+        }
     }
 
     @Test
