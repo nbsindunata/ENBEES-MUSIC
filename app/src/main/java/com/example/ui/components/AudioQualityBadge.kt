@@ -109,12 +109,24 @@ fun resolveLossyShortLabel(
     val m = mimeType?.lowercase().orEmpty()
     val ext = containerExtension?.lowercase().orEmpty()
     val fb = fallbackFormatLabel.lowercase()
+    // The decoded MIME type is authoritative: a predicted fallback
+    // label or a container extension must never outvote it (that
+    // mix printed AAC over an Opus decoder). Extension and label
+    // only speak when the MIME type names no codec.
     return when {
-        m.contains("opus") || ext == "opus" || fb.contains("opus") -> "OPUS"
-        m.contains("mp4a") || m.contains("aac") || ext == "m4a" || ext == "aac" || fb.contains("aac") || fb.contains("m4a") -> "AAC"
-        m.contains("vorbis") || ext == "ogg" || fb.contains("ogg") || fb.contains("vorbis") -> "OGG"
-        m.contains("mpeg") || ext == "mp3" || fb.contains("mp3") -> "MP3"
-        m.contains("webm") || ext == "webm" || fb.contains("webm") -> "OPUS"
+        m.contains("opus") -> "OPUS"
+        m.contains("mp4a") || m.contains("aac") -> "AAC"
+        m.contains("vorbis") -> "OGG"
+        m.contains("mpeg") || m.contains("mp3") -> "MP3"
+        m.contains("webm") -> "OPUS"
+        ext == "opus" || ext == "webm" -> "OPUS"
+        ext == "m4a" || ext == "aac" -> "AAC"
+        ext == "ogg" -> "OGG"
+        ext == "mp3" -> "MP3"
+        fb.contains("opus") || fb.contains("webm") -> "OPUS"
+        fb.contains("aac") || fb.contains("m4a") -> "AAC"
+        fb.contains("ogg") || fb.contains("vorbis") -> "OGG"
+        fb.contains("mp3") -> "MP3"
         else -> "HQ"
     }
 }
@@ -220,13 +232,16 @@ fun classifyTrackAudioQuality(
         .substringAfterLast('.', missingDelimiterValue = "")
         .lowercase()
         .takeIf { it.isNotBlank() && it.length <= 8 }
+    // A decoded-format snapshot from the previous song must never
+    // badge this one; without a matching identity it is ignored.
+    val snapshot = activeFormat.takeIf { it.matchesTrack(track.stableId, track.uriString) }
     return classifyAudioQuality(
-        mimeType = activeFormat.sampleMimeType?.takeIf { it.isNotBlank() }
+        mimeType = snapshot?.sampleMimeType?.takeIf { it.isNotBlank() }
             ?: track.mimeType.takeIf { it.isNotBlank() },
-        sampleRateHz = activeFormat.sampleRateHz,
-        pcmEncoding = activeFormat.pcmEncoding,
-        containerExtension = activeFormat.containerExtension ?: trackExt,
-        bitrateBps = activeFormat.bitrateBps,
+        sampleRateHz = snapshot?.sampleRateHz ?: -1,
+        pcmEncoding = snapshot?.pcmEncoding ?: -1,
+        containerExtension = snapshot?.containerExtension ?: trackExt,
+        bitrateBps = snapshot?.bitrateBps ?: -1,
         fallbackIsLossless = track.isLossless,
         fallbackFormatLabel = track.formatLabel,
         fallbackBitDepth = track.bitDepth,

@@ -545,12 +545,57 @@ class OnlineStreamRepository(
         return true
     }
 
+    /**
+     * Codec named by a stream URL itself (YouTube mime and itag
+     * parameters, or a file extension). Null when the URL does not
+     * say, so callers keep their existing label instead of guessing.
+     */
+    private fun inferFormatFromStreamUrl(url: String): Pair<String, String>? {
+        val lower = url.lowercase()
+        val isM4a = lower.contains("mime=audio%2fmp4") ||
+            lower.contains("mime=audio/mp4") ||
+            lower.contains("itag=140") ||
+            lower.contains("itag=139") ||
+            lower.contains(".m4a")
+        val isOpus = lower.contains("mime=audio%2fwebm") ||
+            lower.contains("mime=audio/webm") ||
+            lower.contains("itag=251") ||
+            lower.contains("itag=250") ||
+            lower.contains("itag=249") ||
+            lower.contains(".opus") ||
+            lower.contains(".webm")
+        return when {
+            isM4a -> "AAC" to "audio/mp4"
+            isOpus -> "OPUS" to "audio/webm"
+            lower.contains(".mp3") -> "MP3" to "audio/mpeg"
+            lower.contains(".flac") -> "FLAC" to "audio/flac"
+            else -> null
+        }
+    }
+
     private fun trackWithCachedUrl(track: TrackEntity, cachedUrl: String): TrackEntity {
         val cachedIsHls = AudioPlayerManager.isHlsMediaSource(cachedUrl, track.mimeType)
+        // The cache stores only the URL, while the incoming track
+        // carries the label predicted for a fresh resolve. When the
+        // cached URL is a different codec (an AAC fallback cached
+        // under a track now labelled OPUS), keeping the incoming
+        // label mislabels what will actually play, so the URL's own
+        // codec wins whenever it names one.
+        val inferred = inferFormatFromStreamUrl(cachedUrl)
         return track.copy(
             uriString = cachedUrl,
             canonicalUri = track.stableId,
-            mimeType = if (cachedIsHls) "application/x-mpegURL" else track.mimeType
+            formatLabel = inferred?.first ?: track.formatLabel,
+            mimeType = when {
+                cachedIsHls -> "application/x-mpegURL"
+                inferred != null -> inferred.second
+                else -> track.mimeType
+            },
+            sampleRateHz = when (inferred?.first) {
+                "OPUS" -> 48000
+                "AAC" -> if (track.formatLabel.equals("OPUS", ignoreCase = true)) 44100 else track.sampleRateHz
+                else -> track.sampleRateHz
+            }
         )
     }
 
@@ -1947,31 +1992,11 @@ class OnlineStreamRepository(
             .filter { it.startsWith("http", ignoreCase = true) && !AudioPlayerManager.isHlsMediaSource(it) }
 
         val backupTracks = backupUrls.map { bUrl ->
-            val lower = bUrl.lowercase()
-            val isM4a = lower.contains("mime=audio%2fmp4") ||
-                lower.contains("mime=audio/mp4") ||
-                lower.contains("itag=140") ||
-                lower.contains("itag=139") ||
-                lower.contains(".m4a")
-            val isOpus = lower.contains("mime=audio%2fwebm") ||
-                lower.contains("mime=audio/webm") ||
-                lower.contains("itag=251") ||
-                lower.contains("itag=250") ||
-                lower.contains("itag=249") ||
-                lower.contains(".opus") ||
-                lower.contains(".webm")
+            val inferred = inferFormatFromStreamUrl(bUrl)
             primary.copy(
                 uriString = bUrl,
-                formatLabel = when {
-                    isM4a -> "AAC"
-                    isOpus -> "OPUS"
-                    else -> primary.formatLabel
-                },
-                mimeType = when {
-                    isM4a -> "audio/mp4"
-                    isOpus -> "audio/webm"
-                    else -> primary.mimeType
-                }
+                formatLabel = inferred?.first ?: primary.formatLabel,
+                mimeType = inferred?.second ?: primary.mimeType
             )
         }
 

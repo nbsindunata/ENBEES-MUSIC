@@ -1,6 +1,7 @@
 package com.example.ui
 
 import com.example.data.local.TrackEntity
+import com.example.player.usb.ActiveTrackAudioFormat
 import com.example.repository.MetadataParser
 import java.util.Locale
 
@@ -72,4 +73,31 @@ fun TrackEntity.albumArtModel(): Any? {
     return if (albumId > 0L) {
         "content://media/external/audio/albumart/$albumId"
     } else null
+}
+
+/**
+ * Display copy of this track corrected to the codec ExoPlayer is
+ * actually decoding. The stored track carries the format predicted
+ * at resolve time, which goes stale on a backup-stream switch, a
+ * cached URL, or a fallback source (seen on device: opus decoder
+ * and OPUS badge over an AAC 128 kbps spec line). Only a snapshot
+ * decoded from this track may correct it; identity fields and the
+ * stored track stay untouched.
+ */
+fun TrackEntity.withActualDecodedFormat(snapshot: ActiveTrackAudioFormat): TrackEntity {
+    val actual = snapshot.takeIf { it.matchesTrack(stableId, uriString) } ?: return this
+    val actualLabel = actual.actualFormatLabel() ?: return this
+    val actualLossless = actualLabel in setOf("FLAC", "ALAC", "WAV", "AIFF", "DSD")
+    return copy(
+        formatLabel = actualLabel,
+        mimeType = actual.sampleMimeType?.takeIf { it.isNotBlank() } ?: mimeType,
+        isLossless = actualLossless,
+        // A lossy codec has no bit depth; keeping a predicted
+        // 24-bit would print a lossless-style spec line.
+        bitDepth = if (actualLossless) bitDepth else 0,
+        sampleRateHz = actual.sampleRateHz.takeIf { it > 0 } ?: sampleRateHz,
+        bitrateKbps = actual.bitrateBps.takeIf { it > 0 }?.div(1_000)?.takeIf { it > 0 }
+            ?: bitrateKbps,
+        channels = actual.channelCount.takeIf { it > 0 } ?: channels
+    )
 }

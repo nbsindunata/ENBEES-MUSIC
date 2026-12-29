@@ -173,6 +173,11 @@ fun AudioPipelineInspectorSheet(
 
     val (fidelityScore, fidelityLabel) = remember(
         track.uriString,
+        track.formatLabel,
+        track.bitrateKbps,
+        track.isLossless,
+        track.sampleRateHz,
+        track.bitDepth,
         equalizerState.bitPerfectMode,
         equalizerState.carAudioBoostEnabled,
         audioOutputState.category,
@@ -185,13 +190,25 @@ fun AudioPipelineInspectorSheet(
         animationSpec = tween(750),
         label = "fidelity_gauge"
     )
-    val decoderName = remember(track.formatLabel, activeTrackAudioFormat.decoderName) {
-        activeTrackAudioFormat.decoderName?.takeIf { it.isNotBlank() }
-            ?: AudioOutputHelper.resolveDecoderName(track.formatLabel)
+    // Only a snapshot decoded from this track may describe it; a
+    // stale one from the previous song would print its codec,
+    // decoder and sample rate over this song. The Format row
+    // follows the decoded MIME type (decoder c2.android.opus
+    // means OPUS, never the predicted AAC label).
+    val formatSnapshot = activeTrackAudioFormat
+        .takeIf { it.matchesTrack(track.stableId, track.uriString) }
+    val actualFormatLabel = formatSnapshot?.actualFormatLabel()
+        ?: track.formatLabel.ifBlank { "AUDIO" }
+    val decoderName = remember(track.formatLabel, formatSnapshot?.decoderName, actualFormatLabel) {
+        formatSnapshot?.decoderName?.takeIf { it.isNotBlank() }
+            ?: AudioOutputHelper.resolveDecoderName(actualFormatLabel)
     }
     val selectedDriver = AudioDriverOption.fromKey(selectedDriverKey)
-    val effectiveSampleRateHz = activeTrackAudioFormat.sampleRateHz.takeIf { it > 0 }
+    val effectiveSampleRateHz = formatSnapshot?.sampleRateHz?.takeIf { it > 0 }
         ?: track.sampleRateHz.coerceAtLeast(44_100)
+    val effectiveBitrateKbps = formatSnapshot?.bitrateBps
+        ?.takeIf { it > 0 }?.div(1_000)?.takeIf { it > 0 }
+        ?: track.bitrateKbps
     val effectiveBitDepth = usbBitPerfectState.lockedBitDepth.takeIf { it > 0 }
         ?: if (track.bitDepth > 0) track.bitDepth else 16
     val pcmDataRateKbps = (effectiveSampleRateHz.toLong() * effectiveBitDepth * 2L) / 1000L
@@ -382,10 +399,10 @@ fun AudioPipelineInspectorSheet(
                     showBottomLine = true,
                     lines = listOf(
                         "Source" to if (track.isOnlineStream) "Online Stream" else "Local Storage",
-                        "Format" to track.formatLabel.ifBlank { "AUDIO" },
+                        "Format" to actualFormatLabel,
                         "Bit Depth" to "$effectiveBitDepth-bit",
                         "Sample Rate" to sampleRateDisplay,
-                        "Bitrate" to if (track.bitrateKbps > 0) "${track.bitrateKbps} kbps" else "VBR",
+                        "Bitrate" to if (effectiveBitrateKbps > 0) "$effectiveBitrateKbps kbps" else "VBR",
                         "PCM Data Rate" to "$pcmDataRateKbps kbps",
                         "Channels" to "Stereo"
                     )

@@ -2,11 +2,13 @@ package com.example
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import com.example.player.usb.ActiveTrackAudioFormat
 import com.example.player.usb.UsbBitPerfectStatus
 import com.example.player.usb.UsbDescriptorParser
 import com.example.player.usb.formatUsbBitPerfectStatusLabel
 import com.example.ui.components.AudioQualityTier
 import com.example.ui.components.classifyAudioQuality
+import com.example.ui.components.resolveLossyShortLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -86,6 +88,54 @@ class UsbBitPerfectAndBadgeTest {
         )
         assertEquals(AudioQualityTier.STANDARD, unknown.tier)
         assertFalse(unknown.formatLabel.isBlank())
+    }
+
+    @Test
+    fun activeTrackAudioFormat_actualLabelFollowsDecodedMimeAndTrackIdentity() {
+        // Backup switch landed on AAC while the track label still
+        // says OPUS: the decoded MIME type is the truth.
+        val aacBackup = ActiveTrackAudioFormat(
+            mediaId = "enbees://youtube/abc",
+            sampleMimeType = "audio/mp4a-latm",
+            sampleRateHz = 44_100
+        )
+        assertEquals("AAC", aacBackup.actualFormatLabel())
+        assertTrue(aacBackup.matchesTrack("enbees://youtube/abc", "https://example.invalid/stream"))
+        // A snapshot from another song must never label this one.
+        assertFalse(aacBackup.matchesTrack("enbees://youtube/xyz", "https://example.invalid/stream"))
+
+        val opus = ActiveTrackAudioFormat(mediaId = "enbees://youtube/abc", sampleMimeType = "audio/opus")
+        assertEquals("OPUS", opus.actualFormatLabel())
+
+        // Raw PCM (WAV/AIFF container) names no codec: keep track label.
+        val raw = ActiveTrackAudioFormat(mediaId = "file:///song.wav", sampleMimeType = "audio/raw")
+        assertEquals(null, raw.actualFormatLabel())
+        // No identity recorded: never trusted for display.
+        assertFalse(ActiveTrackAudioFormat(sampleMimeType = "audio/opus")
+            .matchesTrack("enbees://youtube/abc", "https://example.invalid/stream"))
+
+        // Device case (Physical, Dua Lipa): opus decoder and OPUS
+        // badge, predicted label AAC. Container MIME types with a
+        // codecs parameter must still resolve to the decoded codec.
+        assertEquals("OPUS", ActiveTrackAudioFormat(
+            mediaId = "enbees://youtube/abc",
+            sampleMimeType = "audio/webm; codecs=\"opus\"",
+            decoderName = "c2.android.opus.decoder"
+        ).actualFormatLabel())
+        assertEquals("AAC", ActiveTrackAudioFormat(
+            mediaId = "enbees://youtube/abc",
+            sampleMimeType = "audio/mp4; codecs=\"mp4a.40.2\""
+        ).actualFormatLabel())
+        // Generic MIME type: the decoder name is the fallback truth.
+        assertEquals("OPUS", ActiveTrackAudioFormat(
+            mediaId = "enbees://youtube/abc",
+            sampleMimeType = null,
+            decoderName = "c2.android.opus.decoder"
+        ).actualFormatLabel())
+        // The badge resolver must not let a predicted AAC label or
+        // an m4a extension outvote a decoded Opus MIME type.
+        assertEquals("OPUS", resolveLossyShortLabel("audio/opus", "m4a", "AAC"))
+        assertEquals("AAC", resolveLossyShortLabel("audio/mp4a-latm", "webm", "OPUS"))
     }
 
     @Test

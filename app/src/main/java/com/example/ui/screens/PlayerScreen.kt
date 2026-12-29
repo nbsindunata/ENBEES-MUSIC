@@ -88,6 +88,7 @@ import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.CustomWallpaperSlot
 import com.example.ui.theme.rememberCustomWallpaperBitmap
 import com.example.ui.technicalSummary
+import com.example.ui.withActualDecodedFormat
 import com.example.viewmodel.EqUiState
 import com.example.viewmodel.LyricsUiStatus
 import com.example.viewmodel.PlaybackRepeatMode
@@ -177,12 +178,27 @@ fun PlayerScreen(
     }
 
     val track = playbackState.currentTrack ?: return
+    // The track entity carries the format predicted at resolve time.
+    // That prediction goes stale whenever playback lands on another
+    // codec: a backup-stream switch, a cached URL from an earlier
+    // resolve, or a fallback source. Seen on device: Physical by
+    // Dua Lipa decoded by c2.android.opus.decoder with an OPUS
+    // badge, while the spec line and pipeline still said AAC
+    // 128 kbps 44.1 kHz from the predicted label. The decoded
+    // MIME type is the one truth: when the snapshot belongs to
+    // this track, its codec, MIME type, lossless flag, sample
+    // rate and bitrate win for every display surface (spec line,
+    // badge, all layouts, pipeline sheet); identity fields and
+    // the stored track stay untouched.
+    val displayTrack = remember(track, activeTrackAudioFormat) {
+        track.withActualDecodedFormat(activeTrackAudioFormat)
+    }
     val isOnlineTrack = track.isOnlineStream
     val strings = LocalAppStrings.current
     val palette = rememberPlayerAtmospherePalette(track)
     val selectedLayout = remember(playerLayoutStyle) { PlayerLayoutStyle.fromKey(playerLayoutStyle) }
-    val qualityBadgeInfo = remember(track.uriString, track.formatLabel, track.bitDepth, track.sampleRateHz, track.isLossless, activeTrackAudioFormat) {
-        com.example.ui.components.classifyTrackAudioQuality(track, activeTrackAudioFormat)
+    val qualityBadgeInfo = remember(displayTrack.uriString, displayTrack.formatLabel, displayTrack.bitDepth, displayTrack.sampleRateHz, displayTrack.isLossless, activeTrackAudioFormat) {
+        com.example.ui.components.classifyTrackAudioQuality(displayTrack, activeTrackAudioFormat)
     }
 
     var showLyricsMode by remember { mutableStateOf(false) }
@@ -302,8 +318,8 @@ fun PlayerScreen(
         val baseLines = LrcParser.parseSyncedLrc(activeLyrics?.syncedLyrics.orEmpty())
         LocalLyricsSyncEngine.transformLines(baseLines, calibrationForTrack)
     }
-    val audioSpecLine = remember(track.uriString, track.formatLabel, track.sampleRateHz, track.bitrateKbps, track.bitDepth, track.isLossless) {
-        "${track.technicalSummary()} • Stereo"
+    val audioSpecLine = remember(displayTrack.uriString, displayTrack.formatLabel, displayTrack.sampleRateHz, displayTrack.bitrateKbps, displayTrack.bitDepth, displayTrack.isLossless) {
+        "${displayTrack.technicalSummary()} • Stereo"
     }
     val contextSubtitle = remember(track.album, isOnlineTrack) {
         val cleanAlbum = track.album.trim()
@@ -382,7 +398,7 @@ fun PlayerScreen(
         ) {
             val darkAtmosphere = palette.bottomBg.luminance() < 0.45f
             AlbumArtImage(
-                track = track,
+                track = displayTrack,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -423,7 +439,7 @@ fun PlayerScreen(
         ) { (lyricsActive, activeLayout) ->
             if (lyricsActive) {
                 LyricsPlayerLayout(
-                    track = track,
+                    track = displayTrack,
                     playbackState = playbackState,
                     lyrics = activeLyrics,
                     parsedSynced = parsedSynced,
@@ -479,7 +495,7 @@ fun PlayerScreen(
                 val openPipelineHandler: () -> Unit = { showAudioPipelineSheet = true }
                 when (activeLayout) {
                     PlayerLayoutStyle.ENBEES_SIGNATURE -> EnbeesSignaturePlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -507,7 +523,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.TURNTABLE -> TurntablePlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -535,7 +551,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.CASSETTE -> CassetteTapePlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -562,7 +578,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.VINTAGE_RADIO -> VintageRadioPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -589,7 +605,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.MINIDISC -> MiniDiscPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -616,7 +632,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.SPEAKER_CONE -> SpeakerConePlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -644,7 +660,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.REEL_TO_REEL -> ReelToReelPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -671,7 +687,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.GUNUNGAN -> GununganPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -698,7 +714,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.OSCILLOSCOPE -> OscilloscopePlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -725,7 +741,7 @@ fun PlayerScreen(
                         onOpenQueue = { showQueueSheet = true }
                     )
                     PlayerLayoutStyle.RODA_KLASIK -> RodaKlasikPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         parsedSynced = parsedSynced,
@@ -755,7 +771,7 @@ fun PlayerScreen(
                         onOpenAod = onOpenAod
                     )
                     PlayerLayoutStyle.FULL_POSTER -> FullPosterPlayerLayout(
-                        track = track,
+                        track = displayTrack,
                         playbackState = playbackState,
                         isOnlineTrack = isOnlineTrack,
                         lyrics = activeLyrics,
@@ -817,7 +833,7 @@ fun PlayerScreen(
 
     if (showLyricsToolsSheet) {
         LyricsToolsBottomSheet(
-            track = track,
+            track = displayTrack,
             lyrics = activeLyrics,
             hasSyncedLyrics = parsedSynced.isNotEmpty(),
             localLyricsCalibration = calibrationForTrack,
@@ -832,7 +848,7 @@ fun PlayerScreen(
 
     if (showOutputOptionsSheet) {
         AudioOutputAndOptionsSheet(
-            track = track,
+            track = displayTrack,
             playbackState = playbackState,
             equalizerState = equalizerState,
             audioOutputState = audioOutputState,
@@ -862,7 +878,7 @@ fun PlayerScreen(
 
     if (showAudioPipelineSheet) {
         AudioPipelineInspectorSheet(
-            track = track,
+            track = displayTrack,
             equalizerState = equalizerState,
             audioOutputState = audioOutputState,
             selectedDriverKey = audioOutputDriver,
@@ -898,7 +914,7 @@ fun PlayerScreen(
 
     if (lyricsStatus is LyricsUiStatus.Candidates) {
         LyricsCandidatesDialog(
-            track = track,
+            track = displayTrack,
             results = lyricsStatus.results,
             onApply = onApplyLyricCandidate,
             onDismiss = onDismissLyricsStatus
@@ -907,7 +923,7 @@ fun PlayerScreen(
 
     if (showOnlineSearchDialog) {
         OnlineLyricsSearchDialog(
-            track = track,
+            track = displayTrack,
             onSuggestQuery = onSuggestLyricsQuery,
             onSearch = onSearchOnlineLyrics,
             onDismiss = { showOnlineSearchDialog = false }

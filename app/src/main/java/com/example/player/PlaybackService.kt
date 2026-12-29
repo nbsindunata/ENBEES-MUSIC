@@ -367,6 +367,7 @@ class PlaybackService : MediaSessionService() {
                 ?.takeIf { it.isNotBlank() && it.length <= 8 }
             val cachedDecoder = mime?.let { AudioOutputHelper.peekCachedDecoderName(it) }
             val formatSnapshot = ActiveTrackAudioFormat(
+                mediaId = p.currentMediaItem?.mediaId,
                 sampleMimeType = mime,
                 sampleRateHz = fmt?.sampleRate ?: -1,
                 channelCount = fmt?.channelCount ?: -1,
@@ -380,7 +381,9 @@ class PlaybackService : MediaSessionService() {
                 serviceScope.launch(Dispatchers.Default) {
                     val resolved = AudioOutputHelper.resolveDecoderName(mime)
                     val current = AudioEngineBridge.activeTrackAudioFormat.value
-                    if (current.sampleMimeType == mime && current.decoderName == null) {
+                    if (current.mediaId == formatSnapshot.mediaId &&
+                        current.sampleMimeType == mime && current.decoderName == null
+                    ) {
                         AudioEngineBridge.updateSourceTrackFormat(current.copy(decoderName = resolved))
                     }
                 }

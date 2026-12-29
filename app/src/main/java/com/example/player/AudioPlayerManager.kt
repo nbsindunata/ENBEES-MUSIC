@@ -597,15 +597,6 @@ class AudioPlayerManager(
                     syncFromConnectedController(mediaController)
                 }
             }
-            .onFailure { error ->
-                Log.w("AudioPlayerManager", "MediaController connection failed", error)
-                // Forget the failed attempt so the next connect() retries.
-                if (controllerFuture === future) {
-                    MediaController.releaseFuture(future)
-                    controllerFuture = null
-                    controller = null
-                }
-            }
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -794,7 +785,6 @@ class AudioPlayerManager(
             val c = controller
             if (c == null) {
                 pendingPlayRequest = PendingPlayRequest(finalTracks, safeIndex, smartRecommendedIds, shuffleMode, safeStartPos)
-                connect()
                 return
             }
             pendingPlayRequest = null
@@ -2407,8 +2397,13 @@ class AudioPlayerManager(
                 if (!nextBackupUrl.isNullOrBlank()) {
                     val currentIndex = player.currentMediaItemIndex
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    // Keep the original mediaId (the track stableId):
+                    // replacing it with the failed stream URL broke
+                    // track identity for recovery and for matching the
+                    // decoded-format snapshot to this song, which is
+                    // how a backup codec (AAC) kept wearing the
+                    // primary codec label (OPUS) on the player.
                     val newMediaItem = currentMediaItem?.buildUpon()
-                        ?.setMediaId(currentUri)
                         ?.setUri(Uri.parse(nextBackupUrl))
                         ?.apply {
                             if (isHlsMediaSource(nextBackupUrl, null)) setMimeType(MimeTypes.APPLICATION_M3U8)

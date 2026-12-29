@@ -533,7 +533,7 @@ fun EnbeesApp(
                                 val currentTrack = playbackState.currentTrack
                                 if (currentTrack != null) {
                                     MiniPlayerBar(
-                                        track = currentTrack,
+                                        track = currentTrack.withActualDecodedFormat(activeTrackAudioFormat),
                                         isPlaying = playbackState.isPlaying,
                                         positionMs = playbackState.positionMs,
                                         durationMs = playbackState.durationMs,
@@ -860,7 +860,7 @@ fun EnbeesApp(
 
                             if (useNavigationRail && playbackState.currentTrack != null && !showNowPlaying) {
                                 MiniPlayerBar(
-                                    track = playbackState.currentTrack!!,
+                                    track = playbackState.currentTrack!!.withActualDecodedFormat(activeTrackAudioFormat),
                                     isPlaying = playbackState.isPlaying,
                                     positionMs = playbackState.positionMs,
                                     durationMs = playbackState.durationMs,
