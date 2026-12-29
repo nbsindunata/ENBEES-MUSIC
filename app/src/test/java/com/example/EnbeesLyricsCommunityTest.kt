@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.lyrics.EnbeesLyricsCommunity
+import com.example.data.lyrics.LrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -85,7 +86,7 @@ class EnbeesLyricsCommunityTest {
     }
 
     @Test
-    fun submissionIssueUrl_tooLongFallsBackToShare() {
+    fun submissionIssueUrl_stillTooLongAfterCompaction_returnsNullForClipboardFallback() {
         val longLyrics = (1..400).joinToString("\n") { "[00:0${it % 10}.00] Baris lirik nomor $it yang cukup panjang" }
         assertNull(
             EnbeesLyricsCommunity.submissionIssueUrl(
@@ -100,5 +101,59 @@ class EnbeesLyricsCommunityTest {
             "lyrics/dua-lipa/physical-194s.lrc",
             EnbeesLyricsCommunity.suggestedFilePath("Physical", "Dua Lipa", 194.0)
         )
+    }
+
+    @Test
+    fun shiftAllTimestamps_movesEveryLineAndWordOnce() {
+        val raw = "[00:14.40]<00:14.40>You <00:14.71>stepped\n" +
+            "[00:20.79]<00:20.79>Yes, <00:21.00>you"
+        val shifted = LrcParser.shiftAllTimestamps(raw, 1500L)
+        assertTrue(shifted.contains("[00:15.90]<00:15.90>You <00:16.21>stepped"))
+        assertTrue(shifted.contains("[00:22.29]<00:22.29>Yes, <00:22.50>you"))
+        val earlier = LrcParser.shiftAllTimestamps(raw, -20_000L)
+        assertTrue(earlier.startsWith("[00:00.00]"))
+    }
+
+    @Test
+    fun shiftAllTimestamps_fullSixtySecondsBothWays() {
+        // Some lyrics start up to a minute off: the whole +/-60 second
+        // range must move every line and word timestamp together.
+        val raw = "[00:14.40]<00:14.40>You <00:14.71>stepped\n" +
+            "[01:20.79]<01:20.79>Yes, <01:21.00>you"
+        val later = LrcParser.shiftAllTimestamps(raw, 60_000L)
+        assertTrue(later.contains("[01:14.40]<01:14.40>You <01:14.71>stepped"))
+        assertTrue(later.contains("[02:20.79]<02:20.79>Yes, <02:21.00>you"))
+        val earlier = LrcParser.shiftAllTimestamps(later, -60_000L)
+        assertEquals(raw, earlier)
+    }
+
+    @Test
+    fun compactLineLyrics_enhancedWordTagsFitIssueUrl() {
+        // Screenshot case: word-level ELRC pushed the URL past the
+        // limit into a share sheet. Line-level compaction must fit.
+        val enhanced = (1..60).joinToString("\n") { i ->
+            val sec = i * 3
+            "[%02d:%02d.00]".format(sec / 60, sec % 60) +
+                (1..8).joinToString("") { w ->
+                    "<%02d:%02d.%02d>kata$w ".format(sec / 60, sec % 60, w * 10)
+                }
+        }
+        val compact = EnbeesLyricsCommunity.compactLineLyrics(enhanced)
+        assertFalse(compact.contains("<"))
+        assertTrue(compact.lines().size == 60)
+        assertNotNull(
+            EnbeesLyricsCommunity.submissionIssueUrl(
+                "I Just Might", "Bruno Mars", "", 213.0, enhanced
+            )
+        )
+    }
+
+    @Test
+    fun fallbackIssueUrl_shortAndNoCredential() {
+        val url = EnbeesLyricsCommunity.fallbackIssueUrl("Physical", "Dua Lipa")
+        assertTrue(url.startsWith("https://github.com/nbsindunata/enbees-lyrics/issues/new"))
+        assertTrue(url.length < 1000)
+        assertFalse(url.contains("ghp_"))
+        assertFalse(url.contains("github_pat"))
     }
 }

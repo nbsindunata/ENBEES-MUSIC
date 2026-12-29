@@ -19,8 +19,11 @@ import kotlin.math.abs
  *   so an attacker can too.
  * - The Upload button therefore submits a revision for moderation: it
  *   opens a prefilled GitHub issue in the user's own browser session
- *   (their own GitHub login, or the maintainer's), or falls back to the
- *   Android share sheet when the lyrics are too long for a URL. Nothing
+ *   (their own GitHub login, or the maintainer's). Enhanced word-level
+ *   timestamps are compacted to plain line-level LRC for the
+ *   submission, because word tags made real songs too long for a URL
+ *   and forced an Android share sheet; line timing is what a revision
+ *   actually changes. Nothing
  *   becomes visible to other users until the maintainer merges the
  *   file and its index entry into the repository.
  * - A future one-tap upload must put the write token on a server the
@@ -46,8 +49,9 @@ object EnbeesLyricsCommunity {
     private const val RAW_BASE =
         "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$REPO_BRANCH/"
 
-    // GitHub issue URLs stop being reliable well before this; longer
-    // submissions go through the share sheet instead of a broken link.
+    // GitHub issue URLs stop being reliable well before this; the rare
+    // still-longer submission is copied to the clipboard and the issue
+    // page opened for pasting, never a share sheet.
     const val MAX_ISSUE_URL_LENGTH = 7_500
 
     data class IndexEntry(
@@ -152,6 +156,21 @@ object EnbeesLyricsCommunity {
     fun isUploadableRevision(rawText: String): Boolean =
         LrcParser.parseSyncedLrc(rawText).size >= 3
 
+    /**
+     * Line-level LRC for submission: drops enhanced word tags
+     * (<mm:ss.xx> per word), which tripled the size and pushed real
+     * songs past the issue-URL limit into a share sheet. The revised
+     * line timing (including a whole-song shift) is preserved exactly;
+     * [offset:] is baked in by the parser.
+     */
+    fun compactLineLyrics(rawLyrics: String): String {
+        val lines = LrcParser.parseSyncedLrc(rawLyrics)
+        if (lines.isEmpty()) return rawLyrics.trim()
+        return lines.joinToString("\n") { line ->
+            "${LrcParser.formatTimestampMs(line.timeMs)} ${line.text.trim()}"
+        }
+    }
+
     fun submissionTitle(title: String, artist: String): String =
         "[Revisi Lirik] $artist - $title"
 
@@ -184,7 +203,7 @@ object EnbeesLyricsCommunity {
             appendLine()
             appendLine("Lirik (.lrc):")
             appendLine("```lrc")
-            appendLine(rawLyrics.trim())
+            appendLine(compactLineLyrics(rawLyrics))
             appendLine("```")
         }
     }
@@ -193,8 +212,10 @@ object EnbeesLyricsCommunity {
         "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     /**
-     * Prefilled GitHub issue URL, or null when the lyrics are too long
-     * to travel inside a URL and the share sheet must be used instead.
+     * Prefilled GitHub issue URL, or null when even the compacted
+     * line-level lyrics are too long to travel inside a URL; the caller
+     * then copies the body to the clipboard and opens
+     * [fallbackIssueUrl] for pasting.
      * The URL carries only the lyrics and track metadata the user is
      * submitting; no credential of any kind.
      */
@@ -212,5 +233,21 @@ object EnbeesLyricsCommunity {
         val url = "https://github.com/$REPO_OWNER/$REPO_NAME/issues/new" +
             "?title=$encodedTitle&body=$encodedBody"
         return url.takeIf { it.length <= MAX_ISSUE_URL_LENGTH }
+    }
+
+    /**
+     * Short prefilled issue page for the rare submission whose compacted
+     * lyrics still exceed the URL limit. The full body travels via the
+     * clipboard instead; still no credential anywhere.
+     */
+    fun fallbackIssueUrl(title: String, artist: String): String {
+        val encodedTitle = URLEncoder.encode(submissionTitle(title, artist), "UTF-8")
+        val encodedBody = URLEncoder.encode(
+            "Revisi lirik terlalu panjang untuk URL, isi lengkapnya sudah " +
+                "disalin ke clipboard. Tempel (paste) di sini, lalu kirim.",
+            "UTF-8"
+        )
+        return "https://github.com/$REPO_OWNER/$REPO_NAME/issues/new" +
+            "?title=$encodedTitle&body=$encodedBody"
     }
 }

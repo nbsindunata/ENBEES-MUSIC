@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
@@ -50,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -71,15 +73,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.lyrics.EnbeesLyricsCommunity
+import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LocalLyricsCalibration
 import com.example.data.lyrics.LocalLyricsSyncPhase
@@ -872,16 +880,49 @@ fun ManualLyricsEditDialog(
     }
     var showUploadConfirm by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
+    var totalShiftMs by remember(trackUri, lyrics) { mutableStateOf(0L) }
+    // Unshifted text the current total is computed from. Recomputing
+    // from the base (instead of shifting the already-shifted text)
+    // keeps Reset exact even after a big negative shift clamped early
+    // lines at 00:00, and makes the +/-60 second cap a cap on the
+    // total, not on each tap.
+    var shiftBaseText by remember(trackUri, lyrics) { mutableStateOf<String?>(null) }
+    var shiftInput by remember(trackUri, lyrics) { mutableStateOf("") }
     val durationSec = trackDurationMs / 1000.0
 
+    fun applyShift(deltaMs: Long) {
+        val newTotalMs = (totalShiftMs + deltaMs).coerceIn(-60_000L, 60_000L)
+        if (newTotalMs == totalShiftMs) {
+            uploadError = "Geser waktu maksimal ±60 detik."
+            return
+        }
+        val base = shiftBaseText ?: text
+        shiftBaseText = base
+        text = LrcParser.shiftAllTimestamps(base, newTotalMs)
+        totalShiftMs = newTotalMs
+        uploadError = null
+    }
+
+    fun applyInputShift(sign: Long) {
+        val seconds = shiftInput.trim().replace(',', '.').toDoubleOrNull()
+        if (seconds == null || seconds <= 0.0 || seconds > 60.0) {
+            uploadError = "Isi jumlah detik antara 0,1 sampai 60, lalu tekan − Geser atau + Geser."
+            return
+        }
+        applyShift(sign * (seconds * 1000.0 + 0.5).toLong())
+    }
+
     fun submitRevision() {
-        // Save locally first so the revision is never lost, then hand
-        // the submission to the user's own browser or share sheet.
-        // The app holds no GitHub credential: a token inside the APK
-        // could be extracted by anyone and used to vandalise the
+        // Save locally first so the revision is never lost, then open
+        // the prefilled GitHub issue directly in the browser. Never a
+        // share sheet: enhanced word timestamps are compacted to
+        // line-level LRC inside the submission, so real songs fit the
+        // URL. The app holds no GitHub credential: a token inside the
+        // APK could be extracted by anyone and used to vandalise the
         // public lyrics repository, so upload is a moderated
         // submission and only appears for other users after the
-        // maintainer merges it.
+        // maintainer merges it. That is why it cannot be one-tap
+        // direct upload from inside the app.
         onSave(trackUri, text)
         val issueUrl = EnbeesLyricsCommunity.submissionIssueUrl(
             title = trackTitle,
@@ -890,18 +931,17 @@ fun ManualLyricsEditDialog(
             durationSec = durationSec,
             rawLyrics = text
         )
-        val opened = issueUrl != null && runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)))
-        }.isSuccess
-        if (!opened) {
-            val share = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(
-                    Intent.EXTRA_SUBJECT,
-                    EnbeesLyricsCommunity.submissionTitle(trackTitle, trackArtist)
-                )
-                putExtra(
-                    Intent.EXTRA_TEXT,
+        val targetUrl: String
+        if (issueUrl != null) {
+            targetUrl = issueUrl
+        } else {
+            // Rare: even compacted lyrics exceed the URL limit. Copy
+            // the full body and open the issue page for pasting.
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                as? ClipboardManager
+            clipboard?.setPrimaryClip(
+                ClipData.newPlainText(
+                    "Revisi Lirik Enbees Music",
                     EnbeesLyricsCommunity.submissionBody(
                         title = trackTitle,
                         artist = trackArtist,
@@ -910,13 +950,24 @@ fun ManualLyricsEditDialog(
                         rawLyrics = text
                     )
                 )
-            }
-            runCatching {
-                context.startActivity(Intent.createChooser(share, "Upload Revisi Lirik"))
-            }
+            )
+            Toast.makeText(
+                context,
+                "Lirik terlalu panjang, sudah disalin. Tempel di halaman GitHub.",
+                Toast.LENGTH_LONG
+            ).show()
+            targetUrl = EnbeesLyricsCommunity.fallbackIssueUrl(trackTitle, trackArtist)
         }
-        showUploadConfirm = false
-        onDismiss()
+        val opened = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+        }.isSuccess
+        if (opened) {
+            showUploadConfirm = false
+            onDismiss()
+        } else {
+            uploadError = "Browser tidak bisa dibuka. Revisi tetap tersimpan lokal."
+            showUploadConfirm = false
+        }
     }
 
     AlertDialog(
@@ -925,9 +976,11 @@ fun ManualLyricsEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Mendukung format LRC bertanda waktu ([01:23.45] Baris lirik) maupun teks biasa. " +
-                        "Upload Revisi membagikan lirik tersinkron ini ke repo lirik publik Enbees Music " +
-                        "supaya pengguna lain bisa memilihnya; tampil setelah disetujui pengelola.",
+                    text = "Cukup geser semua waktu sekali sampai vokal pertama pas " +
+                        "(maksimal ±60 detik); seluruh lirik ikut bergeser sama, " +
+                        "tidak perlu mengubah satu per satu. " +
+                        "Upload Revisi membuka pengajuan langsung di browser GitHub; tampil " +
+                        "untuk pengguna lain setelah disetujui pengelola.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -935,13 +988,116 @@ fun ManualLyricsEditDialog(
                     value = text,
                     onValueChange = {
                         text = it
+                        // Keep the shift base in step with manual edits so
+                        // the displayed total and Reset stay truthful.
+                        if (totalShiftMs != 0L) {
+                            shiftBaseText = LrcParser.shiftAllTimestamps(it, -totalShiftMs)
+                        }
                         uploadError = null
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .height(160.dp),
                     placeholder = { Text("[00:12.00] Masukkan lirik lagu...") }
                 )
+                val hasSyncedTimestamps = remember(text) {
+                    EnbeesLyricsCommunity.isUploadableRevision(text)
+                }
+                if (hasSyncedTimestamps) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Geser semua waktu lirik (maks ±60 dtk)" +
+                                if (totalShiftMs != 0L) {
+                                    " — total ${if (totalShiftMs > 0) "+" else ""}" +
+                                        String.format(Locale.US, "%.1f", totalShiftMs / 1000.0) + " dtk"
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (totalShiftMs != 0L) {
+                            TextButton(
+                                onClick = {
+                                    shiftBaseText?.let { text = it }
+                                    shiftBaseText = null
+                                    totalShiftMs = 0L
+                                    uploadError = null
+                                },
+                                modifier = Modifier.testTag("lyrics_shift_all_reset")
+                            ) { Text("Reset") }
+                        }
+                    }
+                    // Big steps first: some lyrics start up to a minute
+                    // off, so -10/-5/+5/+10 plus a typed amount reach
+                    // the whole +/-60 second range without many taps.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(-10_000L to "−10 dtk", -5_000L to "−5 dtk", 5_000L to "+5 dtk", 10_000L to "+10 dtk")
+                            .forEach { (delta, label) ->
+                                OutlinedButton(
+                                    onClick = { applyShift(delta) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("lyrics_shift_all_$delta")
+                                ) { Text(label) }
+                            }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(-1000L to "−1 dtk", -100L to "−0,1", 100L to "+0,1", 1000L to "+1 dtk")
+                            .forEach { (delta, label) ->
+                                TextButton(
+                                    onClick = { applyShift(delta) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lyrics_shift_all_$delta")
+                                ) { Text(label) }
+                            }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = shiftInput,
+                            onValueChange = {
+                                shiftInput = it
+                                uploadError = null
+                            },
+                            label = { Text("Detik") },
+                            placeholder = { Text("mis. 45") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lyrics_shift_input")
+                        )
+                        OutlinedButton(
+                            onClick = { applyInputShift(-1L) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("lyrics_shift_input_minus")
+                        ) { Text("− Geser") }
+                        Button(
+                            onClick = { applyInputShift(1L) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("lyrics_shift_input_plus")
+                        ) { Text("+ Geser", color = MaterialTheme.colorScheme.onPrimary) }
+                    }
+                }
                 uploadError?.let { error ->
                     Text(
                         text = error,
@@ -992,11 +1148,12 @@ fun ManualLyricsEditDialog(
             title = { Text("Upload Revisi Lirik?", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
-                    text = "Judul, artis, durasi, dan teks lirik ini diajukan ke repo lirik " +
-                        "publik Enbees Music di GitHub. Browser akan terbuka dan GitHub " +
-                        "mungkin meminta login dengan akunmu sendiri; aplikasi tidak " +
-                        "menyimpan token apa pun. Revisi tampil sebagai pilihan " +
-                        "\"Revisi Enbees Music\" untuk pengguna lain setelah disetujui pengelola.",
+                    text = "Browser langsung membuka halaman pengajuan GitHub yang sudah " +
+                        "terisi judul, artis, durasi, dan lirik ini; tinggal tekan " +
+                        "\"Submit new issue\". Tidak bisa upload langsung dari aplikasi " +
+                        "karena itu butuh token GitHub di dalam APK, dan token di APK bisa " +
+                        "diambil siapa saja untuk merusak repo lirik. Revisi tampil sebagai " +
+                        "pilihan \"Revisi Enbees Music\" setelah disetujui pengelola.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

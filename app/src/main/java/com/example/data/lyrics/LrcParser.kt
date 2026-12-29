@@ -121,6 +121,25 @@ object LrcParser {
         return words to (explicitEndMs ?: words.lastOrNull()?.endMs)
     }
 
+    /**
+     * Shifts EVERY timestamp (line tags and enhanced word tags) by the
+     * same amount, so the user only has to line up the first vocal once
+     * and the whole song follows. This is the manual-revision workflow:
+     * if the first line is right, later lines keep their relative
+     * timing. Timestamps clamp at zero instead of going negative.
+     */
+    fun shiftAllTimestamps(rawLrc: String, deltaMs: Long): String {
+        if (deltaMs == 0L || rawLrc.isBlank()) return rawLrc
+        fun shifted(min: String, sec: String, frac: String): Long =
+            (parseTimeParts(min, sec, frac) + deltaMs).coerceAtLeast(0L)
+        val withLines = TIMESTAMP_REGEX.replace(rawLrc) { m ->
+            formatTimestampMs(shifted(m.groupValues[1], m.groupValues[2], m.groupValues.getOrNull(3).orEmpty()))
+        }
+        return WORD_TAG_REGEX.replace(withLines) { m ->
+            formatWordTimestampMs(shifted(m.groupValues[1], m.groupValues[2], m.groupValues.getOrNull(3).orEmpty()))
+        }
+    }
+
     fun findActiveLineIndex(lines: List<LrcLine>, positionMs: Long): Int {
         // No early bias: the old +120ms activated the next line before
         // its timestamp while the sweep still used the raw position,
