@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -518,7 +519,17 @@ fun EnbeesApp(
                     },
                     bottomBar = {
                         if (!useNavigationRail && !showNowPlaying) {
-                            Column {
+                            // Scaffold only passes contentWindowInsets to the
+                            // content slot; a custom bottomBar must respect the
+                            // system navigation bar itself. Without this the
+                            // floating capsule (and the mini player above it)
+                            // is drawn under the 3-button navigation bar and
+                            // under the gesture pill, so system buttons
+                            // overlap the capsule and steal its bottom taps.
+                            // navigationBarsPadding adds exactly the system
+                            // inset on whichever edge the bar sits, on top of
+                            // the capsule's own 12.dp floating margin.
+                            Column(modifier = Modifier.navigationBarsPadding()) {
                                 val currentTrack = playbackState.currentTrack
                                 if (currentTrack != null) {
                                     MiniPlayerBar(
