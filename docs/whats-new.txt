@@ -1,5 +1,5 @@
 • Kontribusi revisi lirik tersinkron komunitas
 • Label format mengikuti decoder asli
-• Widget player layar utama, background Tema / Artwork
+• Widget layar utama 4×1, 4×2, 4×4 mengikuti tema
 • Folder pustaka bisa disembunyikan dari ikon folder
 • Perbaikan bug dan peningkatan performa

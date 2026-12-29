@@ -37,6 +37,7 @@ import com.example.player.PlaybackUiState
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.CustomWallpaperSlot
 import com.example.ui.theme.CustomWallpaperStore
+import com.example.ui.theme.WidgetThemeColors
 import com.example.ui.theme.widgetColorsFor
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,7 +48,13 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Home-screen widgets (4x2 player, 4x4 player + next-up list).
+ * Home-screen widgets: 4x1 slim strip with a big Enbees emblem outside
+ * the strip, 4x2 player card, and 4x4 strip + emblem + floating
+ * next-up list. The slim and large widgets have a transparent
+ * background; only the strip, emblem, and list box float over the
+ * wallpaper, tinted by the selected theme (or the artwork in ARTWORK
+ * mode). The emblem keeps its exact shape, recolored to the theme
+ * accent, with the current artwork in its smallest center circle.
  *
  * The widget never reads the playback engine directly. The view model
  * publishes a small snapshot (current track, next rows, theme, background
@@ -182,21 +189,33 @@ object EnbeesWidgetUpdater {
     fun updateAll(context: Context) {
         val appContext = context.applicationContext
         val manager = AppWidgetManager.getInstance(appContext)
+        val slimIds = manager.getAppWidgetIds(
+            ComponentName(appContext, EnbeesWidgetSlimProvider::class.java)
+        )
         val smallIds = manager.getAppWidgetIds(
             ComponentName(appContext, EnbeesWidgetSmallProvider::class.java)
         )
         val largeIds = manager.getAppWidgetIds(
             ComponentName(appContext, EnbeesWidgetLargeProvider::class.java)
         )
-        if (smallIds.isEmpty() && largeIds.isEmpty()) return
+        if (slimIds.isEmpty() && smallIds.isEmpty() && largeIds.isEmpty()) return
         renderExecutor.execute {
             runCatching {
                 val snapshot = WidgetSnapshot.read(appContext)
+                slimIds.forEach { id ->
+                    manager.updateAppWidget(
+                        id, buildRemoteViews(appContext, snapshot, WidgetKind.SLIM)
+                    )
+                }
                 smallIds.forEach { id ->
-                    manager.updateAppWidget(id, buildRemoteViews(appContext, snapshot, large = false))
+                    manager.updateAppWidget(
+                        id, buildRemoteViews(appContext, snapshot, WidgetKind.SMALL)
+                    )
                 }
                 largeIds.forEach { id ->
-                    manager.updateAppWidget(id, buildRemoteViews(appContext, snapshot, large = true))
+                    manager.updateAppWidget(
+                        id, buildRemoteViews(appContext, snapshot, WidgetKind.LARGE)
+                    )
                 }
             }
         }
@@ -272,7 +291,9 @@ private data class WidgetSnapshot(
     }
 }
 
-abstract class EnbeesWidgetProviderBase(private val large: Boolean) : AppWidgetProvider() {
+enum class WidgetKind { SLIM, SMALL, LARGE }
+
+abstract class EnbeesWidgetProviderBase : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         EnbeesWidgetUpdater.updateAll(context)
     }
@@ -282,8 +303,9 @@ abstract class EnbeesWidgetProviderBase(private val large: Boolean) : AppWidgetP
     }
 }
 
-class EnbeesWidgetSmallProvider : EnbeesWidgetProviderBase(large = false)
-class EnbeesWidgetLargeProvider : EnbeesWidgetProviderBase(large = true)
+class EnbeesWidgetSlimProvider : EnbeesWidgetProviderBase()
+class EnbeesWidgetSmallProvider : EnbeesWidgetProviderBase()
+class EnbeesWidgetLargeProvider : EnbeesWidgetProviderBase()
 
 class EnbeesWidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -412,7 +434,7 @@ private fun formatTime(ms: Long): String {
 private fun buildRemoteViews(
     context: Context,
     snapshot: WidgetSnapshot,
-    large: Boolean
+    kind: WidgetKind
 ): RemoteViews {
     val theme = AppThemeOption.fromKey(snapshot.themeId, snapshot.themeDark)
     val colors = widgetColorsFor(theme)
@@ -427,13 +449,18 @@ private fun buildRemoteViews(
     val accent = colors.accent
     val onAccent = colors.onAccent
 
-    val views = RemoteViews(
-        context.packageName,
-        if (large) R.layout.widget_enbees_large else R.layout.widget_enbees_small
-    )
+    if (kind != WidgetKind.SMALL) {
+        return buildStripRemoteViews(
+            context, snapshot, kind, artwork, colors, textColor, mutedColor
+        )
+    }
+    val views = RemoteViews(context.packageName, R.layout.widget_enbees_small)
     views.setImageViewBitmap(
         R.id.widget_background,
-        backgroundBitmap(context, snapshot, artwork, colors.bgTop, colors.bgMid, colors.bgBottom, large)
+        backgroundBitmap(
+            context, snapshot, artwork,
+            colors.bgTop, colors.bgMid, colors.bgBottom, large = false
+        )
     )
     views.setImageViewBitmap(
         R.id.widget_artwork,
@@ -487,7 +514,75 @@ private fun buildRemoteViews(
         actionPendingIntent(context, ACTION_PREV, 903)
     )
 
+    return views
+}
+
+/**
+ * Slim 4x1 and large 4x4: transparent background, a slim glass strip
+ * (title left, prev/next pill), the Enbees emblem big at the right as
+ * if outside the strip, square play button overlapping its lower
+ * left, and on large a floating glass list box below. Everything
+ * follows the selected theme; ARTWORK mode tints the glass with the
+ * blurred artwork instead.
+ */
+private fun buildStripRemoteViews(
+    context: Context,
+    snapshot: WidgetSnapshot,
+    kind: WidgetKind,
+    artwork: Bitmap?,
+    colors: WidgetThemeColors,
+    textColor: Int,
+    mutedColor: Int
+): RemoteViews {
+    val large = kind == WidgetKind.LARGE
+    val views = RemoteViews(
+        context.packageName,
+        if (large) R.layout.widget_enbees_large else R.layout.widget_enbees_slim
+    )
+    views.setImageViewBitmap(
+        R.id.widget_paper,
+        glassBitmap(context, snapshot, artwork, colors, 640, 112, 30f)
+    )
+    views.setImageViewBitmap(
+        R.id.widget_pill_bg,
+        solidRoundedBitmap(withAlpha(colors.bgMid, 238), 220, 96, 48f)
+    )
+    views.setImageViewBitmap(
+        R.id.widget_logo_disc,
+        emblemBitmap(context, colors.accent, artwork)
+    )
+    views.setTextViewText(R.id.widget_title, snapshot.title)
+    views.setTextViewText(R.id.widget_artist, snapshot.artist)
+    views.setTextColor(R.id.widget_title, textColor)
+    views.setTextColor(R.id.widget_artist, mutedColor)
+    views.setImageViewBitmap(
+        R.id.widget_play,
+        playSquareBitmap(snapshot.isPlaying, colors.accent, colors.onAccent)
+    )
+    views.setInt(R.id.widget_prev, "setColorFilter", textColor)
+    views.setInt(R.id.widget_next, "setColorFilter", textColor)
+
+    val open = openAppPendingIntent(context)
+    views.setOnClickPendingIntent(R.id.widget_logo_disc, open)
+    views.setOnClickPendingIntent(R.id.widget_title_block, open)
+    views.setOnClickPendingIntent(
+        R.id.widget_play,
+        actionPendingIntent(context, ACTION_PLAY_PAUSE, 901)
+    )
+    views.setOnClickPendingIntent(
+        R.id.widget_next,
+        actionPendingIntent(context, ACTION_NEXT, 902)
+    )
+    views.setOnClickPendingIntent(
+        R.id.widget_prev,
+        actionPendingIntent(context, ACTION_PREV, 903)
+    )
+
     if (large) {
+        views.setImageViewBitmap(
+            R.id.widget_list_bg,
+            glassBitmap(context, snapshot, artwork, colors, 640, 460, 36f)
+        )
         views.setTextColor(R.id.widget_queue_label, mutedColor)
         views.setTextColor(R.id.widget_queue_empty, mutedColor)
         views.setViewVisibility(
@@ -526,8 +621,8 @@ private fun buildRemoteViews(
                 views.setTextColor(artistIds[index], mutedColor)
                 views.setTextColor(durationIds[index], mutedColor)
                 val thumb = loadArtworkBitmap(context, row.toTrackEntity(), 96)
-                    ?: initialBitmap(row.title, accent, onAccent)
-                views.setImageViewBitmap(thumbIds[index], roundedBitmap(thumb, 96, 24f))
+                    ?: initialBitmap(row.title, colors.accent, colors.onAccent)
+                views.setImageViewBitmap(thumbIds[index], roundedBitmap(thumb, 96, 48f))
                 views.setOnClickPendingIntent(
                     rowId,
                     actionPendingIntent(context, ACTION_PLAY_ROW, 910 + index, row.stableId)
@@ -536,6 +631,169 @@ private fun buildRemoteViews(
         }
     }
     return views
+}
+
+private fun withAlpha(color: Int, alpha: Int): Int =
+    Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+/** Translucent glass: theme gradient, or blurred artwork / custom photo. */
+private fun glassBitmap(
+    context: Context,
+    snapshot: WidgetSnapshot,
+    artwork: Bitmap?,
+    colors: WidgetThemeColors,
+    width: Int,
+    height: Int,
+    radiusPx: Float
+): Bitmap {
+    val photo = when {
+        snapshot.bgMode == "ARTWORK" -> artwork
+        snapshot.customWallpaperVersion > 0L -> runCatching {
+            val file = CustomWallpaperStore.fileFor(context, CustomWallpaperSlot.THEME)
+            if (file.isFile) BitmapFactory.decodeFile(file.absolutePath) else null
+        }.getOrNull()
+        else -> null
+    }
+    val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val clip = Path().apply {
+        addRoundRect(
+            RectF(0f, 0f, width.toFloat(), height.toFloat()),
+            radiusPx, radiusPx, Path.Direction.CW
+        )
+    }
+    canvas.clipPath(clip)
+    if (photo != null) {
+        val tiny = Bitmap.createScaledBitmap(photo, 48, 48, true)
+        val blurred = Bitmap.createScaledBitmap(tiny, width, height, true)
+        canvas.drawBitmap(
+            blurred, 0f, 0f,
+            Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 205 }
+        )
+        val shade = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                Color.argb(80, 10, 6, 3),
+                Color.argb(150, 10, 6, 3),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shade)
+    } else {
+        val gradient = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, width * 0.3f, height.toFloat(),
+                intArrayOf(
+                    withAlpha(colors.bgTop, 198),
+                    withAlpha(colors.bgMid, 198),
+                    withAlpha(colors.bgBottom, 198)
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), gradient)
+    }
+    return out
+}
+
+private fun solidRoundedBitmap(color: Int, width: Int, height: Int, radiusPx: Float): Bitmap {
+    val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawRoundRect(
+        RectF(0f, 0f, width.toFloat(), height.toFloat()),
+        radiusPx, radiusPx,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    )
+    return out
+}
+
+private fun playSquareBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bitmap {
+    val size = 144
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    canvas.drawRoundRect(
+        RectF(2f, 2f, size - 2f, size - 2f), 34f, 34f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+    )
+    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = onAccent }
+    if (isPlaying) {
+        canvas.drawRoundRect(RectF(48f, 42f, 64f, 102f), 5f, 5f, glyph)
+        canvas.drawRoundRect(RectF(80f, 42f, 96f, 102f), 5f, 5f, glyph)
+    } else {
+        val path = Path().apply {
+            moveTo(56f, 40f)
+            lineTo(104f, 72f)
+            lineTo(56f, 104f)
+            close()
+        }
+        canvas.drawPath(path, glyph)
+    }
+    return out
+}
+
+/**
+ * The Enbees emblem with its black surround removed and enlarged,
+ * recolored to the theme accent while keeping its shading, with the
+ * current artwork inside its smallest center circle.
+ */
+private fun emblemBitmap(context: Context, accent: Int, artwork: Bitmap?): Bitmap {
+    val size = 320
+    val logo = logoBitmap(context)
+    val side = min(logo.width, logo.height)
+    val inset = (side * 0.18f).toInt()
+    val cropped = Bitmap.createBitmap(
+        logo,
+        (logo.width - side) / 2 + inset,
+        (logo.height - side) / 2 + inset,
+        side - inset * 2,
+        side - inset * 2
+    )
+    val scaled = Bitmap.createScaledBitmap(cropped, size, size, true)
+    val pixels = IntArray(size * size)
+    scaled.getPixels(pixels, 0, size, 0, 0, size, size)
+    val ar = Color.red(accent)
+    val ag = Color.green(accent)
+    val ab = Color.blue(accent)
+    for (i in pixels.indices) {
+        val px = pixels[i]
+        val lum = max(Color.red(px), max(Color.green(px), Color.blue(px)))
+        val alpha = ((lum - 18) * 3.2f).toInt().coerceIn(0, 255)
+        val shade = 0.5f + 0.5f * (lum / 255f)
+        pixels[i] = Color.argb(
+            alpha,
+            (ar * shade).toInt().coerceIn(0, 255),
+            (ag * shade).toInt().coerceIn(0, 255),
+            (ab * shade).toInt().coerceIn(0, 255)
+        )
+    }
+    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    out.setPixels(pixels, 0, size, 0, 0, size, size)
+    if (artwork != null) {
+        val canvas = Canvas(out)
+        val center = size / 2f
+        val radius = size * 0.115f
+        canvas.save()
+        val circle = Path().apply {
+            addCircle(center, center, radius, Path.Direction.CW)
+        }
+        canvas.clipPath(circle)
+        val art = centerCropSquare(artwork, (radius * 2).toInt().coerceAtLeast(8))
+        canvas.drawBitmap(
+            art, center - radius, center - radius,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        canvas.restore()
+        canvas.drawCircle(
+            center, center, radius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 5f
+                color = Color.argb(220, 20, 14, 8)
+            }
+        )
+    }
+    return out
 }
 
 private fun loadArtworkBitmap(context: Context, track: TrackEntity, sizePx: Int): Bitmap? {

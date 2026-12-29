@@ -77,6 +77,18 @@
         </provider>
 
         <receiver
+            android:name=".widget.EnbeesWidgetSlimProvider"
+            android:exported="false"
+            android:label="Enbees Music Ramping">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_enbees_slim_info" />
+        </receiver>
+
+        <receiver
             android:name=".widget.EnbeesWidgetSmallProvider"
             android:exported="false"
             android:label="Enbees Music">
