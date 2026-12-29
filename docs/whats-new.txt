@@ -1,4 +1,4 @@
-• Library baru: Track, Hi-Res, Album, Artis, Folder satu baris
-• Pilihan Local dan Beranda Online plus pencarian
-• Taste di-remake, beranda sesuai selera dan lagu ori saja
+• Lirik sinkron AI lokal, offset manual tetap
+• Tema dan player custom pakai foto sendiri
+• Beranda online lebih cepat, lagu ori saja
 • Perbaikan bug dan peningkatan performa
