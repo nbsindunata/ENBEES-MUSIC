@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 object AudioEngineBridge {
     const val EXTRA_OPEN_NOW_PLAYING = "enbees_open_now_playing"
+    const val EXTRA_WIDGET_PLAY_STABLE_ID = "enbees_widget_play_stable_id"
     const val HEADSET_AUTO_RESUME_WINDOW_MS = 30_000L
     const val IDLE_EMPTY_GRACE_MS = 30 * 60_000L
 
@@ -104,6 +105,23 @@ object AudioEngineBridge {
 
     fun setLastNowPlayingVisible(visible: Boolean) {
         _lastWasNowPlayingVisible.value = visible
+    }
+
+    // Home-screen widget asked to play a specific track (queue row or
+    // favorite/recent fallback). Counter + stableId so repeat taps on
+    // the same song still register as new requests.
+    private val widgetPlayCounter = AtomicLong(0L)
+    private val _widgetPlayRequests = MutableStateFlow<Pair<Long, String>>(0L to "")
+    val widgetPlayRequests: StateFlow<Pair<Long, String>> = _widgetPlayRequests.asStateFlow()
+
+    @Volatile
+    var widgetPlayRequestedAtMs: Long = 0L
+        private set
+
+    fun requestWidgetPlay(stableId: String) {
+        if (stableId.isBlank()) return
+        widgetPlayRequestedAtMs = System.currentTimeMillis()
+        _widgetPlayRequests.value = widgetPlayCounter.incrementAndGet() to stableId
     }
 
     fun requestSkipNextFromSession() {

@@ -1,3 +1,5 @@
 • Kontribusi revisi lirik tersinkron komunitas
 • Label format mengikuti decoder asli
+• Widget player layar utama, background Tema / Artwork
+• Folder pustaka bisa disembunyikan dari ikon folder
 • Perbaikan bug dan peningkatan performa

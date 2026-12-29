@@ -13,4 +13,6 @@
     <string name="lossless_badge">LOSSLESS</string>
     <string name="lyrics_fetch_online">Cari Lirik Online</string>
     <string name="reminder_dialog_title">Pengingat Durasi Mendengarkan</string>
+    <string name="widget_small_description">Player Enbees Music ringkas</string>
+    <string name="widget_large_description">Player Enbees Music dengan daftar antrean</string>
 </resources>

@@ -256,7 +256,9 @@ fun EnbeesApp(
             val detectedHeadphoneLabel by viewModel.detectedHeadphoneLabel.collectAsStateWithLifecycle()
             val eqPresets by viewModel.eqPresets.collectAsStateWithLifecycle()
             val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
-            val allLibraryTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+            val allLibraryTracks by viewModel.visibleLibraryTracks.collectAsStateWithLifecycle()
+            val visibleHiResTracks by viewModel.visibleHiResTracks.collectAsStateWithLifecycle()
+            val libraryFolders by viewModel.libraryFolders.collectAsStateWithLifecycle()
             val hiResTracks by viewModel.hiResTracks.collectAsStateWithLifecycle()
             val hasAudioPermission by viewModel.hasAudioPermission.collectAsStateWithLifecycle()
             val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -647,7 +649,7 @@ fun EnbeesApp(
                                     HomeScreen(
                                         tracks = filteredTracks,
                                         libraryTracks = allLibraryTracks,
-                                        hiResCount = hiResTracks.size,
+                                        hiResCount = visibleHiResTracks.size,
                                         currentTrackUri = activeTrackIdentifier,
                                         hasAudioPermission = hasAudioPermission,
                                         isLibraryLoaded = isLibraryLoaded,
@@ -734,7 +736,9 @@ fun EnbeesApp(
                                         downloadingTrackProgress = downloadingTrackProgress,
                                         downloadedTrackIds = downloadedTrackIds,
                                         onDownloadOnlineTrack = viewModel::downloadOnlineTrack,
-                                        onNotInterestedTrack = viewModel::markTrackNotInterested
+                                        onNotInterestedTrack = viewModel::markTrackNotInterested,
+                                        libraryFolders = libraryFolders,
+                                        onToggleFolderVisibility = viewModel::toggleLibraryFolderVisibility
                                     )
                                 }
 
@@ -853,7 +857,8 @@ fun EnbeesApp(
                                         onToggleAod = viewModel::setAodEnabled,
                                         onSelectAodStyle = viewModel::setAodStyle,
                                         onPreviewAod = { showAodScreen = true },
-                                        onOpenTasteEditor = { showEditTasteDialog = true }
+                                        onOpenTasteEditor = { showEditTasteDialog = true },
+                                        onSelectWidgetBackgroundMode = viewModel::setWidgetBackgroundMode
                                     )
                                 }
                             }

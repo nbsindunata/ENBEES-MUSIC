@@ -64,6 +64,7 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.CustomWallpaperSlot
 import com.example.ui.theme.CustomWallpaperStore
+import com.example.widget.EnbeesWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -410,6 +411,46 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val hiddenLibraryFolders: StateFlow<Set<String>> = preferences
+        .map { it.hiddenLibraryFolders }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    // Library lists exclude hidden folders; allTracks stays complete
+    // for the folder manager, playlists, favorites and download checks.
+    val visibleLibraryTracks: StateFlow<List<TrackEntity>> = combine(
+        allTracks,
+        hiddenLibraryFolders
+    ) { tracks, hidden -> filterVisibleLibraryTracks(tracks, hidden) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val visibleHiResTracks: StateFlow<List<TrackEntity>> = combine(
+        hiResTracks,
+        hiddenLibraryFolders
+    ) { tracks, hidden -> filterVisibleLibraryTracks(tracks, hidden) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryFolders: StateFlow<List<LibraryFolderUi>> = combine(
+        allTracks,
+        hiddenLibraryFolders
+    ) { tracks, hidden -> libraryFolderSummaries(tracks, hidden) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun toggleLibraryFolderVisibility(folderKey: String) {
+        viewModelScope.launch {
+            val current = preferences.value.hiddenLibraryFolders
+            val next = if (folderKey in current) current - folderKey else current + folderKey
+            preferencesRepository.setHiddenLibraryFolders(next)
+        }
+    }
+
+    fun setWidgetBackgroundMode(mode: String) {
+        viewModelScope.launch { preferencesRepository.setWidgetBackgroundMode(mode) }
+    }
+
     val favoriteTracks: StateFlow<List<TrackEntity>> = trackDao.observeFavoriteTracks()
         .map { list -> list.distinctBy { it.stableId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -579,8 +620,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredTracks: StateFlow<List<TrackEntity>> = combine(
-        allTracks,
-        hiResTracks,
+        visibleLibraryTracks,
+        visibleHiResTracks,
         _searchQuery,
         _selectedLibraryTab,
         preferences
@@ -714,6 +755,93 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         observeLocalLyricsSync()
         observeSmartShuffleLookahead()
         observeSmartShuffleTransitionBanners()
+        observeWidgetPublishing()
+        observeWidgetPlayRequests()
+    }
+
+    private fun observeWidgetPublishing() {
+        viewModelScope.launch(Dispatchers.Default) {
+            var lastKey = ""
+            combine(
+                audioPlayerManager.state
+                    .map { it.copy(positionMs = 0L, sessionListenedMs = 0L) }
+                    .distinctUntilChanged(),
+                preferences,
+                favoriteTracks,
+                last100PlayedTracks
+            ) { playback, prefs, favorites, recent ->
+                Triple(playback, prefs, favorites.ifEmpty { recent })
+            }.collect { (playback, prefs, fallback) ->
+                val nextIds = playback.queue
+                    .drop((playback.currentIndex + 1).coerceAtLeast(0))
+                    .take(4)
+                    .joinToString(",") { it.stableId }
+                val key = listOf(
+                    playback.currentTrack?.stableId.orEmpty(),
+                    playback.isPlaying.toString(),
+                    playback.isBuffering.toString(),
+                    nextIds,
+                    fallback.take(4).joinToString(",") { it.stableId },
+                    prefs.selectedThemeId,
+                    prefs.widgetBackgroundMode,
+                    prefs.customThemeWallpaperVersion.toString()
+                ).joinToString("|")
+                if (key == lastKey) return@collect
+                lastKey = key
+                EnbeesWidgetUpdater.publish(
+                    context = getApplication(),
+                    playback = playback.copy(
+                        positionMs = audioPlayerManager.state.value.positionMs
+                    ),
+                    preferences = prefs,
+                    fallbackTracks = fallback
+                )
+            }
+        }
+    }
+
+    private fun observeWidgetPlayRequests() {
+        viewModelScope.launch {
+            var lastHandledCounter = 0L
+            AudioEngineBridge.widgetPlayRequests.collect { (counter, stableId) ->
+                if (counter == 0L || counter == lastHandledCounter || stableId.isBlank()) {
+                    return@collect
+                }
+                // A tap from hours ago must not start music on next open.
+                if (System.currentTimeMillis() -
+                    AudioEngineBridge.widgetPlayRequestedAtMs > 30_000L
+                ) {
+                    return@collect
+                }
+                lastHandledCounter = counter
+                val queueIndex = playbackState.value.queue
+                    .indexOfFirst { it.stableId == stableId }
+                if (queueIndex >= 0) {
+                    seekToQueueIndex(queueIndex)
+                    return@collect
+                }
+                // Favorite/recent fallback row: wait briefly for the
+                // library to load on a cold start, then play in context.
+                var attempts = 0
+                while (attempts < 25) {
+                    val pools = listOf(
+                        favoriteTracks.value,
+                        last100PlayedTracks.value,
+                        allTracks.value
+                    )
+                    val pool = pools.firstOrNull { list ->
+                        list.any { it.stableId == stableId }
+                    }
+                    val track = pool?.firstOrNull { it.stableId == stableId }
+                    if (track != null && pool != null) {
+                        playTrack(track, pool)
+                        return@collect
+                    }
+                    attempts++
+                    delay(200L)
+                }
+            }
+        }
     }
 
     // Playback Transport & Equalizer Bridges

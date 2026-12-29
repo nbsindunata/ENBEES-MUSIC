@@ -46,5 +46,11 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(AudioEngineBridge.EXTRA_OPEN_NOW_PLAYING)
             AudioEngineBridge.requestOpenNowPlaying()
         }
+        val widgetPlayId = intent?.getStringExtra(AudioEngineBridge.EXTRA_WIDGET_PLAY_STABLE_ID)
+        if (!widgetPlayId.isNullOrBlank()) {
+            intent.removeExtra(AudioEngineBridge.EXTRA_WIDGET_PLAY_STABLE_ID)
+            AudioEngineBridge.requestWidgetPlay(widgetPlayId)
+            AudioEngineBridge.requestOpenNowPlaying()
+        }
     }
 }

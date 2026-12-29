@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -129,7 +131,8 @@ fun SettingsScreen(
     onPickCustomThemeWallpaper: (Uri) -> Unit = {},
     onClearCustomThemeWallpaper: () -> Unit = {},
     onPickCustomPlayerWallpaper: (Uri) -> Unit = {},
-    onClearCustomPlayerWallpaper: () -> Unit = {}
+    onClearCustomPlayerWallpaper: () -> Unit = {},
+    onSelectWidgetBackgroundMode: (String) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val material = materialForTheme(LocalAppThemeOption.current)
@@ -282,6 +285,80 @@ fun SettingsScreen(
                     onClear = onClearCustomPlayerWallpaper,
                     testTagPrefix = "custom_player_wallpaper"
                 )
+
+                // Home-screen widget background: follow the app theme or
+                // use the playing track artwork, blurred.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Widgets,
+                        contentDescription = null,
+                        tint = accents.goldAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (currentLang == AppLanguage.INDONESIAN) {
+                                "Background Widget"
+                            } else {
+                                "Widget Background"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (currentLang == AppLanguage.INDONESIAN) {
+                                "Widget player di layar utama"
+                            } else {
+                                "Player widget on the home screen"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "THEME" to if (currentLang == AppLanguage.INDONESIAN) "Tema" else "Theme",
+                            "ARTWORK" to "Artwork"
+                        ).forEach { (mode, label) ->
+                            val selected = preferences.widgetBackgroundMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(50.dp),
+                                color = if (selected) {
+                                    accents.goldAccent
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = 0.75.dp,
+                                    color = if (selected) accents.goldAccent else accents.cardBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50.dp))
+                                    .clickable { onSelectWidgetBackgroundMode(mode) }
+                                    .testTag("settings_widget_bg_$mode")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 SettingsToggleRow(
                     title = if (currentLang == AppLanguage.INDONESIAN) "Always on Display (AOD)" else "Always on Display (AOD)",

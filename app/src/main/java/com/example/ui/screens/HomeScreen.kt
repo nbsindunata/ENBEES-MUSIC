@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -79,6 +85,7 @@ import com.example.ui.theme.LocalEnbeesAccents
 import com.example.ui.theme.enbeesCardTexture
 import com.example.ui.theme.materialForTheme
 import com.example.viewmodel.LibraryFilterTab
+import com.example.viewmodel.LibraryFolderUi
 import com.example.viewmodel.LibrarySortOption
 import com.example.viewmodel.OnlinePlaylistUi
 import com.example.viewmodel.OnlineSearchFilterOption
@@ -147,7 +154,9 @@ fun HomeScreen(
     onSelectOnlineSearchFilter: (OnlineSearchFilterOption) -> Unit = {},
     onToggleOnlinePlatformFilter: (OnlineSourceBrand?) -> Unit = {},
     onResetOnlineFilters: () -> Unit = {},
-    onNotInterestedTrack: (TrackEntity) -> Unit = {}
+    onNotInterestedTrack: (TrackEntity) -> Unit = {},
+    libraryFolders: List<LibraryFolderUi> = emptyList(),
+    onToggleFolderVisibility: (String) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
     val material = materialForTheme(LocalAppThemeOption.current)
@@ -157,6 +166,7 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var activeGroupFilter by remember { mutableStateOf<Pair<LibraryFilterTab, String>?>(null) }
+    var showFolderManager by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     // Scrolling the song list folds the search field + category grid away
     // so rows get the full height; search returns as a button beside
@@ -190,6 +200,16 @@ fun HomeScreen(
                 else -> tracks
             }
         }
+    }
+
+    if (showFolderManager) {
+        LibraryFolderManagerDialog(
+            folders = libraryFolders,
+            isSyncing = isSyncing,
+            onToggleFolderVisibility = onToggleFolderVisibility,
+            onSyncLibrary = onSyncLibrary,
+            onDismiss = { showFolderManager = false }
+        )
     }
 
     Column(
@@ -261,25 +281,20 @@ fun HomeScreen(
                     }
                 }
 
+                // Plain folder icon, no pill, no label (owner direction
+                // 2026-12-29). Sync moved inside the folder panel: the
+                // library already auto-syncs on open and on new files.
                 IconButton(
-                    onClick = onSyncLibrary,
+                    onClick = { showFolderManager = true },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("sync_library_button")
+                        .testTag("folder_manager_button")
                 ) {
-                    if (isSyncing) {
-                        EnbeesLoadingIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = accents.goldAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = EnbeesIcons.SyncArrows,
-                            contentDescription = "Sinkronkan pustaka",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Icon(
+                        imageVector = EnbeesIcons.Folder,
+                        contentDescription = "Atur folder pustaka",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
@@ -1168,4 +1183,144 @@ internal fun normalizedGenreName(raw: String): String {
             }
         }
         .ifBlank { "Lainnya" }
+}
+
+
+@Composable
+private fun LibraryFolderManagerDialog(
+    folders: List<LibraryFolderUi>,
+    isSyncing: Boolean,
+    onToggleFolderVisibility: (String) -> Unit,
+    onSyncLibrary: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accents = LocalEnbeesAccents.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Folder Pustaka",
+                style = MaterialTheme.typography.titleLarge,
+                color = accents.goldSoft
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "Ketuk mata untuk tampil / sembunyi. Folder tersembunyi hilang dari pustaka, file dan playlist tidak disentuh.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (folders.isEmpty()) {
+                    Text(
+                        text = "Belum ada folder ter-scan.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 420.dp)
+                    ) {
+                        items(folders, key = { it.key }) { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (folder.hidden) 0.45f else 1f)
+                                    .padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = EnbeesIcons.Folder,
+                                    contentDescription = null,
+                                    tint = accents.goldAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("${folder.trackCount} lagu")
+                                            if (folder.hidden) append(" • disembunyikan")
+                                            if (folder.path.isNotBlank()) {
+                                                append("\n")
+                                                append(folder.path)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onToggleFolderVisibility(folder.key) },
+                                    modifier = Modifier.testTag(
+                                        "folder_visibility_${folder.key.hashCode()}"
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (folder.hidden) {
+                                            Icons.Outlined.VisibilityOff
+                                        } else {
+                                            Icons.Outlined.Visibility
+                                        },
+                                        contentDescription = if (folder.hidden) {
+                                            "Tampilkan folder ${folder.name}"
+                                        } else {
+                                            "Sembunyikan folder ${folder.name}"
+                                        },
+                                        tint = if (folder.hidden) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            accents.goldAccent
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onSyncLibrary,
+                    enabled = !isSyncing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sync_library_button")
+                ) {
+                    if (isSyncing) {
+                        EnbeesLoadingIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = accents.goldAccent
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Menyinkronkan…")
+                    } else {
+                        Icon(
+                            imageVector = EnbeesIcons.SyncArrows,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Sinkronkan ulang")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(text = "Selesai")
+            }
+        }
+    )
 }

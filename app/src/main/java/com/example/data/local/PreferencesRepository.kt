@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,13 @@ data class UserAudioPreferences(
     // version stamp of the photo in internal storage (see CustomWallpaper).
     val customThemeWallpaperVersion: Long = 0L,
     val customPlayerWallpaperVersion: Long = 0L,
+    // Library folders hidden by the user (folder keys, see
+    // libraryFolderKeyForTrack). Hidden only from library lists;
+    // files, playlists and favorites are untouched.
+    val hiddenLibraryFolders: Set<String> = emptySet(),
+    // Home-screen widget background: "THEME" follows the app theme,
+    // "ARTWORK" uses the playing track artwork, blurred.
+    val widgetBackgroundMode: String = "THEME",
     val eqEnabled: Boolean = true,
     val bitPerfectMode: Boolean = false,
     val activePresetName: String = "Warm Walnut",
@@ -101,6 +109,8 @@ class PreferencesRepository(private val context: Context) {
         val SELECTED_THEME_ID = stringPreferencesKey("selected_theme_id")
         val CUSTOM_THEME_WALLPAPER_VERSION = longPreferencesKey("custom_theme_wallpaper_version")
         val CUSTOM_PLAYER_WALLPAPER_VERSION = longPreferencesKey("custom_player_wallpaper_version")
+        val HIDDEN_LIBRARY_FOLDERS = stringSetPreferencesKey("hidden_library_folders")
+        val WIDGET_BACKGROUND_MODE = stringPreferencesKey("widget_background_mode")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val BIT_PERFECT_MODE = booleanPreferencesKey("bit_perfect_mode")
         val ACTIVE_PRESET_NAME = stringPreferencesKey("active_preset_name")
@@ -290,6 +300,8 @@ class PreferencesRepository(private val context: Context) {
                 selectedThemeId = savedTheme,
                 customThemeWallpaperVersion = prefs[Keys.CUSTOM_THEME_WALLPAPER_VERSION] ?: 0L,
                 customPlayerWallpaperVersion = prefs[Keys.CUSTOM_PLAYER_WALLPAPER_VERSION] ?: 0L,
+                hiddenLibraryFolders = prefs[Keys.HIDDEN_LIBRARY_FOLDERS] ?: emptySet(),
+                widgetBackgroundMode = prefs[Keys.WIDGET_BACKGROUND_MODE] ?: "THEME",
                 eqEnabled = prefs[Keys.EQ_ENABLED] ?: true,
                 bitPerfectMode = prefs[Keys.BIT_PERFECT_MODE] ?: false,
                 activePresetName = prefs[Keys.ACTIVE_PRESET_NAME] ?: "Warm Walnut",
@@ -388,6 +400,16 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCustomPlayerWallpaperVersion(version: Long) {
         context.enbeesDataStore.edit { it[Keys.CUSTOM_PLAYER_WALLPAPER_VERSION] = version }
+    }
+
+    suspend fun setHiddenLibraryFolders(folders: Set<String>) {
+        context.enbeesDataStore.edit { it[Keys.HIDDEN_LIBRARY_FOLDERS] = folders }
+    }
+
+    suspend fun setWidgetBackgroundMode(mode: String) {
+        context.enbeesDataStore.edit {
+            it[Keys.WIDGET_BACKGROUND_MODE] = if (mode == "ARTWORK") "ARTWORK" else "THEME"
+        }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {

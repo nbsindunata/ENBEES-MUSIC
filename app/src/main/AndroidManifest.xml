@@ -77,6 +77,41 @@
         </provider>
 
         <receiver
+            android:name=".widget.EnbeesWidgetSmallProvider"
+            android:exported="false"
+            android:label="Enbees Music">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_enbees_small_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.EnbeesWidgetLargeProvider"
+            android:exported="false"
+            android:label="Enbees Music + Antrean">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_enbees_large_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.EnbeesWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.widget.PLAY_PAUSE" />
+                <action android:name="com.example.widget.NEXT" />
+                <action android:name="com.example.widget.PREV" />
+                <action android:name="com.example.widget.PLAY_ROW" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"
             android:exported="true">
             <intent-filter>

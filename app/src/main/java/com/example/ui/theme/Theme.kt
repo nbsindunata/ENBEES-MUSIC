@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -838,6 +839,34 @@ private fun themeSpecFor(option: AppThemeOption): ThemeSpec = when (option) {
     AppThemeOption.LACQUER_GIOK -> LacquerGiokSpec
     AppThemeOption.KEDAI_KOPI -> KedaiKopiSpec
     AppThemeOption.TOKO_VINYL -> TokoVinylSpec
+}
+
+/** Plain ARGB palette for the home-screen widget (RemoteViews cannot
+ * read Compose colors, so the widget renders from these ints). */
+data class WidgetThemeColors(
+    val bgTop: Int,
+    val bgMid: Int,
+    val bgBottom: Int,
+    val accent: Int,
+    val onAccent: Int,
+    val text: Int,
+    val mutedText: Int,
+    val isDark: Boolean
+)
+
+fun widgetColorsFor(option: AppThemeOption): WidgetThemeColors {
+    val spec = themeSpecFor(option)
+    val accents = spec.accents
+    return WidgetThemeColors(
+        bgTop = accents.bgGradientTop.toArgb(),
+        bgMid = accents.bgGradientMid.toArgb(),
+        bgBottom = accents.bgGradientBottom.toArgb(),
+        accent = accents.goldAccent.toArgb(),
+        onAccent = spec.colorScheme.onPrimary.toArgb(),
+        text = spec.colorScheme.onBackground.toArgb(),
+        mutedText = spec.colorScheme.onSurfaceVariant.toArgb(),
+        isDark = option.isDark
+    )
 }
 
 fun backgroundGradientColorsFor(option: AppThemeOption): Triple<Color, Color, Color> {
