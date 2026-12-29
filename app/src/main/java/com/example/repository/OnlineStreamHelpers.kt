@@ -460,51 +460,146 @@ internal object OnlineStreamHelpers {
         } else null
     }
 
+
+    /**
+     * Everything duplicate detection needs about one track, computed
+     * once. The old dedupe re-parsed both tracks (a dozen regexes
+     * each) for every pair it compared, which is O(n^2) regex work:
+     * tapping a widget row whose fallback pool was the whole library
+     * froze the main thread long enough to ANR (2026-12-30 report).
+     */
+    private class DedupInfo(val track: TrackEntity) {
+        val parsed = MetadataParser.parse(track)
+        val normTitle: String = normalizeTitleForDuplicate(parsed.trueTitle)
+        val normArtistMeta: String = MetadataParser.normalize(parsed.trueArtist)
+        val artistDup: String = normalizeArtistForDuplicate(parsed.trueArtist)
+        val rawNormTitle: String = normalizeTitleForDuplicate(track.title)
+        val dedupeKey: String? =
+            if (normArtistMeta.isNotBlank() && normTitle.isNotBlank()) {
+                "${normArtistMeta}_$normTitle"
+            } else {
+                null
+            }
+        val identityKey: String? = run {
+            val normTitleMeta = MetadataParser.normalize(parsed.trueTitle)
+            if (normArtistMeta.isNotBlank() && normTitleMeta.isNotBlank()) {
+                "${normArtistMeta}_$normTitleMeta"
+            } else {
+                null
+            }
+        }
+        val coreTitles: Set<String> by lazy { extractCoreTrackTitles(track, parsed) }
+        val artistTokens: Set<String> by lazy { tokenizeForMatch(artistDup) }
+        val combinedTokens: Set<String> by lazy {
+            tokenizeForMatch("${parsed.trueArtist} ${parsed.trueTitle}")
+        }
+    }
+
+    private fun isSameCoreSong(a: DedupInfo, b: DedupInfo): Boolean {
+        if (a.track.stableId == b.track.stableId ||
+            a.track.uriString == b.track.uriString
+        ) {
+            return true
+        }
+        if (a.identityKey != null && a.identityKey == b.identityKey) return true
+        if (a.normTitle.isNotBlank() && b.normTitle.isNotBlank() &&
+            a.artistDup.isNotBlank() && b.artistDup.isNotBlank() &&
+            a.normTitle == b.artistDup && a.artistDup == b.normTitle
+        ) {
+            return true
+        }
+        if (a.normTitle.isNotBlank() && a.normTitle == b.normTitle &&
+            isDistinctiveSongTitle(a.normTitle)
+        ) {
+            return true
+        }
+        if (a.rawNormTitle.isNotBlank() && a.rawNormTitle == b.rawNormTitle &&
+            isDistinctiveSongTitle(a.rawNormTitle)
+        ) {
+            return true
+        }
+        val titlesA = a.coreTitles
+        val titlesB = b.coreTitles
+        val hasTitleMatch = (a.normTitle.isNotBlank() && a.normTitle == b.normTitle) ||
+            titlesA.any { it in titlesB }
+        if (!hasTitleMatch) return false
+        if (titlesA.any {
+                it in titlesB && isDistinctiveSongTitle(normalizeTitleForDuplicate(it))
+            }
+        ) {
+            return true
+        }
+        val durKnown = a.track.durationMs > 15_000L && b.track.durationMs > 15_000L
+        val durDiff = if (durKnown) {
+            abs(a.track.durationMs - b.track.durationMs)
+        } else {
+            0L
+        }
+        if (a.artistDup.isNotBlank() && b.artistDup.isNotBlank() &&
+            (a.artistDup == b.artistDup ||
+                a.artistDup.contains(b.artistDup) ||
+                b.artistDup.contains(a.artistDup))
+        ) {
+            return !durKnown || durDiff <= 65_000L
+        }
+        if (a.artistDup.isBlank() || b.artistDup.isBlank()) {
+            return !durKnown || durDiff <= 45_000L
+        }
+        if (durKnown && durDiff > 45_000L) return false
+        return tokenOverlapScore(a.artistTokens, b.combinedTokens) >= 0.5 ||
+            tokenOverlapScore(b.artistTokens, a.combinedTokens) >= 0.5
+    }
+
     fun deduplicateCrossPlatformForQueue(
         tracks: List<TrackEntity>,
         preferredTrack: TrackEntity? = null
     ): List<TrackEntity> {
-        val out = mutableListOf<TrackEntity>()
-        val outNormTitles = ArrayList<String>(tracks.size)
+        val out = mutableListOf<DedupInfo>()
+        val outNormTitles = HashSet<String>()
         val seenIds = HashSet<String>(tracks.size * 2)
         val seenIdentityKeys = HashSet<String>(tracks.size * 2)
-        val preferredNormTitle = preferredTrack?.let {
-            normalizeTitleForDuplicate(MetadataParser.parse(it).trueTitle)
-        }
-        if (preferredTrack != null) {
-            seenIds.add(preferredTrack.stableId)
-            trueIdentityKeyOrNull(preferredTrack)?.let { seenIdentityKeys.add(it) }
+        val preferred = preferredTrack?.let { DedupInfo(it) }
+        if (preferred != null) {
+            seenIds.add(preferred.track.stableId)
+            preferred.identityKey?.let { seenIdentityKeys.add(it) }
         }
         for (track in tracks) {
-            if (preferredTrack != null &&
-                (track.stableId == preferredTrack.stableId || track.uriString == preferredTrack.uriString)
+            if (preferred != null &&
+                (track.stableId == preferred.track.stableId ||
+                    track.uriString == preferred.track.uriString)
             ) {
-                if (out.none { it.stableId == track.stableId || it.uriString == track.uriString }) {
-                    out.add(track)
-                    outNormTitles.add(preferredNormTitle.orEmpty())
+                if (out.none {
+                        it.track.stableId == track.stableId ||
+                            it.track.uriString == track.uriString
+                    }
+                ) {
+                    out.add(DedupInfo(track))
+                    outNormTitles.add(preferred.normTitle)
                 }
                 continue
             }
             if (!seenIds.add(track.stableId)) continue
-            val parsed = MetadataParser.parse(track)
-            val normTitle = normalizeTitleForDuplicate(parsed.trueTitle)
-            val normArtist = MetadataParser.normalize(parsed.trueArtist)
-            val key = if (normArtist.isNotBlank() && normTitle.isNotBlank()) "${normArtist}_${normTitle}" else null
-            if (preferredTrack != null &&
-                !preferredNormTitle.isNullOrBlank() &&
-                normTitle == preferredNormTitle &&
-                isDistinctiveSongTitle(normTitle)
+            val info = DedupInfo(track)
+            if (preferred != null &&
+                preferred.normTitle.isNotBlank() &&
+                info.normTitle == preferred.normTitle &&
+                isDistinctiveSongTitle(info.normTitle)
             ) {
                 continue
             }
-            if (preferredTrack != null && isSameCoreSong(preferredTrack, track)) continue
-            if (key != null && !seenIdentityKeys.add(key)) continue
-            if (normTitle.isNotBlank() && isDistinctiveSongTitle(normTitle) && normTitle in outNormTitles) continue
-            if (out.any { isSameCoreSong(it, track) }) continue
-            out.add(track)
-            outNormTitles.add(normTitle)
+            if (preferred != null && isSameCoreSong(preferred, info)) continue
+            if (info.dedupeKey != null && !seenIdentityKeys.add(info.dedupeKey)) continue
+            if (info.normTitle.isNotBlank() &&
+                isDistinctiveSongTitle(info.normTitle) &&
+                info.normTitle in outNormTitles
+            ) {
+                continue
+            }
+            if (out.any { isSameCoreSong(it, info) }) continue
+            out.add(info)
+            outNormTitles.add(info.normTitle)
         }
-        return out
+        return out.map { it.track }
     }
 
     fun cleanRawTrackTitle(raw: String): String = MetadataParser.cleanRawTitle(raw)
@@ -1183,8 +1278,13 @@ internal object OnlineStreamHelpers {
         )
     }
 
-    internal fun extractCoreTrackTitles(track: TrackEntity): Set<String> = buildSet {
-        val parsed = MetadataParser.parse(track)
+    internal fun extractCoreTrackTitles(track: TrackEntity): Set<String> =
+        extractCoreTrackTitles(track, MetadataParser.parse(track))
+
+    internal fun extractCoreTrackTitles(
+        track: TrackEntity,
+        parsed: ParsedTrackMetadata
+    ): Set<String> = buildSet {
         val trueTitleLower = parsed.trueTitle.lowercase().trim()
         if (trueTitleLower.isNotBlank()) add(trueTitleLower)
         val trueNorm = MetadataParser.normalize(parsed.trueTitle)
@@ -1212,67 +1312,8 @@ internal object OnlineStreamHelpers {
         return (words.size >= 2 && normTitle.length >= 6) || normTitle.length >= 7
     }
 
-    fun isSameCoreSong(a: TrackEntity, b: TrackEntity): Boolean {
-        if (a.stableId == b.stableId || a.uriString == b.uriString) return true
-        val parsedA = MetadataParser.parse(a)
-        val parsedB = MetadataParser.parse(b)
-
-        val keyA = trueIdentityKeyOrNull(a)
-        val keyB = trueIdentityKeyOrNull(b)
-        // Exact same normalized artist + title means same song even when MV vs Studio Audio duration differs
-        if (keyA != null && keyB != null && keyA == keyB) return true
-
-        val normA = normalizeTitleForDuplicate(parsedA.trueTitle)
-        val normB = normalizeTitleForDuplicate(parsedB.trueTitle)
-        val artistA = normalizeArtistForDuplicate(parsedA.trueArtist)
-        val artistB = normalizeArtistForDuplicate(parsedB.trueArtist)
-        // Catch swapped artist/title uploads like "Dewa 19 - Kangen" vs "Kangen - Dewa 19"
-        if (normA.isNotBlank() && normB.isNotBlank() && artistA.isNotBlank() && artistB.isNotBlank() &&
-            normA == artistB && artistA == normB
-        ) {
-            return true
-        }
-
-        // Catch covers & re-uploads of the exact same distinctive song title across different uploaders
-        // (e.g., 11x "Die With A Smile" by EBDAGOAT, Arif Project, Eric Brownson, San Turruido, Lady Gaga)
-        if (normA.isNotBlank() && normA == normB && isDistinctiveSongTitle(normA)) {
-            return true
-        }
-        val rawNormA = normalizeTitleForDuplicate(a.title)
-        val rawNormB = normalizeTitleForDuplicate(b.title)
-        if (rawNormA.isNotBlank() && rawNormA == rawNormB && isDistinctiveSongTitle(rawNormA)) {
-            return true
-        }
-
-        val titlesA = extractCoreTrackTitles(a)
-        val titlesB = extractCoreTrackTitles(b)
-        val hasTitleMatch = (normA.isNotBlank() && normA == normB) || titlesA.any { it in titlesB }
-        if (!hasTitleMatch) return false
-
-        // Check distinctive core title overlap across parsed/cleaned titles even when uploader differs
-        if (titlesA.any { t -> t in titlesB && isDistinctiveSongTitle(normalizeTitleForDuplicate(t)) }) {
-            return true
-        }
-
-        val durKnown = a.durationMs > 15_000L && b.durationMs > 15_000L
-        val durDiff = if (durKnown) abs(a.durationMs - b.durationMs) else 0L
-
-        if (artistA.isNotBlank() && artistB.isNotBlank() &&
-            (artistA == artistB || artistA.contains(artistB) || artistB.contains(artistA))
-        ) {
-            return !durKnown || durDiff <= 65_000L
-        }
-
-        if (artistA.isBlank() || artistB.isBlank()) {
-            return !durKnown || durDiff <= 45_000L
-        }
-
-        if (durKnown && durDiff > 45_000L) return false
-        val tokensA = tokenizeForMatch("${parsedA.trueArtist} ${parsedA.trueTitle}")
-        val tokensB = tokenizeForMatch("${parsedB.trueArtist} ${parsedB.trueTitle}")
-        return tokenOverlapScore(tokenizeForMatch(artistA), tokensB) >= 0.5 ||
-            tokenOverlapScore(tokenizeForMatch(artistB), tokensA) >= 0.5
-    }
+    fun isSameCoreSong(a: TrackEntity, b: TrackEntity): Boolean =
+        isSameCoreSong(DedupInfo(a), DedupInfo(b))
 
     fun filterOnlineSearchResults(
         tracks: List<TrackEntity>,

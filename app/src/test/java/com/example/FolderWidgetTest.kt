@@ -5,6 +5,7 @@ import com.example.viewmodel.filterVisibleLibraryTracks
 import com.example.viewmodel.libraryFolderKeyForTrack
 import com.example.viewmodel.libraryFolderSummaries
 import com.example.widget.widgetNextRows
+import com.example.repository.OnlineStreamHelpers
 import com.example.widget.widgetRowCapacity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,6 +79,20 @@ class FolderWidgetTest {
         assertEquals(4, widgetRowCapacity(320))
         assertEquals(8, widgetRowCapacity(500))
         assertEquals(12, widgetRowCapacity(900))
+    }
+
+    @Test
+    fun dedupe_largeLibraryKeepsPreferredAndDropsCopies() {
+        val preferred = track("p").copy(title = "Sekali Lagi", artist = "Ipang")
+        val copy = track("c").copy(title = "Sekali Lagi (Official Audio)", artist = "Ipang")
+        val many = (1..400).map { track("t$it") }
+        val out = OnlineStreamHelpers.deduplicateCrossPlatformForQueue(
+            tracks = listOf(copy) + many + listOf(preferred),
+            preferredTrack = preferred
+        )
+        assertTrue(out.any { it.stableId == preferred.stableId })
+        assertTrue(out.none { it.stableId == copy.stableId })
+        assertEquals(401, out.size)
     }
 
     @Test

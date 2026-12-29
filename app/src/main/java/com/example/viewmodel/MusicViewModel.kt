@@ -834,7 +834,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val track = pool?.firstOrNull { it.stableId == stableId }
                     if (track != null && pool != null) {
-                        playTrack(track, pool)
+                        // Window around the track, not the whole
+                        // library: queue prep over thousands of tracks
+                        // on the main thread ANR'd from a widget tap.
+                        val at = pool.indexOfFirst { it.stableId == stableId }
+                        val window = pool.subList(
+                            (at - 24).coerceAtLeast(0),
+                            (at + 25).coerceAtMost(pool.size)
+                        )
+                        playTrack(track, window)
                         return@collect
                     }
                     attempts++

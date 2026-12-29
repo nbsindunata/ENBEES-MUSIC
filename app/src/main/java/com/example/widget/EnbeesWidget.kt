@@ -20,9 +20,10 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -43,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -357,7 +359,14 @@ class EnbeesWidgetActionReceiver : BroadcastReceiver() {
             appContext,
             ComponentName(appContext, PlaybackService::class.java)
         )
-        val future = MediaController.Builder(appContext, token).buildAsync()
+        // Handle on a background looper: a widget tap must never do
+        // queue work on the main thread inside the broadcast window
+        // (ANR report 2026-12-30, PLAY_ROW).
+        val thread = HandlerThread("enbees-widget-action").apply { start() }
+        val handler = Handler(thread.looper)
+        val future = MediaController.Builder(appContext, token)
+            .setLooper(thread.looper)
+            .buildAsync()
         future.addListener(
             {
                 runCatching {
@@ -374,8 +383,9 @@ class EnbeesWidgetActionReceiver : BroadcastReceiver() {
                 }
                 EnbeesWidgetUpdater.updateAll(appContext)
                 pending.finish()
+                thread.quitSafely()
             },
-            ContextCompat.getMainExecutor(appContext)
+            Executor { command -> handler.post(command) }
         )
     }
 
@@ -751,10 +761,12 @@ private fun playSquareBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bi
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     canvas.drawRoundRect(
-        RectF(2f, 2f, size - 2f, size - 2f), 56f, 56f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        RectF(2f, 2f, size - 2f, size - 2f), 62f, 62f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, 232) }
     )
-    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = onAccent }
+    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = withAlpha(onAccent, 242)
+    }
     if (isPlaying) {
         canvas.drawRoundRect(RectF(48f, 42f, 64f, 102f), 5f, 5f, glyph)
         canvas.drawRoundRect(RectF(80f, 42f, 96f, 102f), 5f, 5f, glyph)
@@ -922,9 +934,13 @@ private fun playButtonBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bi
     val size = 144
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
-    val circle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+    val circle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = withAlpha(accent, 232)
+    }
     canvas.drawCircle(size / 2f, size / 2f, size / 2f - 2f, circle)
-    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = onAccent }
+    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = withAlpha(onAccent, 242)
+    }
     if (isPlaying) {
         canvas.drawRoundRect(RectF(48f, 42f, 64f, 102f), 5f, 5f, glyph)
         canvas.drawRoundRect(RectF(80f, 42f, 96f, 102f), 5f, 5f, glyph)
