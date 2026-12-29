@@ -76,7 +76,7 @@ private const val ACTION_NEXT = "com.example.widget.NEXT"
 private const val ACTION_PREV = "com.example.widget.PREV"
 private const val ACTION_PLAY_ROW = "com.example.widget.PLAY_ROW"
 private const val EXTRA_STABLE_ID = "stable_id"
-private const val MAX_ROWS = 4
+private const val MAX_ROWS = 12
 
 data class WidgetRow(
     val stableId: String,
@@ -214,7 +214,11 @@ object EnbeesWidgetUpdater {
                 }
                 largeIds.forEach { id ->
                     manager.updateAppWidget(
-                        id, buildRemoteViews(appContext, snapshot, WidgetKind.LARGE)
+                        id,
+                        buildRemoteViews(
+                            appContext, snapshot, WidgetKind.LARGE,
+                            rowCapacity = rowCapacityFor(appContext, id)
+                        )
                     )
                 }
             }
@@ -295,6 +299,19 @@ enum class WidgetKind { SLIM, SMALL, LARGE }
 
 abstract class EnbeesWidgetProviderBase : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        saveRowCapacities(context, manager, ids)
+        EnbeesWidgetUpdater.updateAll(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle
+    ) {
+        // The user dragged the widget taller or shorter: how many
+        // next-up rows fit follows the new height.
+        saveRowCapacities(context, manager, intArrayOf(appWidgetId))
         EnbeesWidgetUpdater.updateAll(context)
     }
 
@@ -306,6 +323,29 @@ abstract class EnbeesWidgetProviderBase : AppWidgetProvider() {
 class EnbeesWidgetSlimProvider : EnbeesWidgetProviderBase()
 class EnbeesWidgetSmallProvider : EnbeesWidgetProviderBase()
 class EnbeesWidgetLargeProvider : EnbeesWidgetProviderBase()
+
+
+/** Rows that fit a large widget of this height: header + label + rows. */
+fun widgetRowCapacity(heightDp: Int): Int =
+    ((heightDp - 138) / 44).coerceIn(1, MAX_ROWS)
+
+private fun saveRowCapacities(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    val prefs = context.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
+    val editor = prefs.edit()
+    ids.forEach { id ->
+        val options = runCatching { manager.getAppWidgetOptions(id) }.getOrNull()
+        val height = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+        if (height > 0) {
+            editor.putInt("rows_$id", widgetRowCapacity(height))
+        }
+    }
+    editor.apply()
+}
+
+private fun rowCapacityFor(context: Context, appWidgetId: Int): Int =
+    context.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
+        .getInt("rows_$appWidgetId", 4)
+        .coerceIn(1, MAX_ROWS)
 
 class EnbeesWidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -434,7 +474,8 @@ private fun formatTime(ms: Long): String {
 private fun buildRemoteViews(
     context: Context,
     snapshot: WidgetSnapshot,
-    kind: WidgetKind
+    kind: WidgetKind,
+    rowCapacity: Int = 4
 ): RemoteViews {
     val theme = AppThemeOption.fromKey(snapshot.themeId, snapshot.themeDark)
     val colors = widgetColorsFor(theme)
@@ -451,7 +492,7 @@ private fun buildRemoteViews(
 
     if (kind != WidgetKind.SMALL) {
         return buildStripRemoteViews(
-            context, snapshot, kind, artwork, colors, textColor, mutedColor
+            context, snapshot, kind, artwork, colors, textColor, mutedColor, rowCapacity
         )
     }
     val views = RemoteViews(context.packageName, R.layout.widget_enbees_small)
@@ -532,7 +573,8 @@ private fun buildStripRemoteViews(
     artwork: Bitmap?,
     colors: WidgetThemeColors,
     textColor: Int,
-    mutedColor: Int
+    mutedColor: Int,
+    rowCapacity: Int = 4
 ): RemoteViews {
     val large = kind == WidgetKind.LARGE
     val views = RemoteViews(
@@ -590,26 +632,22 @@ private fun buildStripRemoteViews(
             if (snapshot.rows.isEmpty()) View.VISIBLE else View.GONE
         )
         val rowIds = listOf(
-            R.id.widget_row_0, R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3
+            R.id.widget_row_0, R.id.widget_row_1, R.id.widget_row_2, R.id.widget_row_3, R.id.widget_row_4, R.id.widget_row_5, R.id.widget_row_6, R.id.widget_row_7, R.id.widget_row_8, R.id.widget_row_9, R.id.widget_row_10, R.id.widget_row_11
         )
         val thumbIds = listOf(
-            R.id.widget_row_thumb_0, R.id.widget_row_thumb_1,
-            R.id.widget_row_thumb_2, R.id.widget_row_thumb_3
+            R.id.widget_row_thumb_0, R.id.widget_row_thumb_1, R.id.widget_row_thumb_2, R.id.widget_row_thumb_3, R.id.widget_row_thumb_4, R.id.widget_row_thumb_5, R.id.widget_row_thumb_6, R.id.widget_row_thumb_7, R.id.widget_row_thumb_8, R.id.widget_row_thumb_9, R.id.widget_row_thumb_10, R.id.widget_row_thumb_11
         )
         val titleIds = listOf(
-            R.id.widget_row_title_0, R.id.widget_row_title_1,
-            R.id.widget_row_title_2, R.id.widget_row_title_3
+            R.id.widget_row_title_0, R.id.widget_row_title_1, R.id.widget_row_title_2, R.id.widget_row_title_3, R.id.widget_row_title_4, R.id.widget_row_title_5, R.id.widget_row_title_6, R.id.widget_row_title_7, R.id.widget_row_title_8, R.id.widget_row_title_9, R.id.widget_row_title_10, R.id.widget_row_title_11
         )
         val artistIds = listOf(
-            R.id.widget_row_artist_0, R.id.widget_row_artist_1,
-            R.id.widget_row_artist_2, R.id.widget_row_artist_3
+            R.id.widget_row_artist_0, R.id.widget_row_artist_1, R.id.widget_row_artist_2, R.id.widget_row_artist_3, R.id.widget_row_artist_4, R.id.widget_row_artist_5, R.id.widget_row_artist_6, R.id.widget_row_artist_7, R.id.widget_row_artist_8, R.id.widget_row_artist_9, R.id.widget_row_artist_10, R.id.widget_row_artist_11
         )
         val durationIds = listOf(
-            R.id.widget_row_duration_0, R.id.widget_row_duration_1,
-            R.id.widget_row_duration_2, R.id.widget_row_duration_3
+            R.id.widget_row_duration_0, R.id.widget_row_duration_1, R.id.widget_row_duration_2, R.id.widget_row_duration_3, R.id.widget_row_duration_4, R.id.widget_row_duration_5, R.id.widget_row_duration_6, R.id.widget_row_duration_7, R.id.widget_row_duration_8, R.id.widget_row_duration_9, R.id.widget_row_duration_10, R.id.widget_row_duration_11
         )
         rowIds.forEachIndexed { index, rowId ->
-            val row = snapshot.rows.getOrNull(index)
+            val row = if (index < rowCapacity) snapshot.rows.getOrNull(index) else null
             if (row == null) {
                 views.setViewVisibility(rowId, View.GONE)
             } else {
@@ -713,7 +751,7 @@ private fun playSquareBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bi
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     canvas.drawRoundRect(
-        RectF(2f, 2f, size - 2f, size - 2f), 34f, 34f,
+        RectF(2f, 2f, size - 2f, size - 2f), 56f, 56f,
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
     )
     val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = onAccent }

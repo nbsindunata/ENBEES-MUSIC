@@ -5,6 +5,7 @@ import com.example.viewmodel.filterVisibleLibraryTracks
 import com.example.viewmodel.libraryFolderKeyForTrack
 import com.example.viewmodel.libraryFolderSummaries
 import com.example.widget.widgetNextRows
+import com.example.widget.widgetRowCapacity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,14 @@ class FolderWidgetTest {
         val queue = listOf(track("a"), track("b"), track("c"), track("d"))
         val rows = widgetNextRows(queue, currentIndex = 1, currentStableId = "b", fallback = emptyList())
         assertEquals(listOf("c", "d"), rows.map { it.stableId })
+    }
+
+    @Test
+    fun widgetRowCapacity_followsDraggedHeight() {
+        assertEquals(1, widgetRowCapacity(140))
+        assertEquals(4, widgetRowCapacity(320))
+        assertEquals(8, widgetRowCapacity(500))
+        assertEquals(12, widgetRowCapacity(900))
     }
 
     @Test
