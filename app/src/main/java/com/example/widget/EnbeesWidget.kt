@@ -466,8 +466,10 @@ private fun buildRemoteViews(
         R.id.widget_play,
         playButtonBitmap(snapshot.isPlaying, accent, onAccent)
     )
-    views.setColorFilter(R.id.widget_prev, textColor)
-    views.setColorFilter(R.id.widget_next, textColor)
+    // RemoteViews has no setColorFilter; reflection setInt is the
+    // documented route to ImageView.setColorFilter(int).
+    views.setInt(R.id.widget_prev, "setColorFilter", textColor)
+    views.setInt(R.id.widget_next, "setColorFilter", textColor)
 
     val open = openAppPendingIntent(context)
     views.setOnClickPendingIntent(R.id.widget_artwork, open)
