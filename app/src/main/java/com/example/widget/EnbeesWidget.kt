@@ -126,9 +126,9 @@ fun widgetNextRows(
     } else {
         emptyList()
     }
-    val source = next.ifEmpty {
-        fallback.filterNot { it.stableId == currentStableId }
-    }
+    // Queue first, then favorites/recent top the list up so a tall
+    // dragged widget does not show empty slots under four rows.
+    val source = next + fallback.filterNot { it.stableId == currentStableId }
     return source.distinctBy { it.stableId }.take(maxRows).map { WidgetRow.fromTrack(it) }
 }
 

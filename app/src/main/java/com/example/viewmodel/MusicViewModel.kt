@@ -774,14 +774,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }.collect { (playback, prefs, fallback) ->
                 val nextIds = playback.queue
                     .drop((playback.currentIndex + 1).coerceAtLeast(0))
-                    .take(4)
+                    .take(12)
                     .joinToString(",") { it.stableId }
                 val key = listOf(
                     playback.currentTrack?.stableId.orEmpty(),
                     playback.isPlaying.toString(),
                     playback.isBuffering.toString(),
                     nextIds,
-                    fallback.take(4).joinToString(",") { it.stableId },
+                    fallback.take(12).joinToString(",") { it.stableId },
                     prefs.selectedThemeId,
                     prefs.widgetBackgroundMode,
                     prefs.customThemeWallpaperVersion.toString()

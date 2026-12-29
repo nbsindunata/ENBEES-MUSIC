@@ -96,6 +96,14 @@ class FolderWidgetTest {
     }
 
     @Test
+    fun widgetRows_fallbackTopsUpShortQueue() {
+        val queue = listOf(track("a"), track("b"))
+        val fallback = listOf(track("a"), track("b"), track("f1"))
+        val rows = widgetNextRows(queue, currentIndex = 0, currentStableId = "a", fallback = fallback)
+        assertEquals(listOf("b", "f1"), rows.map { it.stableId })
+    }
+
+    @Test
     fun widgetRows_fallbackWhenQueueExhausted() {
         val queue = listOf(track("a"))
         val fallback = listOf(track("a"), track("f1"), track("f2"))
