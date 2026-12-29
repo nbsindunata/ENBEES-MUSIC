@@ -156,4 +156,47 @@ class EnbeesLyricsCommunityTest {
         assertFalse(url.contains("ghp_"))
         assertFalse(url.contains("github_pat"))
     }
+
+    @Test
+    fun submissionJson_compactLyricsEscapedAndNoCredential() {
+        val json = EnbeesLyricsCommunity.submissionJson(
+            title = "Physical \"Live\"",
+            artist = "Dua Lipa",
+            album = "Future Nostalgia",
+            durationSec = 194.0,
+            rawLyrics = "[00:01.00]<00:01.00>Satu\n[00:03.00]Dua\n[00:05.00]Tiga"
+        )
+        assertTrue(json.contains("\"durationSec\": 194"))
+        assertTrue(json.contains("Physical \\\"Live\\\""))
+        assertTrue(json.contains("[00:01.00] Satu\\n[00:03.00] Dua"))
+        assertFalse(json.contains("<00:01.00>"))
+        assertFalse(json.contains("token", ignoreCase = true))
+        assertFalse(json.contains("ghp_"))
+        assertFalse(json.contains("github_pat"))
+        assertTrue(
+            EnbeesLyricsCommunity.SUBMIT_URL ==
+                "https://enbees-lyrics.nyoman-sindunata.workers.dev/submit"
+        )
+    }
+
+    @Test
+    fun parseSubmitResponse_successAndFailure() {
+        val ok = EnbeesLyricsCommunity.parseSubmitResponse(
+            200, "{\"ok\":true,\"issueNumber\":7,\"issueUrl\":\"https://example.invalid/7\"}"
+        )
+        assertTrue(ok.ok)
+        assertEquals(7, ok.issueNumber)
+        assertNull(ok.error)
+
+        val rate = EnbeesLyricsCommunity.parseSubmitResponse(
+            429, "{\"ok\":false,\"error\":\"terlalu banyak kiriman, coba lagi nanti\"}"
+        )
+        assertFalse(rate.ok)
+        assertEquals("terlalu banyak kiriman, coba lagi nanti", rate.error)
+
+        // A 200 without ok:true is not a success, and a non-JSON body
+        // still yields an honest error instead of a crash.
+        assertFalse(EnbeesLyricsCommunity.parseSubmitResponse(200, "hello").ok)
+        assertFalse(EnbeesLyricsCommunity.parseSubmitResponse(502, null).ok)
+    }
 }

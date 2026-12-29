@@ -1,7 +1,14 @@
 package com.example.data.lyrics
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.text.Normalizer
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -17,28 +24,23 @@ import kotlin.math.abs
  *   repository. Obfuscation, BuildConfig, native code and split-string
  *   tricks do not change that; the app must be able to read the secret,
  *   so an attacker can too.
- * - The Upload button therefore submits a revision for moderation: it
- *   opens a prefilled GitHub issue in the user's own browser session
- *   (their own GitHub login, or the maintainer's). Enhanced word-level
- *   timestamps are compacted to plain line-level LRC for the
- *   submission, because word tags made real songs too long for a URL
- *   and forced an Android share sheet; line timing is what a revision
- *   actually changes. Nothing
- *   becomes visible to other users until the maintainer merges the
- *   file and its index entry into the repository.
- * - A future one-tap upload must put the write token on a server the
- *   maintainer controls (for example a small serverless worker that
- *   validates the payload, rate-limits, and opens a pull request), or
- *   use GitHub OAuth device flow so each uploader writes with their
- *   own account. The token must never move into the app.
+ * - The Upload button therefore POSTs the revision to the maintainer's
+ *   lyrics server (a Cloudflare Worker). The GitHub write token lives
+ *   only as a secret on that server; the Worker validates the payload,
+ *   rate-limits, and opens a moderated GitHub issue. The app sends no
+ *   credential of any kind, and nothing becomes visible to other users
+ *   until the maintainer merges the file and its index entry.
+ * - Enhanced word-level timestamps are compacted to plain line-level
+ *   LRC for the submission; line timing is what a revision changes.
+ * - The prefilled-issue URL helpers below remain only as a documented
+ *   fallback shape; the app itself uploads in-app via the Worker and
+ *   never opens a browser or share sheet for it.
  */
 object EnbeesLyricsCommunity {
 
     const val SOURCE_LABEL = "Revisi Enbees Music"
 
-    // Public lyrics-only repository. It does not exist yet; the
-    // maintainer creates it once (template prepared beside staging)
-    // and every read below simply finds nothing until then.
+    // Public lyrics-only repository (created 2026-12-29).
     const val REPO_OWNER = "nbsindunata"
     const val REPO_NAME = "enbees-lyrics"
     const val REPO_BRANCH = "main"
@@ -46,12 +48,17 @@ object EnbeesLyricsCommunity {
     const val INDEX_URL =
         "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$REPO_BRANCH/index.json"
 
+    // Maintainer lyrics server (Cloudflare Worker, deployed
+    // 2026-12-29). It holds the GitHub write token as a server secret;
+    // this URL is public and carries no credential.
+    const val SUBMIT_URL =
+        "https://enbees-lyrics.nyoman-sindunata.workers.dev/submit"
+
     private const val RAW_BASE =
         "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$REPO_BRANCH/"
 
-    // GitHub issue URLs stop being reliable well before this; the rare
-    // still-longer submission is copied to the clipboard and the issue
-    // page opened for pasting, never a share sheet.
+    // Legacy fallback helpers only: GitHub issue URLs stop being
+    // reliable well before this length. The app uploads via SUBMIT_URL.
     const val MAX_ISSUE_URL_LENGTH = 7_500
 
     data class IndexEntry(
@@ -208,8 +215,24 @@ object EnbeesLyricsCommunity {
         }
     }
 
-    private fun jsonString(value: String): String =
-        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    private fun jsonString(value: String): String = buildString {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) {
+                    append("\\u%04x".format(ch.code))
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        append('"')
+    }
 
     /**
      * Prefilled GitHub issue URL, or null when even the compacted
@@ -249,5 +272,104 @@ object EnbeesLyricsCommunity {
         )
         return "https://github.com/$REPO_OWNER/$REPO_NAME/issues/new" +
             "?title=$encodedTitle&body=$encodedBody"
+    }
+
+    /** Outcome of an in-app revision upload via the lyrics server. */
+    data class SubmitResult(
+        val ok: Boolean,
+        val issueNumber: Int?,
+        val error: String?
+    )
+
+    /**
+     * JSON body for the lyrics server: track metadata plus compacted
+     * line-level LRC. No credential of any kind is included.
+     */
+    fun submissionJson(
+        title: String,
+        artist: String,
+        album: String,
+        durationSec: Double,
+        rawLyrics: String
+    ): String {
+        val duration = if (durationSec > 0.0) durationSec.toInt().toString() else "0"
+        return "{" +
+            "\"title\": ${jsonString(title)}, " +
+            "\"artist\": ${jsonString(artist)}, " +
+            "\"album\": ${jsonString(album)}, " +
+            "\"durationSec\": $duration, " +
+            "\"lyrics\": ${jsonString(compactLineLyrics(rawLyrics))}" +
+            "}"
+    }
+
+    /**
+     * Parse the lyrics server reply. The server answers
+     * {"ok":true,"issueNumber":N,...} on success and
+     * {"ok":false,"error":"..."} on failure, with an Indonesian,
+     * user-safe error message that never echoes GitHub's response.
+     */
+    fun parseSubmitResponse(httpCode: Int, body: String?): SubmitResult {
+        val text = body.orEmpty()
+        val ok = httpCode in 200..299 &&
+            Regex("\"ok\"\\s*:\\s*true").containsMatchIn(text)
+        if (ok) {
+            val issue = Regex("\"issueNumber\"\\s*:\\s*(\\d+)")
+                .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            return SubmitResult(ok = true, issueNumber = issue, error = null)
+        }
+        val error = Regex("\"error\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+            .find(text)?.groupValues?.getOrNull(1)
+            ?.replace("\\\"", "\"")
+            ?.replace("\\\\", "\\")
+            ?.takeIf { it.isNotBlank() }
+        return SubmitResult(
+            ok = false,
+            issueNumber = null,
+            error = error ?: "server lirik menjawab $httpCode"
+        )
+    }
+
+    private val submitClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Upload a revision in-app: POST to the lyrics server, which opens
+     * the moderated GitHub issue with its own secret token. Runs on IO;
+     * every failure is reported honestly and the caller keeps the local
+     * copy, so a failed upload never loses the revision.
+     */
+    suspend fun submitRevision(
+        title: String,
+        artist: String,
+        album: String,
+        durationSec: Double,
+        rawLyrics: String
+    ): SubmitResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(SUBMIT_URL)
+                .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
+                .post(
+                    submissionJson(title, artist, album, durationSec, rawLyrics)
+                        .toRequestBody("application/json; charset=utf-8".toMediaType())
+                )
+                .build()
+            submitClient.newCall(request).execute().use { response ->
+                parseSubmitResponse(response.code, response.body?.string())
+            }
+        }.getOrElse { failure ->
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            SubmitResult(
+                ok = false,
+                issueNumber = null,
+                error = "tidak bisa menghubungi server lirik"
+            )
+        }
     }
 }

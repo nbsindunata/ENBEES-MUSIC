@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,16 +79,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.lyrics.EnbeesLyricsCommunity
 import com.example.data.lyrics.LrcParser
+import kotlinx.coroutines.launch
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LocalLyricsCalibration
 import com.example.data.lyrics.LocalLyricsSyncPhase
@@ -879,7 +876,9 @@ fun ManualLyricsEditDialog(
         mutableStateOf(lyrics?.syncedLyrics?.ifBlank { lyrics.plainLyrics } ?: "")
     }
     var showUploadConfirm by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
+    val uploadScope = rememberCoroutineScope()
     var totalShiftMs by remember(trackUri, lyrics) { mutableStateOf(0L) }
     // Unshifted text the current total is computed from. Recomputing
     // from the base (instead of shifting the already-shifted text)
@@ -913,60 +912,42 @@ fun ManualLyricsEditDialog(
     }
 
     fun submitRevision() {
-        // Save locally first so the revision is never lost, then open
-        // the prefilled GitHub issue directly in the browser. Never a
-        // share sheet: enhanced word timestamps are compacted to
-        // line-level LRC inside the submission, so real songs fit the
-        // URL. The app holds no GitHub credential: a token inside the
-        // APK could be extracted by anyone and used to vandalise the
-        // public lyrics repository, so upload is a moderated
-        // submission and only appears for other users after the
-        // maintainer merges it. That is why it cannot be one-tap
-        // direct upload from inside the app.
+        if (uploading) return
+        // Save locally first so the revision is never lost, then upload
+        // in-app to the maintainer lyrics server (Cloudflare Worker).
+        // The GitHub write token lives only as a secret on that server;
+        // the app sends no credential, opens no browser, and needs no
+        // GitHub login. The server opens a moderated issue, so the
+        // revision appears for other users only after the maintainer
+        // merges it. Failures are shown honestly and the local copy
+        // stays, ready to retry.
         onSave(trackUri, text)
-        val issueUrl = EnbeesLyricsCommunity.submissionIssueUrl(
-            title = trackTitle,
-            artist = trackArtist,
-            album = trackAlbum,
-            durationSec = durationSec,
-            rawLyrics = text
-        )
-        val targetUrl: String
-        if (issueUrl != null) {
-            targetUrl = issueUrl
-        } else {
-            // Rare: even compacted lyrics exceed the URL limit. Copy
-            // the full body and open the issue page for pasting.
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                as? ClipboardManager
-            clipboard?.setPrimaryClip(
-                ClipData.newPlainText(
-                    "Revisi Lirik Enbees Music",
-                    EnbeesLyricsCommunity.submissionBody(
-                        title = trackTitle,
-                        artist = trackArtist,
-                        album = trackAlbum,
-                        durationSec = durationSec,
-                        rawLyrics = text
-                    )
-                )
+        uploading = true
+        uploadError = null
+        val submittedText = text
+        uploadScope.launch {
+            val result = EnbeesLyricsCommunity.submitRevision(
+                title = trackTitle,
+                artist = trackArtist,
+                album = trackAlbum,
+                durationSec = durationSec,
+                rawLyrics = submittedText
             )
-            Toast.makeText(
-                context,
-                "Lirik terlalu panjang, sudah disalin. Tempel di halaman GitHub.",
-                Toast.LENGTH_LONG
-            ).show()
-            targetUrl = EnbeesLyricsCommunity.fallbackIssueUrl(trackTitle, trackArtist)
-        }
-        val opened = runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
-        }.isSuccess
-        if (opened) {
+            uploading = false
             showUploadConfirm = false
-            onDismiss()
-        } else {
-            uploadError = "Browser tidak bisa dibuka. Revisi tetap tersimpan lokal."
-            showUploadConfirm = false
+            if (result.ok) {
+                val issuePart = result.issueNumber?.let { " (pengajuan #$it)" } ?: ""
+                Toast.makeText(
+                    context,
+                    "Revisi terkirim$issuePart. Tampil untuk pengguna lain " +
+                        "setelah disetujui pengelola.",
+                    Toast.LENGTH_LONG
+                ).show()
+                onDismiss()
+            } else {
+                uploadError = "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}. " +
+                    "Revisi tetap tersimpan lokal, coba lagi."
+            }
         }
     }
 
@@ -979,8 +960,9 @@ fun ManualLyricsEditDialog(
                     text = "Cukup geser semua waktu sekali sampai vokal pertama pas " +
                         "(maksimal ±60 detik); seluruh lirik ikut bergeser sama, " +
                         "tidak perlu mengubah satu per satu. " +
-                        "Upload Revisi membuka pengajuan langsung di browser GitHub; tampil " +
-                        "untuk pengguna lain setelah disetujui pengelola.",
+                        "Upload Revisi mengirim langsung dari aplikasi ke server lirik " +
+                        "Enbees, tanpa browser dan tanpa login GitHub; tampil untuk " +
+                        "pengguna lain setelah disetujui pengelola.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1144,30 +1126,36 @@ fun ManualLyricsEditDialog(
 
     if (showUploadConfirm) {
         AlertDialog(
-            onDismissRequest = { showUploadConfirm = false },
+            onDismissRequest = { if (!uploading) showUploadConfirm = false },
             title = { Text("Upload Revisi Lirik?", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
-                    text = "Browser langsung membuka halaman pengajuan GitHub yang sudah " +
-                        "terisi judul, artis, durasi, dan lirik ini; tinggal tekan " +
-                        "\"Submit new issue\". Tidak bisa upload langsung dari aplikasi " +
-                        "karena itu butuh token GitHub di dalam APK, dan token di APK bisa " +
-                        "diambil siapa saja untuk merusak repo lirik. Revisi tampil sebagai " +
-                        "pilihan \"Revisi Enbees Music\" setelah disetujui pengelola.",
+                    text = "Judul, artis, durasi, dan lirik ini dikirim langsung dari " +
+                        "aplikasi ke server lirik Enbees, selesai di sini tanpa browser " +
+                        "dan tanpa login GitHub. Revisi tampil sebagai pilihan " +
+                        "\"Revisi Enbees Music\" untuk pengguna lain setelah " +
+                        "disetujui pengelola.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 Button(
                     onClick = { submitRevision() },
+                    enabled = !uploading,
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                     modifier = Modifier.testTag("lyrics_upload_revision_confirm")
                 ) {
-                    Text("Upload", color = MaterialTheme.colorScheme.onPrimary)
+                    Text(
+                        if (uploading) "Mengirim..." else "Upload",
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showUploadConfirm = false }) { Text("Batal") }
+                TextButton(
+                    onClick = { showUploadConfirm = false },
+                    enabled = !uploading
+                ) { Text("Batal") }
             }
         )
     }
