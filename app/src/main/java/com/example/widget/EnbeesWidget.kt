@@ -364,10 +364,20 @@ class EnbeesWidgetActionReceiver : BroadcastReceiver() {
         // (ANR report 2026-12-30, PLAY_ROW).
         val thread = HandlerThread("enbees-widget-action").apply { start() }
         val handler = Handler(thread.looper)
-        val future = MediaController.Builder(appContext, token)
-            .setLooper(thread.looper)
-            .buildAsync()
-        future.addListener(
+        // Build the controller on the background looper itself; this
+        // media3 version has no Builder.setLooper.
+        handler.post {
+            val future = runCatching {
+                MediaController.Builder(appContext, token).buildAsync()
+            }.getOrElse {
+                if (action == ACTION_PLAY_ROW && stableId.isNotBlank()) {
+                    AudioEngineBridge.requestWidgetPlay(stableId)
+                }
+                pending.finish()
+                thread.quitSafely()
+                return@post
+            }
+            future.addListener(
             {
                 runCatching {
                     val controller = future.get()
@@ -385,8 +395,9 @@ class EnbeesWidgetActionReceiver : BroadcastReceiver() {
                 pending.finish()
                 thread.quitSafely()
             },
-            Executor { command -> handler.post(command) }
-        )
+                Executor { command -> handler.post(command) }
+            )
+        }
     }
 
     private fun handleAction(
