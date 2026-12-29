@@ -1,4 +1,3 @@
-• Lirik sinkron AI lokal, offset manual tetap
-• Tema dan player custom pakai foto sendiri
-• Beranda online lebih cepat, lagu ori saja
+• Kontribusi revisi lirik tersinkron komunitas
+• Label format mengikuti decoder asli
 • Perbaikan bug dan peningkatan performa
