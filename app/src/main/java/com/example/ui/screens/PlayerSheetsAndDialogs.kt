@@ -75,6 +75,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.LyricsEntity
 import com.example.data.local.TrackEntity
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.lyrics.EnbeesLyricsCommunity
 import com.example.data.lyrics.LrcLibTrackDto
 import com.example.data.lyrics.LocalLyricsCalibration
 import com.example.data.lyrics.LocalLyricsSyncPhase
@@ -145,7 +150,7 @@ fun LyricsToolsBottomSheet(
             SheetActionRow(
                 icon = Icons.Outlined.CloudDownload,
                 title = strings.fetchOnlineLyrics,
-                subtitle = "YouLyPlus • LRCLIB • Lyrics.ovh",
+                subtitle = "Revisi Enbees Music • YouLyPlus • LRCLIB • Lyrics.ovh",
                 onClick = {
                     onDismiss()
                     onFetchOnline()
@@ -791,7 +796,8 @@ fun LyricsCandidatesDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${item.artistName ?: "Artis"} • ${if (isSynced) "Tersinkron (.lrc)" else "Teks Biasa"}",
+                            text = "${item.sourceLabel ?: "LRCLIB"} • ${item.artistName ?: "Artis"} • " +
+                                if (isSynced) "Tersinkron (.lrc)" else "Teks Biasa",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isSynced) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -851,47 +857,163 @@ fun OnlineLyricsSearchDialog(
 @Composable
 fun ManualLyricsEditDialog(
     trackUri: String,
+    trackTitle: String = "",
+    trackArtist: String = "",
+    trackAlbum: String = "",
+    trackDurationMs: Long = 0L,
     lyrics: LyricsEntity?,
     onSave: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val context = LocalContext.current
     var text by remember(trackUri, lyrics) {
         mutableStateOf(lyrics?.syncedLyrics?.ifBlank { lyrics.plainLyrics } ?: "")
     }
+    var showUploadConfirm by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+    val durationSec = trackDurationMs / 1000.0
+
+    fun submitRevision() {
+        // Save locally first so the revision is never lost, then hand
+        // the submission to the user's own browser or share sheet.
+        // The app holds no GitHub credential: a token inside the APK
+        // could be extracted by anyone and used to vandalise the
+        // public lyrics repository, so upload is a moderated
+        // submission and only appears for other users after the
+        // maintainer merges it.
+        onSave(trackUri, text)
+        val issueUrl = EnbeesLyricsCommunity.submissionIssueUrl(
+            title = trackTitle,
+            artist = trackArtist,
+            album = trackAlbum,
+            durationSec = durationSec,
+            rawLyrics = text
+        )
+        val opened = issueUrl != null && runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)))
+        }.isSuccess
+        if (!opened) {
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(
+                    Intent.EXTRA_SUBJECT,
+                    EnbeesLyricsCommunity.submissionTitle(trackTitle, trackArtist)
+                )
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    EnbeesLyricsCommunity.submissionBody(
+                        title = trackTitle,
+                        artist = trackArtist,
+                        album = trackAlbum,
+                        durationSec = durationSec,
+                        rawLyrics = text
+                    )
+                )
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(share, "Upload Revisi Lirik"))
+            }
+        }
+        showUploadConfirm = false
+        onDismiss()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit / Tempel Lirik", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Mendukung format LRC bertanda waktu ([01:23.45] Baris lirik) maupun teks biasa.",
+                    text = "Mendukung format LRC bertanda waktu ([01:23.45] Baris lirik) maupun teks biasa. " +
+                        "Upload Revisi membagikan lirik tersinkron ini ke repo lirik publik Enbees Music " +
+                        "supaya pengguna lain bisa memilihnya; tampil setelah disetujui pengelola.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = {
+                        text = it
+                        uploadError = null
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp),
                     placeholder = { Text("[00:12.00] Masukkan lirik lagu...") }
                 )
+                uploadError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    onSave(trackUri, text)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
-            ) {
-                Text("Simpan Lirik", color = MaterialTheme.colorScheme.onPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = {
+                        if (EnbeesLyricsCommunity.isUploadableRevision(text)) {
+                            showUploadConfirm = true
+                        } else {
+                            uploadError = "Upload butuh lirik tersinkron format LRC " +
+                                "([01:23.45] Baris lirik), teks biasa hanya tersimpan lokal."
+                        }
+                    },
+                    modifier = Modifier.testTag("lyrics_upload_revision")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Upload Revisi")
+                }
+                Button(
+                    onClick = {
+                        onSave(trackUri, text)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
+                ) {
+                    Text("Simpan Lirik", color = MaterialTheme.colorScheme.onPrimary)
+                }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
+
+    if (showUploadConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUploadConfirm = false },
+            title = { Text("Upload Revisi Lirik?", style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                Text(
+                    text = "Judul, artis, durasi, dan teks lirik ini diajukan ke repo lirik " +
+                        "publik Enbees Music di GitHub. Browser akan terbuka dan GitHub " +
+                        "mungkin meminta login dengan akunmu sendiri; aplikasi tidak " +
+                        "menyimpan token apa pun. Revisi tampil sebagai pilihan " +
+                        "\"Revisi Enbees Music\" untuk pengguna lain setelah disetujui pengelola.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { submitRevision() },
+                    colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
+                    modifier = Modifier.testTag("lyrics_upload_revision_confirm")
+                ) {
+                    Text("Upload", color = MaterialTheme.colorScheme.onPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUploadConfirm = false }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable

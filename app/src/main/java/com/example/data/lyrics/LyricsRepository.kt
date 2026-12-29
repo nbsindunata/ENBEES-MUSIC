@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -33,6 +34,11 @@ class LyricsRepository(
             .readTimeout(6, TimeUnit.SECONDS)
             .build()
     }
+
+    // Community index is small and changes rarely; cache it briefly
+    // so automatic lyrics fetch does not refetch it for every song.
+    @Volatile
+    private var communityIndexCache: Pair<Long, String>? = null
 
     private val syntheticAlbumNames = setOf(
         "koleksi tunggal", "impor lokal", "musik online", "audius", "soundcloud",
@@ -80,6 +86,7 @@ class LyricsRepository(
     private fun isUserLyrics(entity: LyricsEntity): Boolean {
         val src = entity.source
         return src.contains("Manual", ignoreCase = true) ||
+            src.contains(EnbeesLyricsCommunity.SOURCE_LABEL, ignoreCase = true) ||
             src.contains("File .LRC", ignoreCase = true) ||
             src.contains("AI", ignoreCase = true) ||
             src.contains("Adjusted", ignoreCase = true) ||
@@ -204,6 +211,101 @@ class LyricsRepository(
         versionMarkersOf("${track.title} ${track.album}").isEmpty()
     }
 
+    /**
+     * Moderated community revision from the public Enbees lyrics
+     * repository. Reading is anonymous (raw files, no token anywhere
+     * in the app); the entry must still pass the same strict title,
+     * artist, duration and version matching as every other source,
+     * so a wrong or vandalised index entry cannot relabel a song.
+     */
+    private fun fetchCommunityCandidate(
+        track: TrackEntity,
+        expectedTitle: String,
+        expectedArtists: List<String>
+    ): LrcLibTrackDto? {
+        val trackDurSec = track.durationMs / 1000.0
+        val cachedIndex = communityIndexCache
+            ?.takeIf { System.currentTimeMillis() - it.first < 10 * 60 * 1000L }
+            ?.second
+        val indexBody = cachedIndex ?: runCatching {
+            val req = Request.Builder()
+                .url(EnbeesLyricsCommunity.INDEX_URL)
+                .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
+                .get()
+                .build()
+            fallbackClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string()
+            }
+        }.getOrNull()?.also { body ->
+            communityIndexCache = System.currentTimeMillis() to body
+        } ?: return null
+
+        val entries = runCatching {
+            val root = JSONObject(indexBody)
+            val array: JSONArray = root.optJSONArray("entries") ?: JSONArray()
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    add(
+                        EnbeesLyricsCommunity.IndexEntry(
+                            title = item.optString("title"),
+                            artist = item.optString("artist"),
+                            album = item.optString("album"),
+                            durationSec = item.optDouble("durationSec")
+                                .takeIf { !it.isNaN() && it > 0.0 },
+                            file = item.optString("file")
+                        )
+                    )
+                }
+            }
+        }.getOrNull().orEmpty()
+
+        val entry = entries.firstOrNull { candidate ->
+            EnbeesLyricsCommunity.matchesTrack(
+                trackTitle = expectedTitle,
+                trackArtist = expectedArtists.firstOrNull().orEmpty()
+                    .ifBlank { track.artist },
+                trackAlbum = track.album,
+                trackDurationSec = trackDurSec,
+                entry = candidate
+            ) && isPlausibleLyricsMatch(
+                expectedTitle = expectedTitle,
+                expectedArtists = expectedArtists,
+                candidateTitle = candidate.title,
+                candidateArtist = candidate.artist,
+                expectedDurationSec = trackDurSec,
+                candidateDurationSec = candidate.durationSec
+            ) && lyricsVersionMatches(
+                track, candidate.title, candidate.album, candidate.durationSec
+            )
+        } ?: return null
+
+        val fileUrl = EnbeesLyricsCommunity.rawFileUrl(entry.file) ?: return null
+        val synced = runCatching {
+            val req = Request.Builder()
+                .url(fileUrl)
+                .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
+                .get()
+                .build()
+            fallbackClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string()
+            }
+        }.getOrNull()?.trim().orEmpty()
+        if (synced.isBlank() || !syncedTimingPlausible(synced, trackDurSec)) return null
+
+        return LrcLibTrackDto(
+            trackName = entry.title,
+            artistName = entry.artist,
+            albumName = entry.album.ifBlank { null },
+            duration = entry.durationSec,
+            plainLyrics = null,
+            syncedLyrics = synced,
+            sourceLabel = EnbeesLyricsCommunity.SOURCE_LABEL
+        )
+    }
+
     suspend fun autoFetchOnlineForTrack(
         track: TrackEntity,
         preferredArtist: String? = null,
@@ -244,7 +346,23 @@ class LyricsRepository(
             .filter { it.isNotBlank() }.distinct()
         var plainOnlyFallback: LyricsEntity? = null
 
-        // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
+        // 0. Moderated community revision wins automatic fetch: it was
+        // hand-checked against this title, artist and duration. The
+        // manual Fetch flow still shows it as a choice beside the
+        // other online sources instead of applying it silently.
+        val community = fetchCommunityCandidate(track, expectedTitle, expectedArtists)
+        if (community != null && !community.syncedLyrics.isNullOrBlank()) {
+            val entity = LyricsEntity(
+                trackUri = track.uriString,
+                plainLyrics = "",
+                syncedLyrics = community.syncedLyrics,
+                source = "${EnbeesLyricsCommunity.SOURCE_LABEL} •2"
+            )
+            lyricsDao.saveLyrics(entity)
+            return@withContext entity
+        }
+
+        // 0b. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
         for ((candArtist, candTitle) in candidatePairs) {
             if (candTitle.isBlank()) continue
             val durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
@@ -480,7 +598,42 @@ class LyricsRepository(
         val expectedArtists = (candidatePairs.map { it.first } + track.artist)
             .filter { it.isNotBlank() }.distinct()
 
-        // 0. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
+        // 0. A moderated community revision is offered as a choice
+        // beside the other online candidates, never forced: the user
+        // picks Revisi Enbees Music or an LRCLIB result themselves.
+        val community = fetchCommunityCandidate(track, expectedTitle, expectedArtists)
+        if (community != null) {
+            val query = candidatePairs.firstOrNull()
+                ?.let { (a, t) -> listOf(a, t).filter { it.isNotBlank() }.joinToString(" ") }
+                .orEmpty()
+            val others = if (query.isBlank()) {
+                emptyList()
+            } else {
+                runCatching {
+                    apiService.searchLyrics(query)
+                        .filter { !it.syncedLyrics.isNullOrBlank() || !it.plainLyrics.isNullOrBlank() }
+                        .filter { cand ->
+                            isPlausibleLyricsMatch(
+                                expectedTitle = expectedTitle,
+                                expectedArtists = expectedArtists,
+                                candidateTitle = cand.trackName.orEmpty(),
+                                candidateArtist = cand.artistName.orEmpty(),
+                                expectedDurationSec = trackDurSec,
+                                candidateDurationSec = cand.duration
+                            ) && lyricsVersionMatches(
+                                track,
+                                cand.trackName.orEmpty(),
+                                cand.albumName.orEmpty(),
+                                cand.duration
+                            ) && syncedTimingPlausible(cand.syncedLyrics.orEmpty(), trackDurSec)
+                        }
+                        .take(9)
+                }.getOrNull().orEmpty()
+            }
+            return@withContext LyricsFetchResult.Candidates(listOf(community) + others)
+        }
+
+        // 0b. Priority: YouLyPlus / LyricsPlus word-by-word karaoke lyrics
         for ((candArtist, candTitle) in candidatePairs) {
             if (candTitle.isBlank()) continue
             val durationSec = (track.durationMs / 1000L).toInt().takeIf { it > 0 }
@@ -701,7 +854,7 @@ class LyricsRepository(
             trackUri = trackUri,
             plainLyrics = candidate.plainLyrics.orEmpty(),
             syncedLyrics = candidate.syncedLyrics.orEmpty(),
-            source = "LRCLIB Online •2",
+            source = "${candidate.sourceLabel ?: "LRCLIB Online"} •2",
             updatedAtMs = System.currentTimeMillis()
         )
         lyricsDao.saveLyrics(entity)

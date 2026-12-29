@@ -19,7 +19,10 @@ data class LrcLibTrackDto(
     val duration: Double? = null,
     val instrumental: Boolean? = null,
     val plainLyrics: String? = null,
-    val syncedLyrics: String? = null
+    val syncedLyrics: String? = null,
+    // Set only by the app itself (community revision candidates);
+    // LRCLIB responses never carry it.
+    val sourceLabel: String? = null
 )
 
 interface LrcLibApiService {

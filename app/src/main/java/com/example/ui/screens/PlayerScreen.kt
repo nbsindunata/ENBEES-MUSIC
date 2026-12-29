@@ -933,6 +933,10 @@ fun PlayerScreen(
     if (showManualLyricsDialog) {
         ManualLyricsEditDialog(
             trackUri = track.uriString,
+            trackTitle = track.title,
+            trackArtist = track.artist,
+            trackAlbum = track.album,
+            trackDurationMs = track.durationMs,
             lyrics = activeLyrics,
             onSave = onSaveManualLyrics,
             onDismiss = { showManualLyricsDialog = false }
