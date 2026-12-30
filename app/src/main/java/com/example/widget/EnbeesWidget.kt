@@ -524,9 +524,11 @@ private fun buildRemoteViews(
             colors.bgTop, colors.bgMid, colors.bgBottom, large = false
         )
     )
+    // Same identity as the strip widgets: the original Enbees emblem
+    // on the left, artwork only inside its smallest center circle.
     views.setImageViewBitmap(
         R.id.widget_artwork,
-        roundedBitmap(artwork ?: logoBitmap(context), 256, 42f)
+        emblemBitmap(context, accent, artwork)
     )
     views.setTextViewText(R.id.widget_title, snapshot.title)
     views.setTextViewText(R.id.widget_artist, snapshot.artist)
@@ -580,10 +582,11 @@ private fun buildRemoteViews(
 }
 
 /**
- * Slim 4x1 and large 4x4: transparent background, a slim glass strip
- * (title left, prev/next pill), the Enbees emblem big at the right as
- * if outside the strip, square play button overlapping its lower
- * left, and on large a floating glass list box below. Everything
+ * Slim 4x1 and large 4x4: transparent background, the original
+ * Enbees emblem big at the left, a slim glass strip to its right
+ * (title, prev/next pill), round play button overlapping the
+ * emblem lower right, and on large a floating glass list box
+ * below. Everything
  * follows the selected theme; ARTWORK mode tints the glass with the
  * blurred artwork instead.
  */
