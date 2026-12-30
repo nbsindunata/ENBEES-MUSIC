@@ -328,14 +328,15 @@ fun LyricsToolsBottomSheet(
                                 if (result.ok) {
                                     "Revisi diterbitkan. Langsung bisa dipakai pengguna lain."
                                 } else {
-                                    "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}"
+                                    "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}. " +
+                                        "Revisi tetap dipakai di HP ini, coba upload lagi nanti."
                                 },
                                 Toast.LENGTH_LONG
                             ).show()
-                            if (result.ok) {
-                                onSaveRevisedLyrics(track.uriString, shifted)
-                                onDismiss()
-                            }
+                            // Local copy applies either way, so a
+                            // failed upload never loses the shift.
+                            onSaveRevisedLyrics(track.uriString, shifted)
+                            if (result.ok) onDismiss()
                         }
                     },
                     enabled = !simpleUploading,

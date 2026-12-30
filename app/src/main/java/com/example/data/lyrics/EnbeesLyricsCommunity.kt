@@ -331,10 +331,10 @@ object EnbeesLyricsCommunity {
 
     private val submitClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
             .build()
     }
 
@@ -351,7 +351,11 @@ object EnbeesLyricsCommunity {
         durationSec: Double,
         rawLyrics: String
     ): SubmitResult = withContext(Dispatchers.IO) {
-        runCatching {
+        // One automatic retry: a single dropped connection on mobile
+        // data should not lose the upload (2026-12-30).
+        var lastFailure: Throwable? = null
+        repeat(2) { attempt ->
+            val result = runCatching {
             val request = Request.Builder()
                 .url(SUBMIT_URL)
                 .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
@@ -363,13 +367,19 @@ object EnbeesLyricsCommunity {
             submitClient.newCall(request).execute().use { response ->
                 parseSubmitResponse(response.code, response.body?.string())
             }
-        }.getOrElse { failure ->
+            }
+            result.onSuccess { return@withContext it }
+            val failure = result.exceptionOrNull()
             if (failure is kotlinx.coroutines.CancellationException) throw failure
-            SubmitResult(
-                ok = false,
-                issueNumber = null,
-                error = "tidak bisa menghubungi server lirik"
-            )
+            lastFailure = failure
+            if (attempt == 0) kotlinx.coroutines.delay(1_500L)
         }
+        SubmitResult(
+            ok = false,
+            issueNumber = null,
+            error = "tidak bisa menghubungi server lirik" +
+                (lastFailure?.message?.takeIf { it.isNotBlank() }
+                    ?.let { " ($it)" } ?: "")
+        )
     }
 }
