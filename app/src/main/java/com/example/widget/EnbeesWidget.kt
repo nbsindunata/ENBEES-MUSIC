@@ -924,7 +924,7 @@ private fun playButtonBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bi
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val circle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = withAlpha(accent, 232)
+        color = withAlpha(accent, 255)
     }
     canvas.drawCircle(size / 2f, size / 2f, size / 2f - 2f, circle)
     val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
