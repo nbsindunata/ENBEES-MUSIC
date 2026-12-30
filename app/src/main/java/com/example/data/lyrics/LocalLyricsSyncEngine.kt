@@ -60,7 +60,7 @@ data class LocalLyricsCalibration(
  * layered on top. The stored LRC is never rewritten.
  */
 object LocalLyricsSyncEngine {
-    private const val MAX_SHIFT_MS = 20_000L
+    private const val MAX_SHIFT_MS = 3_000L
     // Below this the supplied timing already fits the first vocal;
     // onset detection latency alone is worth a few hundred ms, so a
     // smaller move would be chasing noise.
@@ -78,9 +78,13 @@ object LocalLyricsSyncEngine {
         if (calibration.shiftMs == 0L && calibration.manualOffsetMs == 0L &&
             abs(calibration.scale - 1.0) < 0.0005) return lines
         val anchorMs = lines.first().timeMs
+        // A saved AI shift beyond the lock window is a wrong intro
+        // attack (Despacito 2026-12-30: correct LRC displayed ~4 s
+        // early); ignore it, manual offset still applies.
+        val aiShiftMs = calibration.shiftMs.takeIf { abs(it) <= MAX_SHIFT_MS } ?: 0L
         fun mapTime(timeMs: Long): Long =
             (anchorMs + (timeMs - anchorMs) * calibration.scale +
-                calibration.shiftMs + calibration.manualOffsetMs)
+                aiShiftMs + calibration.manualOffsetMs)
                 .toLong().coerceAtLeast(0L)
         return lines.map { line ->
             val start = mapTime(line.timeMs)
