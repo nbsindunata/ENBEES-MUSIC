@@ -1400,7 +1400,26 @@ internal fun MusicViewModel.observeLocalLyricsSync() {
             }
 
             if (durationMs > 0L) localLyricsSyncDurationMs = durationMs
-            val canListen = localLyricsSyncLines.size >= 4 &&
+            // Trusted lyrics (community revision, manual edit, own
+            // .lrc file) are already fitted by a human: never let
+            // the AI shift them again, and skip listening entirely
+            // so playback stays lighter (user, 2026-12-30).
+            val trustedLyrics = lyrics.source.contains("Revisi Enbees Music") ||
+                lyrics.source.contains("LRC Manual") ||
+                lyrics.source.contains("File .LRC")
+            if (trustedLyrics) {
+                val current = _localLyricsCalibration.value
+                if (current != null && current.trackUri == track.uriString &&
+                    (current.shiftMs != 0L || current.scale != 1.0)
+                ) {
+                    _localLyricsCalibration.value = current.copy(
+                        shiftMs = 0L,
+                        scale = 1.0,
+                        phase = LocalLyricsSyncPhase.UNAVAILABLE
+                    )
+                }
+            }
+            val canListen = !trustedLyrics && localLyricsSyncLines.size >= 4 &&
                 playback.isPlaying && !playback.isBuffering && !powerSaverEnabled
             PcmTapBus.lyricsSyncEnabled = canListen
             if (canListen && PcmTapBus.isHearing()) {
