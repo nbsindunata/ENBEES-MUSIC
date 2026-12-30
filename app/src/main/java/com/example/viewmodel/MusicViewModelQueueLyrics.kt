@@ -1037,10 +1037,14 @@ internal fun shouldTriggerBufferingWatchdog(
 internal fun MusicViewModel.observeBufferingWatchdog() {
     viewModelScope.launch {
         playbackState
-            .map { Triple(it.currentTrack?.stableId, it.isBuffering, it.isPlaying) }
+            // Only track + buffering: isPlaying toggles while a dead
+            // stream buffers, and collectLatest would cancel the
+            // 9-second wait every toggle (Cidade Sol stuck loading,
+            // 2026-12-30, watchdog never fired).
+            .map { it.currentTrack?.stableId to it.isBuffering }
             .distinctUntilChanged()
-            .collectLatest { (stableId, buffering, playing) ->
-                if (stableId.isNullOrBlank() || !buffering || !playing) {
+            .collectLatest { (stableId, buffering) ->
+                if (stableId.isNullOrBlank() || !buffering) {
                     return@collectLatest
                 }
                 val track = playbackState.value.currentTrack ?: return@collectLatest
@@ -1049,7 +1053,7 @@ internal fun MusicViewModel.observeBufferingWatchdog() {
                 delay(9_000L)
                 val now = playbackState.value
                 val current = now.currentTrack ?: return@collectLatest
-                if (current.stableId != stableId || !now.isBuffering || !now.isPlaying) {
+                if (current.stableId != stableId || !now.isBuffering) {
                     return@collectLatest
                 }
                 if (!shouldTriggerBufferingWatchdog(
