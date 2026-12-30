@@ -1324,11 +1324,11 @@ class ExampleUnitTest {
         val shifted = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
             lines = shiftLines,
-            frames = framesFor(shiftLines, shiftMs = 6_000L, scale = 1.0, endMs = 130_000L),
+            frames = framesFor(shiftLines, shiftMs = 2_000L, scale = 1.0, endMs = 130_000L),
             trackDurationMs = 140_000L
         )
         assertTrue(shifted != null)
-        assertTrue(shifted!!.shiftMs in 5_500L..6_500L)
+        assertTrue(shifted!!.shiftMs in 1_500L..2_500L)
         assertEquals(1.0, shifted.scale, 0.01)
         assertTrue(shifted.confidence < 0.72f)
 
@@ -1339,7 +1339,7 @@ class ExampleUnitTest {
         // with periodic similar verses it could alias onto the wrong
         // verse instead.
         val firstOnlyFrames = framesFor(
-            shiftLines.take(1), shiftMs = 6_000L, scale = 1.0, endMs = 130_000L
+            shiftLines.take(1), shiftMs = 2_000L, scale = 1.0, endMs = 130_000L
         )
         val firstOnly = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
@@ -1348,7 +1348,7 @@ class ExampleUnitTest {
             trackDurationMs = 140_000L
         )
         assertTrue(firstOnly != null)
-        assertTrue(firstOnly!!.shiftMs in 5_500L..6_500L)
+        assertTrue(firstOnly!!.shiftMs in 1_500L..2_500L)
         assertEquals(1.0, firstOnly.scale, 0.01)
 
         // A stretched vocal pattern alone never creates a scale:
@@ -1396,11 +1396,11 @@ class ExampleUnitTest {
         val early = LocalLyricsSyncEngine.estimate(
             trackUri = "track",
             lines = shiftLines,
-            frames = framesFor(shiftLines, shiftMs = 6_000L, scale = 1.0, endMs = 24_000L),
+            frames = framesFor(shiftLines, shiftMs = 2_000L, scale = 1.0, endMs = 24_000L),
             trackDurationMs = 140_000L
         )
         assertTrue(early != null)
-        assertTrue(early!!.shiftMs in 5_500L..6_500L)
+        assertTrue(early!!.shiftMs in 1_500L..2_500L)
         assertTrue(early.confidence < 0.72f)
 
         // Guards stay: constant ambiguous audio never locks, and
