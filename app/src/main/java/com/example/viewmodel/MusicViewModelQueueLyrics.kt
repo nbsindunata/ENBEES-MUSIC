@@ -1535,7 +1535,9 @@ internal fun MusicViewModel.shiftManualLyricsOffsetImpl(deltaMs: Long) {
     val current = _localLyricsCalibration.value
         ?.takeIf { it.trackUri == trackUri }
         ?: LocalLyricsCalibration(trackUri = trackUri)
-    val manualOffsetMs = (current.manualOffsetMs + deltaMs).coerceIn(-10_000L, 10_000L)
+    // No artificial cap: some uploads start a minute off, and the
+        // user asked to shift freely in half-second steps.
+        val manualOffsetMs = current.manualOffsetMs + deltaMs
     _localLyricsCalibration.value = current.copy(manualOffsetMs = manualOffsetMs)
     // Per track, not per lyric text: see loadLocalLyricsCalibration.
     localLyricsSyncPrefs().edit()

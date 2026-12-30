@@ -6,12 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -135,9 +138,11 @@ fun LyricsToolsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 430.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = lyrics?.source?.let { String.format(Locale.US, strings.lyricsSourceFormat, it) }
@@ -182,6 +187,7 @@ fun LyricsToolsBottomSheet(
                         onClick = { onShiftManualLyricsOffset(-500L) },
                         modifier = Modifier
                             .weight(1f)
+                            .height(42.dp)
                             .testTag("lyrics_simple_earlier")
                     ) { Text("−0,5 dtk") }
                     Text(
@@ -194,6 +200,7 @@ fun LyricsToolsBottomSheet(
                         onClick = { onShiftManualLyricsOffset(500L) },
                         modifier = Modifier
                             .weight(1f)
+                            .height(42.dp)
                             .testTag("lyrics_simple_later")
                     ) { Text("+0,5 dtk") }
                 }
@@ -205,6 +212,7 @@ fun LyricsToolsBottomSheet(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(46.dp)
                         .testTag("lyrics_simple_upload")
                 ) {
                     Text(
