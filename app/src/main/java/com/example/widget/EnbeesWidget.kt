@@ -620,7 +620,7 @@ private fun buildStripRemoteViews(
     views.setTextColor(R.id.widget_artist, mutedColor)
     views.setImageViewBitmap(
         R.id.widget_play,
-        playSquareBitmap(snapshot.isPlaying, colors.accent, colors.onAccent)
+        playButtonBitmap(snapshot.isPlaying, colors.accent, colors.onAccent)
     )
     views.setInt(R.id.widget_prev, "setColorFilter", textColor)
     views.setInt(R.id.widget_next, "setColorFilter", textColor)
@@ -767,31 +767,6 @@ private fun solidRoundedBitmap(color: Int, width: Int, height: Int, radiusPx: Fl
     return out
 }
 
-private fun playSquareBitmap(isPlaying: Boolean, accent: Int, onAccent: Int): Bitmap {
-    val size = 144
-    val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(out)
-    canvas.drawRoundRect(
-        RectF(2f, 2f, size - 2f, size - 2f), 62f, 62f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, 232) }
-    )
-    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = withAlpha(onAccent, 242)
-    }
-    if (isPlaying) {
-        canvas.drawRoundRect(RectF(48f, 42f, 64f, 102f), 5f, 5f, glyph)
-        canvas.drawRoundRect(RectF(80f, 42f, 96f, 102f), 5f, 5f, glyph)
-    } else {
-        val path = Path().apply {
-            moveTo(56f, 40f)
-            lineTo(104f, 72f)
-            lineTo(56f, 104f)
-            close()
-        }
-        canvas.drawPath(path, glyph)
-    }
-    return out
-}
 
 /**
  * The Enbees emblem with its black surround removed and enlarged,
