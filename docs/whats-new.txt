@@ -1,5 +1,9 @@
 • Kontribusi revisi lirik tersinkron komunitas
+• Geser lirik simpel ±0,5 detik, langsung upload revisi
+• Lirik revisi tampil apa adanya tanpa digeser AI
 • Label format mengikuti decoder asli
-• Widget layar utama 4×1, 4×2, 4×4 mengikuti tema, daftar mengikuti ukuran widget
+• Widget layar utama 4×1, 4×2, 4×4 logo Enbees di kiri, daftar mengikuti ukuran widget
 • Folder pustaka bisa disembunyikan dari ikon folder
+• Lagu online macet loading pulih atau terlewat sendiri
+• Layout kaset lebih real ala DAP
 • Perbaikan bug dan peningkatan performa
