@@ -165,6 +165,58 @@ fun CassetteTapePlayerLayout(
 
                     // Full internal clear-shell mechanics + live transferring brown ferric oxide reels
                     Canvas(modifier = Modifier.fillMaxSize()) {
+                        // Real DAP cassette face (Snowsky Echo style,
+                        // user reference 2026-12-30): dark shell, teal
+                        // printed label, framed tape window. Original
+                        // drawing, both reels keep real tape physics.
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF2A3438),
+                                    Color(0xFF141A1D),
+                                    Color(0xFF1E2A2E)
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height)
+                            ),
+                            cornerRadius = CornerRadius(44f, 44f)
+                        )
+                        // Teal printed label panel
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF175E63),
+                                    Color(0xFF0E3E46),
+                                    Color(0xFF123F45)
+                                ),
+                                start = Offset(size.width * 0.07f, size.height * 0.16f),
+                                end = Offset(size.width * 0.93f, size.height * 0.80f)
+                            ),
+                            topLeft = Offset(size.width * 0.07f, size.height * 0.16f),
+                            size = Size(size.width * 0.86f, size.height * 0.64f),
+                            cornerRadius = CornerRadius(18f, 18f)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF9ADBE8).copy(alpha = 0.55f),
+                            topLeft = Offset(size.width * 0.07f, size.height * 0.16f),
+                            size = Size(size.width * 0.86f, size.height * 0.64f),
+                            cornerRadius = CornerRadius(18f, 18f),
+                            style = Stroke(width = 2f)
+                        )
+                        // Tape window inset with inner shadow edge
+                        drawRoundRect(
+                            color = Color(0xFF07181C).copy(alpha = 0.88f),
+                            topLeft = Offset(size.width * 0.13f, size.height * 0.30f),
+                            size = Size(size.width * 0.74f, size.height * 0.42f),
+                            cornerRadius = CornerRadius(14f, 14f)
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.28f),
+                            topLeft = Offset(size.width * 0.13f, size.height * 0.30f),
+                            size = Size(size.width * 0.74f, size.height * 0.42f),
+                            cornerRadius = CornerRadius(14f, 14f),
+                            style = Stroke(width = 1.6f)
+                        )
                         // Subtle translucent polycarbonate body tint (smoke-clear 2000s plastic)
                         drawRoundRect(
                             brush = Brush.linearGradient(
@@ -437,7 +489,7 @@ fun CassetteTapePlayerLayout(
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 14.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xEBF6F0E6))
+                            .background(Color(0xE60B2228))
                             .border(0.9.dp, Color.Black.copy(alpha = 0.20f), RoundedCornerShape(8.dp))
                     ) {
                         Row(
@@ -449,18 +501,18 @@ fun CassetteTapePlayerLayout(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "SIDE A  •  ENBEES MUSIC",
+                                text = "A  •  ENBEES  •  " + formatDurationClock(positionMs),
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF181414)
+                                color = Color(0xFFBFEFF5)
                             )
                             Text(
                                 text = track.formatLabel.ifBlank { "STEREO" },
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF181414)
+                                color = Color(0xFFBFEFF5)
                             )
                         }
 
@@ -483,14 +535,14 @@ fun CassetteTapePlayerLayout(
                                     text = track.displayTitle(),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1C1917),
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = track.displayArtist(),
                                     fontSize = 9.5.sp,
-                                    color = Color(0xFF57534E),
+                                    color = Color(0xFFBFEFF5).copy(alpha = 0.75f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1330,6 +1382,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTapeReelHub(
     drawCircle(Color(0xFFF5F3EE), radius = radius, center = center)
     drawCircle(Color(0xFF9E9B95), radius = radius, center = center, style = Stroke(width = 1.6f))
     drawCircle(Color(0xFF1A1717), radius = radius * 0.56f, center = center)
+    drawCircle(Color(0xFFC0392B), radius = radius * 0.30f, center = center)
+    drawCircle(Color(0xFFF5F3EE), radius = radius * 0.13f, center = center)
     rotate(degrees = angleDeg, pivot = center) {
         for (k in 0 until 6) {
             val a = Math.toRadians(k * 60.0)
