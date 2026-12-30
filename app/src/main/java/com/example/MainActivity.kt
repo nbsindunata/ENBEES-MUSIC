@@ -20,6 +20,9 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(startupTheme.previewBg.toArgb()))
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        // Redraw home-screen widgets on open so a design change in an
+        // app update shows immediately instead of the old bitmap.
+        com.example.widget.EnbeesWidgetUpdater.updateAll(this)
         handleOpenNowPlayingIntent(intent)
         val barStyle = if (startupTheme.isDark) {
             SystemBarStyle.dark(Color.TRANSPARENT)

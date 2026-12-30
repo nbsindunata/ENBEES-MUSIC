@@ -13,8 +13,8 @@
             android:id="@+id/widget_paper"
             android:layout_width="match_parent"
             android:layout_height="50dp"
-            android:layout_gravity="center_vertical|start"
-            android:layout_marginEnd="70dp"
+            android:layout_gravity="center_vertical|end"
+            android:layout_marginStart="70dp"
             android:scaleType="fitXY"
             android:contentDescription="@null" />
 
@@ -23,8 +23,8 @@
             android:layout_height="match_parent"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="14dp"
-            android:paddingEnd="112dp">
+            android:paddingStart="112dp"
+            android:paddingEnd="14dp">
 
             <LinearLayout
                 android:id="@+id/widget_title_block"
@@ -93,7 +93,7 @@
         <FrameLayout
             android:layout_width="96dp"
             android:layout_height="96dp"
-            android:layout_gravity="center_vertical|end">
+            android:layout_gravity="center_vertical|start">
 
             <ImageView
                 android:id="@+id/widget_logo_disc"
@@ -106,7 +106,7 @@
                 android:id="@+id/widget_play"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:layout_gravity="bottom|start"
+                android:layout_gravity="bottom|end"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Putar atau jeda" />
         </FrameLayout>
