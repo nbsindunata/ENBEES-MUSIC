@@ -908,6 +908,7 @@ fun EnbeesApp(
                         onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
                         onApplyLyricCandidate = viewModel::applyLyricCandidate,
                         onSaveManualLyrics = viewModel::saveManualLyrics,
+                        onSaveRevisedLyrics = viewModel::saveRevisedLyrics,
                         onImportLrcFile = { safLrcLauncher.launch(arrayOf("*/*")) },
                         onDismissLyricsStatus = viewModel::dismissLyricsStatus,
                         onSetSleepTimer = viewModel::setSleepTimerMinutes,

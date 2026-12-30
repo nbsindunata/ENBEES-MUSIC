@@ -2258,6 +2258,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun saveManualLyrics(trackUri: String, rawText: String) =
         saveManualLyricsImpl(trackUri = trackUri, rawText = rawText)
 
+    fun saveRevisedLyrics(trackUri: String, rawText: String) =
+        saveRevisedLyricsImpl(trackUri = trackUri, rawText = rawText)
+
     fun importLrcFile(trackUri: String, uri: Uri) =
         importLrcFileImpl(trackUri = trackUri, uri = uri)
 

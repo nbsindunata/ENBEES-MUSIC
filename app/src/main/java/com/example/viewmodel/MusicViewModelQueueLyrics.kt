@@ -1258,6 +1258,26 @@ internal fun MusicViewModel.saveManualLyricsImpl(trackUri: String, rawText: Stri
     }
 }
 
+/**
+ * After a revision upload succeeds, the shifted lyrics become this
+ * track's local lyrics and the shift that produced them is cleared,
+ * so replaying the song uses the revision exactly as uploaded
+ * instead of the old lyrics plus a stale offset (2026-12-30).
+ */
+internal fun MusicViewModel.saveRevisedLyricsImpl(trackUri: String, rawText: String) {
+    viewModelScope.launch {
+        lyricsRepository.saveManualLyrics(trackUri, rawText)
+        localLyricsSyncPrefs().edit()
+            .remove("manual_${trackUri.hashCode()}")
+            .apply()
+        _localLyricsCalibration.value =
+            _localLyricsCalibration.value?.takeIf { it.trackUri == trackUri }
+                ?.copy(shiftMs = 0L, manualOffsetMs = 0L, scale = 1.0)
+        _lyricsStatus.value =
+            LyricsUiStatus.Message("Revisi lirik dipakai di lagu ini")
+    }
+}
+
 internal fun MusicViewModel.importLrcFileImpl(trackUri: String, uri: Uri) {
     viewModelScope.launch {
         val ok = lyricsRepository.importLrcFile(trackUri, uri)

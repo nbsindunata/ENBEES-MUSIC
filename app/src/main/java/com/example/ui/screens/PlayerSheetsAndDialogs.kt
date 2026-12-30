@@ -115,6 +115,7 @@ fun LyricsToolsBottomSheet(
     hasSyncedLyrics: Boolean,
     localLyricsCalibration: LocalLyricsCalibration?,
     onShiftManualLyricsOffset: (Long) -> Unit = {},
+    onSaveRevisedLyrics: (String, String) -> Unit = { _, _ -> },
     onFetchOnline: () -> Unit,
     onOpenSearchDialog: () -> Unit,
     onImportLrc: () -> Unit,
@@ -331,7 +332,10 @@ fun LyricsToolsBottomSheet(
                                 },
                                 Toast.LENGTH_LONG
                             ).show()
-                            if (result.ok) onDismiss()
+                            if (result.ok) {
+                                onSaveRevisedLyrics(track.uriString, shifted)
+                                onDismiss()
+                            }
                         }
                     },
                     enabled = !simpleUploading,
