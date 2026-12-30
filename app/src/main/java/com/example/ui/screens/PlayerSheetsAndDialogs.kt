@@ -120,7 +120,11 @@ fun LyricsToolsBottomSheet(
 ) {
     val accents = LocalEnbeesAccents.current
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showSimpleUploadConfirm by remember { mutableStateOf(false) }
+    var simpleUploading by remember { mutableStateOf(false) }
+    val simpleUploadScope = rememberCoroutineScope()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -151,6 +155,65 @@ fun LyricsToolsBottomSheet(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
+
+
+            if (hasSyncedLyrics) {
+                // Simple path first: most people will never open the
+                // full lyrics editor. Shift by half a second until it
+                // feels right, then upload for everyone.
+                val manualOffsetMs = localLyricsCalibration?.manualOffsetMs ?: 0L
+                Text(
+                    text = "Lirik tidak pas?",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = accents.goldAccent
+                )
+                Text(
+                    text = "Geser 0,5 detik sampai pas dengan vokal, " +
+                        "lalu upload biar pengguna lain ikut enak.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onShiftManualLyricsOffset(-500L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyrics_simple_earlier")
+                    ) { Text("−0,5 dtk") }
+                    Text(
+                        text = String.format(Locale.US, "%+.1fs", manualOffsetMs / 1000f),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lyrics_simple_offset_value")
+                    )
+                    OutlinedButton(
+                        onClick = { onShiftManualLyricsOffset(500L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("lyrics_simple_later")
+                    ) { Text("+0,5 dtk") }
+                }
+                Button(
+                    onClick = { showSimpleUploadConfirm = true },
+                    enabled = !simpleUploading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accents.goldAccent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lyrics_simple_upload")
+                ) {
+                    Text(
+                        if (simpleUploading) "Mengirim..." else "Upload Revisi",
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            }
 
             SheetActionRow(
                 icon = Icons.Outlined.CloudDownload,
@@ -207,63 +270,80 @@ fun LyricsToolsBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("lyrics_local_sync_status")
                 )
-                val manualOffsetMs = localLyricsCalibration?.manualOffsetMs ?: 0L
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = strings.manualLyricsOffsetTitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accents.goldAccent
-                    )
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "%+.1fs",
-                            manualOffsetMs / 1000f
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("lyrics_manual_offset_value")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextButton(
-                        onClick = { onShiftManualLyricsOffset(-500L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lyrics_manual_offset_earlier")
-                    ) {
-                        Icon(Icons.Filled.Remove, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.manualLyricsOffsetEarlier)
-                    }
-                    TextButton(
-                        onClick = { onShiftManualLyricsOffset(500L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lyrics_manual_offset_later")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.manualLyricsOffsetLater)
-                    }
-                    if (manualOffsetMs != 0L) {
-                        TextButton(
-                            onClick = { onShiftManualLyricsOffset(-manualOffsetMs) },
-                            modifier = Modifier.testTag("lyrics_manual_offset_reset")
-                        ) {
-                            Text(strings.manualLyricsOffsetReset)
-                        }
-                    }
-                }
             }
         }
+    }
+
+    if (showSimpleUploadConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!simpleUploading) showSimpleUploadConfirm = false
+            },
+            title = { Text("Upload Revisi Lirik?") },
+            text = {
+                Text(
+                    "Lirik lagu ini dengan geseran waktumu dikirim ke server " +
+                        "lirik Enbees dan langsung bisa dipakai pengguna lain " +
+                        "sebagai pilihan \"Revisi Enbees Music\"."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val synced = lyrics?.syncedLyrics.orEmpty()
+                        if (synced.isBlank()) {
+                            showSimpleUploadConfirm = false
+                            return@Button
+                        }
+                        simpleUploading = true
+                        val totalShiftMs =
+                            (localLyricsCalibration?.shiftMs ?: 0L) +
+                                (localLyricsCalibration?.manualOffsetMs ?: 0L)
+                        val shifted = if (totalShiftMs != 0L) {
+                            LrcParser.shiftAllTimestamps(synced, totalShiftMs)
+                        } else {
+                            synced
+                        }
+                        simpleUploadScope.launch {
+                            val result = EnbeesLyricsCommunity.submitRevision(
+                                title = track.title,
+                                artist = track.artist,
+                                album = track.album,
+                                durationSec = track.durationMs / 1000.0,
+                                rawLyrics = shifted
+                            )
+                            simpleUploading = false
+                            showSimpleUploadConfirm = false
+                            Toast.makeText(
+                                context,
+                                if (result.ok) {
+                                    "Revisi diterbitkan. Langsung bisa dipakai pengguna lain."
+                                } else {
+                                    "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}"
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                            if (result.ok) onDismiss()
+                        }
+                    },
+                    enabled = !simpleUploading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accents.goldAccent
+                    )
+                ) {
+                    Text(
+                        if (simpleUploading) "Mengirim..." else "Upload",
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSimpleUploadConfirm = false },
+                    enabled = !simpleUploading
+                ) { Text("Batal") }
+            }
+        )
     }
 }
 
