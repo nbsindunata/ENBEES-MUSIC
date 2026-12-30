@@ -939,8 +939,8 @@ fun ManualLyricsEditDialog(
                 val issuePart = result.issueNumber?.let { " (pengajuan #$it)" } ?: ""
                 Toast.makeText(
                     context,
-                    "Revisi terkirim$issuePart. Tampil untuk pengguna lain " +
-                        "setelah disetujui pengelola.",
+                    "Revisi diterbitkan$issuePart. Langsung bisa dipakai " +
+                        "pengguna lain.",
                     Toast.LENGTH_LONG
                 ).show()
                 onDismiss()
@@ -962,7 +962,7 @@ fun ManualLyricsEditDialog(
                         "tidak perlu mengubah satu per satu. " +
                         "Upload Revisi mengirim langsung dari aplikasi ke server lirik " +
                         "Enbees, tanpa browser dan tanpa login GitHub; tampil untuk " +
-                        "pengguna lain setelah disetujui pengelola.",
+                        "pengguna lain begitu terkirim.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1133,8 +1133,8 @@ fun ManualLyricsEditDialog(
                     text = "Judul, artis, durasi, dan lirik ini dikirim langsung dari " +
                         "aplikasi ke server lirik Enbees, selesai di sini tanpa browser " +
                         "dan tanpa login GitHub. Revisi tampil sebagai pilihan " +
-                        "\"Revisi Enbees Music\" untuk pengguna lain setelah " +
-                        "disetujui pengelola.",
+                        "\"Revisi Enbees Music\" dan langsung bisa dipakai " +
+                        "pengguna lain.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
