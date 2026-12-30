@@ -1018,6 +1018,64 @@ internal fun MusicViewModel.handleRequestStreamHealing(
     return true
 }
 
+
+/**
+ * A stream can sit in STATE_BUFFERING forever without ever raising
+ * onPlayerError (slow/dead ccMixter-style hosts, video 2026-12-30:
+ * track after track stuck at 0:00 with the morphing loader). Healing
+ * only ran on player errors, so nothing recovered or skipped.
+ * Nine seconds of buffering with no position progress is a dead
+ * stream: heal it, and the existing budget then advances the queue.
+ */
+internal fun shouldTriggerBufferingWatchdog(
+    bufferingMs: Long,
+    startPositionMs: Long,
+    currentPositionMs: Long
+): Boolean =
+    bufferingMs >= 9_000L && currentPositionMs <= startPositionMs + 500L
+
+internal fun MusicViewModel.observeBufferingWatchdog() {
+    viewModelScope.launch {
+        playbackState
+            .map { Triple(it.currentTrack?.stableId, it.isBuffering, it.isPlaying) }
+            .distinctUntilChanged()
+            .collectLatest { (stableId, buffering, playing) ->
+                if (stableId.isNullOrBlank() || !buffering || !playing) {
+                    return@collectLatest
+                }
+                val track = playbackState.value.currentTrack ?: return@collectLatest
+                if (!track.isOnlineStream) return@collectLatest
+                val startPositionMs = playbackState.value.positionMs
+                delay(9_000L)
+                val now = playbackState.value
+                val current = now.currentTrack ?: return@collectLatest
+                if (current.stableId != stableId || !now.isBuffering || !now.isPlaying) {
+                    return@collectLatest
+                }
+                if (!shouldTriggerBufferingWatchdog(
+                        bufferingMs = 9_000L,
+                        startPositionMs = startPositionMs,
+                        currentPositionMs = now.positionMs
+                    )
+                ) {
+                    return@collectLatest
+                }
+                Log.w(
+                    MusicViewModel.TAG,
+                    "Buffering watchdog: ${current.stableId} stuck at " +
+                        "${now.positionMs}ms, healing"
+                )
+                audioPlayerManager.setSelfHealingStatus(healing = true, errorMessage = null)
+                handleRequestStreamHealing(
+                    track = current,
+                    resumePositionMs = now.positionMs.coerceAtLeast(0L),
+                    errorCode = 2002,
+                    errorMessage = "Buffering timeout"
+                )
+            }
+    }
+}
+
 internal fun MusicViewModel.observeAutoFetchLyrics() {
     viewModelScope.launch {
         combine(

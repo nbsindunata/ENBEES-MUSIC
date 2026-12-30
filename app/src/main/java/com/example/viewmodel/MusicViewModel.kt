@@ -757,6 +757,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         observeSmartShuffleTransitionBanners()
         observeWidgetPublishing()
         observeWidgetPlayRequests()
+        observeBufferingWatchdog()
     }
 
     private fun observeWidgetPublishing() {

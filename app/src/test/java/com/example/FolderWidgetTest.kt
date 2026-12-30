@@ -6,6 +6,7 @@ import com.example.viewmodel.libraryFolderKeyForTrack
 import com.example.viewmodel.libraryFolderSummaries
 import com.example.widget.widgetNextRows
 import com.example.repository.OnlineStreamHelpers
+import com.example.viewmodel.shouldTriggerBufferingWatchdog
 import com.example.widget.widgetRowCapacity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -101,6 +102,14 @@ class FolderWidgetTest {
         val fallback = listOf(track("a"), track("b"), track("f1"))
         val rows = widgetNextRows(queue, currentIndex = 0, currentStableId = "a", fallback = fallback)
         assertEquals(listOf("b", "f1"), rows.map { it.stableId })
+    }
+
+    @Test
+    fun bufferingWatchdog_onlyWhenStuck() {
+        assertTrue(shouldTriggerBufferingWatchdog(9_000L, 0L, 0L))
+        assertTrue(shouldTriggerBufferingWatchdog(12_000L, 30_000L, 30_400L))
+        assertEquals(false, shouldTriggerBufferingWatchdog(8_000L, 0L, 0L))
+        assertEquals(false, shouldTriggerBufferingWatchdog(9_000L, 0L, 5_000L))
     }
 
     @Test
