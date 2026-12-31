@@ -76,6 +76,13 @@ object AudioEngineBridge {
         }
     }
 
+    fun notifyUsbDeviceReattached() {
+        // DAC unplug/replug left the sample rate unsynced and
+        // playback turned chipmunk (2026-12-31). Reuse the
+        // driver-change path: renegotiate + restart renderer.
+        _onDriverOrFormatChanged.value = System.nanoTime()
+    }
+
     fun updateUsbBitPerfectState(state: UsbBitPerfectState) {
         _usbBitPerfectState.value = state
     }

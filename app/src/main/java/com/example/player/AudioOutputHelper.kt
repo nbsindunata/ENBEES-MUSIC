@@ -57,6 +57,14 @@ class AudioOutputHelper(private val context: Context) {
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             refresh()
+            val usbAdded = addedDevices?.any { device ->
+                device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+            } == true
+            if (usbAdded) {
+                AudioEngineBridge.notifyUsbDeviceReattached()
+            }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
