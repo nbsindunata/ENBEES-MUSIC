@@ -1088,7 +1088,14 @@ class OnlineTrackDownloader(
                 ct.contains("mpeg") || urlNoQuery.endsWith(".mp3") || label == "MP3" || trackMime == "audio/mpeg" ->
                     AudioFileFormatMeta("mp3", "audio/mpeg", "MP3")
                 ct.contains("webm") || trackMime.contains("webm") || urlNoQuery.endsWith(".webm") ->
-                    AudioFileFormatMeta("webm", "audio/webm", if (label == "OPUS" || ct.contains("opus")) "OPUS" else "WEBM")
+                    // YouTube home streams are Opus in a WebM
+                    // container. MediaStore's audio collection
+                    // rejects the audio/webm MIME type outright
+                    // ("Download failed: Unsupported MIME type
+                    // audio/webm", 2026-12-31), so publish the
+                    // same bytes as .opus/audio-opus, which
+                    // MediaStore accepts and players sniff fine.
+                    AudioFileFormatMeta("opus", "audio/opus", "OPUS")
                 ct.contains("opus") || urlNoQuery.endsWith(".opus") ->
                     AudioFileFormatMeta("opus", "audio/opus", "OPUS")
                 ct.contains("ogg") || urlNoQuery.endsWith(".ogg") || label == "OGG" ->
