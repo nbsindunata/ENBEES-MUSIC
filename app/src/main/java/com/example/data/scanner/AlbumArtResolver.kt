@@ -20,7 +20,35 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
+data class PendingArtworkEmbed(
+    val trackTitle: String,
+    val trackUri: String,
+    val taggedFilePath: String
+)
+
 object AlbumArtResolver {
+
+    // Artwork found and tagged, but Android needs the user's
+    // consent to write the song file. The UI explains and asks;
+    // declining keeps the artwork saved inside Enbees only.
+    val pendingArtworkEmbed =
+        kotlinx.coroutines.flow.MutableStateFlow<PendingArtworkEmbed?>(null)
+
+    fun resolvePendingArtworkEmbed(context: Context, granted: Boolean) {
+        val pending = pendingArtworkEmbed.value ?: return
+        pendingArtworkEmbed.value = null
+        val tmp = File(pending.taggedFilePath)
+        if (granted && tmp.isFile) {
+            runCatching {
+                context.applicationContext.contentResolver
+                    .openOutputStream(Uri.parse(pending.trackUri), "wt")
+                    ?.use { output ->
+                        tmp.inputStream().use { input -> input.copyTo(output) }
+                    }
+            }
+        }
+        tmp.delete()
+    }
 
     private val memoryCache = object : LruCache<String, ByteArray>(10 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
@@ -207,10 +235,24 @@ object AlbumArtResolver {
                 tmp.delete()
                 return
             }
-            resolver.openOutputStream(uri, "wt")?.use { output ->
-                tmp.inputStream().use { input -> input.copyTo(output) }
+            val written = runCatching {
+                resolver.openOutputStream(uri, "wt")?.use { output ->
+                    tmp.inputStream().use { input -> input.copyTo(output) }
+                } != null
+            }.getOrDefault(false)
+            if (written) {
+                tmp.delete()
+            } else if (pendingArtworkEmbed.value == null) {
+                // Ask the user, with an explanation, instead of
+                // silently giving up on embedding.
+                pendingArtworkEmbed.value = PendingArtworkEmbed(
+                    trackTitle = track.title,
+                    trackUri = track.uriString,
+                    taggedFilePath = tmp.absolutePath
+                )
+            } else {
+                tmp.delete()
             }
-            tmp.delete()
         }
     }
 

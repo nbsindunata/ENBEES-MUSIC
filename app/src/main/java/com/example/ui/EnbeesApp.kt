@@ -417,6 +417,62 @@ fun EnbeesApp(
                 viewModel.onMediaDeletePermissionResult(result.resultCode == Activity.RESULT_OK)
             }
 
+            val artworkWriteLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                com.example.data.scanner.AlbumArtResolver
+                    .resolvePendingArtworkEmbed(
+                        context, result.resultCode == Activity.RESULT_OK
+                    )
+            }
+            val pendingArtworkEmbed by com.example.data.scanner.AlbumArtResolver
+                .pendingArtworkEmbed.collectAsStateWithLifecycle()
+            pendingArtworkEmbed?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = {
+                        com.example.data.scanner.AlbumArtResolver
+                            .resolvePendingArtworkEmbed(context, false)
+                    },
+                    title = { Text("Simpan artwork ke file lagu?") },
+                    text = {
+                        Text(
+                            "Artwork untuk \u201C${pending.trackTitle}\u201D sudah " +
+                                "ditemukan. Android meminta izinmu untuk " +
+                                "menanamnya ke file lagu, supaya cover " +
+                                "ikut file ke mana pun dan tidak perlu " +
+                                "dicari lagi. Kalau tidak mau, artwork " +
+                                "tetap tersimpan di Enbees dan tampil " +
+                                "setiap lagu ini dibuka."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            runCatching {
+                                val request = android.provider.MediaStore
+                                    .createWriteRequest(
+                                        context.contentResolver,
+                                        listOf(android.net.Uri.parse(pending.trackUri))
+                                    )
+                                artworkWriteLauncher.launch(
+                                    IntentSenderRequest.Builder(
+                                        request.intentSender
+                                    ).build()
+                                )
+                            }.onFailure {
+                                com.example.data.scanner.AlbumArtResolver
+                                    .resolvePendingArtworkEmbed(context, false)
+                            }
+                        }) { Text("Izinkan") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            com.example.data.scanner.AlbumArtResolver
+                                .resolvePendingArtworkEmbed(context, false)
+                        }) { Text("Simpan di Enbees saja") }
+                    }
+                )
+            }
+
             LaunchedEffect(pendingOpenNowPlaying, playbackState.currentTrack) {
                 if (pendingOpenNowPlaying && playbackState.currentTrack != null) {
                     showNowPlaying = true
