@@ -484,7 +484,7 @@ fun EnbeesApp(
             }
 
             LaunchedEffect(Unit) {
-                kotlinx.coroutines.launch {
+                launch {
                     com.example.data.lyrics.EnbeesLyricsCommunity
                         .retryPendingUploads(context)
                 }
