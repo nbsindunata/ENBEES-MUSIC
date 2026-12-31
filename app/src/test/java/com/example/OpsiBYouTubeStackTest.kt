@@ -250,7 +250,7 @@ class OpsiBYouTubeStackTest {
     }
 
     @Test
-    fun onlineTrackDownloader_savesWebmOpusAsWebmAndMp4AsM4a() {
+    fun onlineTrackDownloader_savesWebmOpusAsOpusAndMp4AsM4a() {
         val baseTrack = TrackEntity(
             uriString = "https://rr1---sn.googlevideo.com/videoplayback?itag=251",
             title = "Test Track",
@@ -270,8 +270,8 @@ class OpsiBYouTubeStackTest {
             contentType = "audio/webm; codecs=opus",
             track = baseTrack
         )
-        assertEquals("webm", webmMeta.extension)
-        assertEquals("audio/webm", webmMeta.mimeType)
+        assertEquals("opus", webmMeta.extension)
+        assertEquals("audio/opus", webmMeta.mimeType)
         assertEquals("OPUS", webmMeta.formatLabel)
 
         val mp4Meta = OnlineTrackDownloader.resolveAudioFormatMeta(
