@@ -45,6 +45,7 @@ struct IsocSession {
     std::atomic<uint64_t> flushGeneration{0};
     std::atomic<uint64_t> framesSubmitted{0};
     std::atomic<double> feedbackFramesPerPacket{0.0};
+    std::atomic<float> volumeGain{1.0f};
 
     std::mutex ringMutex;
     std::vector<uint8_t> ringBuffer;
@@ -89,6 +90,26 @@ struct IsocSession {
         if (toRead < len) {
             // Pad underrun tail with silence to keep DAC clock locked without pops.
             memset(dst + toRead, 0, len - toRead);
+        }
+        // Apply user volume at consumption time, not write time:
+        // the ring holds seconds of PCM, so write-time scaling made
+        // volume changes lag seconds behind (2026-12-31).
+        float gain = volumeGain.load(std::memory_order_relaxed);
+        if (gain < 0.999f && toRead > 0) {
+            float perceptual = gain * gain;
+            int slot = bytesPerSample < 2 ? 2 : (bytesPerSample > 4 ? 4 : bytesPerSample);
+            for (size_t i = 0; i + slot <= toRead; i += slot) {
+                int32_t sample = 0;
+                for (int b = slot - 1; b >= 0; b--) {
+                    sample = (sample << 8) | dst[i + b];
+                }
+                int shift = 32 - slot * 8;
+                sample = (sample << shift) >> shift;
+                int32_t out = static_cast<int32_t>(sample * perceptual);
+                for (int b = 0; b < slot; b++) {
+                    dst[i + b] = static_cast<uint8_t>((out >> (b * 8)) & 0xFF);
+                }
+            }
         }
         return toRead;
     }
@@ -377,6 +398,18 @@ Java_com_example_player_usb_UsbUserSpaceDriver_nativeWrite(
     size_t written = session->writePcm(reinterpret_cast<const uint8_t*>(ptr + offset), static_cast<size_t>(safeLen));
     env->ReleaseByteArrayElements(data, ptr, JNI_ABORT);
     return static_cast<jint>(written);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_player_usb_UsbUserSpaceDriver_nativeSetVolumeGain(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jlong handle,
+        jfloat gain) {
+    if (handle == 0L) return;
+    auto* session = reinterpret_cast<IsocSession*>(handle);
+    float clamped = gain < 0.0f ? 0.0f : (gain > 1.0f ? 1.0f : gain);
+    session->volumeGain.store(clamped, std::memory_order_release);
 }
 
 extern "C" JNIEXPORT void JNICALL

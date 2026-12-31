@@ -346,6 +346,32 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        var lastExclusiveActiveSignature: String? = null
+        serviceScope.launch {
+            AudioEngineBridge.usbBitPerfectState.collect { state ->
+                val active = state.status.name.startsWith("ACTIVE")
+                val signature = if (active) {
+                    "${state.dacName}|${state.lockedSampleRateHz}|${state.lockedBitDepth}"
+                } else null
+                if (signature != null && signature != lastExclusiveActiveSignature) {
+                    lastExclusiveActiveSignature = signature
+                    withContext(Dispatchers.Main) {
+                        // Exclusive engaging mid-track was silent
+                        // until Next (2026-12-31): restart the
+                        // renderer at the same position.
+                        if (player.isPlaying && player.currentMediaItem != null) {
+                            player.seekTo(
+                                player.currentMediaItemIndex,
+                                player.currentPosition
+                            )
+                        }
+                    }
+                } else if (!active) {
+                    lastExclusiveActiveSignature = null
+                }
+            }
+        }
+
         serviceScope.launch {
             AudioEngineBridge.onDriverOrFormatChanged.collect {
                 withContext(Dispatchers.Main) {
