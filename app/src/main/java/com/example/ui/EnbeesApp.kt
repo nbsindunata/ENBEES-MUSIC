@@ -433,18 +433,8 @@ fun EnbeesApp(
                         com.example.data.scanner.AlbumArtResolver
                             .resolvePendingArtworkEmbed(context, false)
                     },
-                    title = { Text("Simpan artwork ke file lagu?") },
-                    text = {
-                        Text(
-                            "Artwork untuk \u201C${pending.trackTitle}\u201D sudah " +
-                                "ditemukan. Android meminta izinmu untuk " +
-                                "menanamnya ke file lagu, supaya cover " +
-                                "ikut file ke mana pun dan tidak perlu " +
-                                "dicari lagi. Kalau tidak mau, artwork " +
-                                "tetap tersimpan di Enbees dan tampil " +
-                                "setiap lagu ini dibuka."
-                        )
-                    },
+                    title = { Text(strings.artworkEmbedTitle) },
+                    text = { Text(strings.artworkEmbedBodyFormat.format(pending.trackTitle)) },
                     confirmButton = {
                         TextButton(onClick = {
                             runCatching {
@@ -462,13 +452,13 @@ fun EnbeesApp(
                                 com.example.data.scanner.AlbumArtResolver
                                     .resolvePendingArtworkEmbed(context, false)
                             }
-                        }) { Text("Izinkan") }
+                        }) { Text(strings.artworkEmbedAllow) }
                     },
                     dismissButton = {
                         TextButton(onClick = {
                             com.example.data.scanner.AlbumArtResolver
                                 .resolvePendingArtworkEmbed(context, false)
-                        }) { Text("Simpan di Enbees saja") }
+                        }) { Text(strings.artworkEmbedKeepInApp) }
                     }
                 )
             }

@@ -276,6 +276,15 @@ AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
     discordAutoShareTitle = "Bagikan Status Dengar"
     discordAutoShareDesc = "Kirim lagu yang diputar secara otomatis ke Discord"
     discordDisconnectButton = "Putuskan"
+    artworkEmbedTitle = "Simpan artwork ke file lagu?"
+    artworkEmbedBodyFormat =
+        "Artwork untuk \u201C%s\u201D sudah ditemukan. Android meminta " +
+            "izinmu untuk menanamnya ke file lagu, supaya cover ikut " +
+            "file ke mana pun dan tidak perlu dicari lagi. Kalau " +
+            "tidak mau, artwork tetap tersimpan di Enbees dan tampil " +
+            "setiap lagu ini dibuka."
+    artworkEmbedAllow = "Izinkan"
+    artworkEmbedKeepInApp = "Simpan di Enbees saja"
 }
 
 fun englishStrings(): AppStrings = AppStrings().apply {

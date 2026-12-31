@@ -331,6 +331,16 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var updateReadyTitle: String = "Update ready to install"
     var updateInstallButton: String = "Install Now"
     var updateErrorTitle: String = "Update failed"
+    // Artwork embed consent
+    var artworkEmbedTitle: String = "Save artwork into the song file?"
+    var artworkEmbedBodyFormat: String =
+        "Artwork for \u201C%s\u201D was found. Android needs your " +
+            "permission to embed it into the song file, so the cover " +
+            "travels with the file and never needs searching again. " +
+            "If you prefer not to, the artwork stays saved in Enbees " +
+            "and shows every time this song opens."
+    var artworkEmbedAllow: String = "Allow"
+    var artworkEmbedKeepInApp: String = "Keep in Enbees only"
 }
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }
