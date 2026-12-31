@@ -349,7 +349,8 @@ object EnbeesLyricsCommunity {
         artist: String,
         album: String,
         durationSec: Double,
-        rawLyrics: String
+        rawLyrics: String,
+        context: android.content.Context? = null
     ): SubmitResult = withContext(Dispatchers.IO) {
         // One automatic retry: a single dropped connection on mobile
         // data should not lose the upload (2026-12-30).
@@ -374,6 +375,19 @@ object EnbeesLyricsCommunity {
             lastFailure = failure
             if (attempt == 0) kotlinx.coroutines.delay(1_500L)
         }
+        // Queue it: a dropped connection must not lose the
+        // revision. Retried automatically on next app open.
+        if (context != null) {
+            runCatching {
+                val dir = java.io.File(
+                    context.applicationContext.filesDir, "pending_lyrics_uploads"
+                ).apply { mkdirs() }
+                val name = "pending_${System.currentTimeMillis()}.json"
+                java.io.File(dir, name).writeText(
+                    submissionJson(title, artist, album, durationSec, rawLyrics)
+                )
+            }
+        }
         SubmitResult(
             ok = false,
             issueNumber = null,
@@ -381,5 +395,28 @@ object EnbeesLyricsCommunity {
                 (lastFailure?.message?.takeIf { it.isNotBlank() }
                     ?.let { " ($it)" } ?: "")
         )
+    }
+
+    suspend fun retryPendingUploads(context: android.content.Context) {
+        withContext(Dispatchers.IO) {
+            val dir = java.io.File(
+                context.applicationContext.filesDir, "pending_lyrics_uploads"
+            )
+            val files = dir.listFiles()?.sortedBy { it.name } ?: return@withContext
+            for (file in files) {
+                val body = runCatching { file.readText() }.getOrNull() ?: continue
+                val ok = runCatching {
+                    val request = Request.Builder()
+                        .url(SUBMIT_URL)
+                        .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
+                        .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
+                    submitClient.newCall(request).execute().use { response ->
+                        parseSubmitResponse(response.code, response.body?.string()).ok
+                    }
+                }.getOrDefault(false)
+                if (ok) file.delete() else break
+            }
+        }
     }
 }

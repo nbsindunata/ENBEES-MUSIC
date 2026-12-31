@@ -484,6 +484,10 @@ fun EnbeesApp(
             }
 
             LaunchedEffect(Unit) {
+                kotlinx.coroutines.launch {
+                    com.example.data.lyrics.EnbeesLyricsCommunity
+                        .retryPendingUploads(context)
+                }
                 viewModel.attemptSilentGoogleSignIn(context)
                 val isGranted = ContextCompat.checkSelfPermission(
                     context,

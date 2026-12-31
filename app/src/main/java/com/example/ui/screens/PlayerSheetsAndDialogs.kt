@@ -314,7 +314,8 @@ Text(strings.lyricsUploadConfirmBody)
                                 artist = track.artist,
                                 album = track.album,
                                 durationSec = track.durationMs / 1000.0,
-                                rawLyrics = shifted
+                                rawLyrics = shifted,
+                                context = context
                             )
                             simpleUploading = false
                             showSimpleUploadConfirm = false
@@ -324,7 +325,7 @@ Text(strings.lyricsUploadConfirmBody)
                                     "Revisi diterbitkan. Langsung bisa dipakai pengguna lain."
                                 } else {
                                     "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}. " +
-                                        "Revisi tetap dipakai di HP ini, coba upload lagi nanti."
+                                        "Revisi tetap dipakai di HP ini dan akan diupload ulang otomatis."
                                 },
                                 Toast.LENGTH_LONG
                             ).show()
@@ -1019,7 +1020,8 @@ fun ManualLyricsEditDialog(
                 artist = trackArtist,
                 album = trackAlbum,
                 durationSec = durationSec,
-                rawLyrics = submittedText
+                rawLyrics = submittedText,
+                context = context
             )
             uploading = false
             showUploadConfirm = false
