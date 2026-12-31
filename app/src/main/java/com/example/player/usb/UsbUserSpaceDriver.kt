@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.util.Log
+import com.example.player.AudioEngineBridge
 
 /**
  * Describes a single USB Audio Class (UAC 1.0 / 2.0) streaming alternate setting
@@ -427,7 +428,29 @@ class UsbUserSpaceDriver {
     fun writePcm(data: ByteArray, offset: Int, length: Int): Int {
         val h = nativeHandle
         if (h == 0L) return -1
-        return nativeWrite(h, data, offset, length)
+        val gain = AudioEngineBridge.exclusiveVolumeGain
+        if (gain >= 0.999f) return nativeWrite(h, data, offset, length)
+        // Digital attenuation for user volume below max. At gain
+        // 1.0 samples pass untouched (bit-perfect); below that,
+        // hearing safety wins over purity.
+        val slot = activeSubSlotBytes.coerceIn(2, 4)
+        val scaled = data.copyOfRange(offset, offset + length)
+        val perceptual = gain * gain
+        var i = 0
+        while (i + slot <= scaled.size) {
+            var sample = 0
+            for (b in slot - 1 downTo 0) {
+                sample = (sample shl 8) or (scaled[i + b].toInt() and 0xFF)
+            }
+            val shift = 32 - slot * 8
+            sample = (sample shl shift) shr shift
+            val out = (sample * perceptual).toInt()
+            for (b in 0 until slot) {
+                scaled[i + b] = ((out shr (b * 8)) and 0xFF).toByte()
+            }
+            i += slot
+        }
+        return nativeWrite(h, scaled, 0, scaled.size)
     }
 
     fun flush() {

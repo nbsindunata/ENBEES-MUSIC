@@ -219,6 +219,8 @@ class AudioOutputHelper(private val context: Context) {
         runCatching {
             am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
         }
+        AudioEngineBridge.exclusiveVolumeGain =
+            (targetStep.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
         _state.value = _state.value.copy(
             volumeFraction = (targetStep.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f),
             currentVolumeStep = targetStep,

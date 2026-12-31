@@ -47,6 +47,13 @@ object AudioEngineBridge {
     private val _sleepTimerDeadlineMs = MutableStateFlow<Long?>(null)
     val sleepTimerDeadlineMs: StateFlow<Long?> = _sleepTimerDeadlineMs.asStateFlow()
 
+    // User volume for the exclusive USB path, which bypasses the
+    // system mixer: without this the DAC plays at full gain and
+    // neither the slider nor hardware keys can lower it
+    // (ear-hurting report, 2026-12-31). 1.0 = untouched samples.
+    @Volatile
+    var exclusiveVolumeGain: Float = 1f
+
     fun setSleepTimerDeadlineMs(deadlineMs: Long?) {
         _sleepTimerDeadlineMs.value = deadlineMs
     }
