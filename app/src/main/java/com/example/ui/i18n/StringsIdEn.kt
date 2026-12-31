@@ -285,6 +285,24 @@ AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
             "setiap lagu ini dibuka."
     artworkEmbedAllow = "Izinkan"
     artworkEmbedKeepInApp = "Simpan di Enbees saja"
+    whatsNewTitle = "Apa yang Baru..?"
+    lyricsNotInSyncTitle = "Lirik tidak pas?"
+    lyricsShiftHint =
+        "Geser 0,5 detik sampai pas dengan vokal, " +
+            "lalu upload biar pengguna lain ikut enak."
+    lyricsUploadRevision = "Upload Revisi"
+    lyricsSending = "Mengirim..."
+    lyricsSearchOnline = "Cari Lirik Online"
+    lyricsSearchOnlineSub = "Pilih kandidat lirik dari database LRCLIB"
+    lyricsImportLrc = "Impor file .lrc"
+    lyricsImportLrcSub = "Gunakan file lirik tersinkron lokal"
+    lyricsEditPaste = "Edit / Tempel Lirik"
+    lyricsEditPasteSub = "Format LRC maupun teks biasa"
+    lyricsUploadConfirmTitle = "Upload Revisi Lirik?"
+    lyricsUploadConfirmBody =
+        "Lirik lagu ini dengan geseran waktumu dikirim ke server " +
+            "lirik Enbees dan langsung bisa dipakai pengguna lain " +
+            "sebagai pilihan \u201CRevisi Enbees Music\u201D."
 }
 
 fun englishStrings(): AppStrings = AppStrings().apply {

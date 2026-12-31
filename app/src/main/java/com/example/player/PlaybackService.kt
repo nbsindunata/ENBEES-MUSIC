@@ -360,10 +360,15 @@ class PlaybackService : MediaSessionService() {
                         // until Next (2026-12-31): restart the
                         // renderer at the same position.
                         if (player.isPlaying && player.currentMediaItem != null) {
-                            player.seekTo(
-                                player.currentMediaItemIndex,
-                                player.currentPosition
-                            )
+                            // A same-position seek is optimized
+                            // away and exclusive stayed silent
+                            // until Next. Full renderer restart:
+                            val index = player.currentMediaItemIndex
+                            val position = player.currentPosition
+                            player.stop()
+                            player.prepare()
+                            player.seekTo(index, position)
+                            player.play()
                         }
                     }
                 } else if (!active) {

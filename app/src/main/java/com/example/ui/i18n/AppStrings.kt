@@ -341,6 +341,24 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
             "and shows every time this song opens."
     var artworkEmbedAllow: String = "Allow"
     var artworkEmbedKeepInApp: String = "Keep in Enbees only"
+    var whatsNewTitle: String = "What\u2019s New..?"
+    var lyricsNotInSyncTitle: String = "Lyrics not in sync?"
+    var lyricsShiftHint: String =
+        "Shift by 0.5 seconds until it matches the vocal, " +
+            "then upload so everyone else benefits too."
+    var lyricsUploadRevision: String = "Upload Revision"
+    var lyricsSending: String = "Sending..."
+    var lyricsSearchOnline: String = "Search Lyrics Online"
+    var lyricsSearchOnlineSub: String = "Pick a lyrics candidate from the LRCLIB database"
+    var lyricsImportLrc: String = "Import .lrc file"
+    var lyricsImportLrcSub: String = "Use a local synced lyrics file"
+    var lyricsEditPaste: String = "Edit / Paste Lyrics"
+    var lyricsEditPasteSub: String = "LRC format or plain text"
+    var lyricsUploadConfirmTitle: String = "Upload Lyrics Revision?"
+    var lyricsUploadConfirmBody: String =
+        "This song\u2019s lyrics with your timing shift are sent to the " +
+            "Enbees lyrics server and immediately available to other " +
+            "users as the \u201CRevisi Enbees Music\u201D option."
 }
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }

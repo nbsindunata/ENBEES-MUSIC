@@ -169,13 +169,12 @@ fun LyricsToolsBottomSheet(
                 // feels right, then upload for everyone.
                 val manualOffsetMs = localLyricsCalibration?.manualOffsetMs ?: 0L
                 Text(
-                    text = "Lirik tidak pas?",
+                    text = strings.lyricsNotInSyncTitle,
                     style = MaterialTheme.typography.titleSmall,
                     color = accents.goldAccent
                 )
                 Text(
-                    text = "Geser 0,5 detik sampai pas dengan vokal, " +
-                        "lalu upload biar pengguna lain ikut enak.",
+text = strings.lyricsShiftHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -217,7 +216,7 @@ fun LyricsToolsBottomSheet(
                         .testTag("lyrics_simple_upload")
                 ) {
                     Text(
-                        if (simpleUploading) "Mengirim..." else "Upload Revisi",
+                        if (simpleUploading) strings.lyricsSending else strings.lyricsUploadRevision,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
@@ -236,8 +235,8 @@ fun LyricsToolsBottomSheet(
             )
             SheetActionRow(
                 icon = Icons.Outlined.Search,
-                title = "Cari Lirik Online",
-                subtitle = "Pilih kandidat lirik dari database LRCLIB",
+                title = strings.lyricsSearchOnline,
+                subtitle = strings.lyricsSearchOnlineSub,
                 onClick = {
                     onDismiss()
                     onOpenSearchDialog()
@@ -245,8 +244,8 @@ fun LyricsToolsBottomSheet(
             )
             SheetActionRow(
                 icon = Icons.Outlined.FileOpen,
-                title = "Impor file .lrc",
-                subtitle = "Gunakan file lirik tersinkron lokal",
+                title = strings.lyricsImportLrc,
+                subtitle = strings.lyricsImportLrcSub,
                 onClick = {
                     onDismiss()
                     onImportLrc()
@@ -254,8 +253,8 @@ fun LyricsToolsBottomSheet(
             )
             SheetActionRow(
                 icon = Icons.Outlined.EditNote,
-                title = "Edit / Tempel Lirik",
-                subtitle = "Format LRC maupun teks biasa",
+                title = strings.lyricsEditPaste,
+                subtitle = strings.lyricsEditPasteSub,
                 onClick = {
                     onDismiss()
                     onOpenManualEdit()
@@ -288,13 +287,9 @@ fun LyricsToolsBottomSheet(
             onDismissRequest = {
                 if (!simpleUploading) showSimpleUploadConfirm = false
             },
-            title = { Text("Upload Revisi Lirik?") },
+            title = { Text(strings.lyricsUploadConfirmTitle) },
             text = {
-                Text(
-                    "Lirik lagu ini dengan geseran waktumu dikirim ke server " +
-                        "lirik Enbees dan langsung bisa dipakai pengguna lain " +
-                        "sebagai pilihan \"Revisi Enbees Music\"."
-                )
+Text(strings.lyricsUploadConfirmBody)
             },
             confirmButton = {
                 Button(
