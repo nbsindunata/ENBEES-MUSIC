@@ -116,6 +116,9 @@ class AudioOutputHelper(private val context: Context) {
                 val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVol)
                 val frac = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+                // Hardware keys land here too: keep exclusive gain
+                // in sync so they lower the DAC as well.
+                AudioEngineBridge.exclusiveVolumeGain = frac
 
                 val outputs = runCatching {
                     am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
