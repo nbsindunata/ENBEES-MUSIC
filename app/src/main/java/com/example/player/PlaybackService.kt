@@ -350,6 +350,14 @@ class PlaybackService : MediaSessionService() {
             AudioEngineBridge.onDriverOrFormatChanged.collect {
                 withContext(Dispatchers.Main) {
                     AudioPlayerManager.refreshUsbBitPerfectPath(this@PlaybackService, player)
+                    // Switching driver mid-track killed the sound
+                    // until Next (2026-12-31): re-seek to the same
+                    // position so the renderer reconfigures on the
+                    // new path and audio resumes immediately.
+                    if (player.isPlaying && player.currentMediaItem != null) {
+                        val pos = player.currentPosition
+                        player.seekTo(player.currentMediaItemIndex, pos)
+                    }
                 }
             }
         }
