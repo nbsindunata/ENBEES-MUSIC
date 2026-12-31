@@ -1,9 +1,7 @@
-• Kontribusi revisi lirik tersinkron komunitas
-• Geser lirik simpel ±0,5 detik, langsung upload revisi
-• Lirik revisi tampil apa adanya tanpa digeser AI
-• Label format mengikuti decoder asli
-• Widget layar utama 4×1, 4×2, 4×4 logo Enbees di kiri, daftar mengikuti ukuran widget
-• Folder pustaka bisa disembunyikan dari ikon folder
-• Lagu online macet loading pulih atau terlewat sendiri
-• Layout kaset lebih real ala DAP
+• Volume Eksklusif USB aman, bisa diturunkan dari slider dan tombol fisik
+• Masuk Eksklusif USB langsung bunyi, tidak perlu Next
+• Cabut-pasang DAC tidak chipmunk, sample rate dinegosiasi ulang sendiri
+• Download lagu dari player beranda online berhasil, tersimpan di Music/Enbees Music
+• Lagu offline tanpa artwork dicarikan artwork, bisa ditanam ke file atau disimpan di Enbees
+• Popup mengikuti bahasa aplikasi yang dipilih
 • Perbaikan bug dan peningkatan performa
