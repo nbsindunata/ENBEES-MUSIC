@@ -145,6 +145,13 @@ object AlbumArtResolver {
                             memoryCache.put(key, compact)
                         }
                         saveDownloadedArtwork(context, key, track.title, track.artist, compact)
+                        // Also embed into the song file itself so
+                        // the cover travels with it and never needs
+                        // searching again (user, 2026-12-31). Best
+                        // effort: MediaStore may refuse writes to
+                        // files we do not own; the persistent copy
+                        // above still covers reopening in Enbees.
+                        embedArtworkIntoTrackFile(context, track, compact)
                         return@withContext compact
                     }
                     rememberCatalogMiss(context, track)
@@ -158,6 +165,52 @@ object AlbumArtResolver {
                     inFlightLocks.remove(key, lock)
                 }
             }
+        }
+    }
+
+    private fun embedArtworkIntoTrackFile(
+        context: Context,
+        track: TrackEntity,
+        cover: ByteArray
+    ) {
+        runCatching {
+            val extension = track.filePath.substringAfterLast('.', "")
+                .ifBlank { track.formatLabel.lowercase() }
+            if (extension !in setOf("mp3", "m4a", "mp4", "alac", "flac", "ogg", "opus")) {
+                return
+            }
+            val identity = com.example.data.online.AudioTagIdentity(
+                title = track.title,
+                artist = track.artist,
+                album = track.album
+            )
+            val direct = File(track.filePath)
+            if (direct.isFile && direct.canWrite()) {
+                com.example.data.online.AudioTagWriter.embed(
+                    direct, extension, identity, cover
+                )
+                return
+            }
+            // MediaStore path: copy out, tag, write back. Throws
+            // when Android requires user consent for this file;
+            // caught and left to the persistent artwork copy.
+            val uri = Uri.parse(track.uriString)
+            val resolver = context.applicationContext.contentResolver
+            val tmp = File(context.applicationContext.cacheDir, "art_embed_tmp.$extension")
+            resolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            } ?: return
+            if (!com.example.data.online.AudioTagWriter.embed(
+                    tmp, extension, identity, cover
+                )
+            ) {
+                tmp.delete()
+                return
+            }
+            resolver.openOutputStream(uri, "wt")?.use { output ->
+                tmp.inputStream().use { input -> input.copyTo(output) }
+            }
+            tmp.delete()
         }
     }
 
