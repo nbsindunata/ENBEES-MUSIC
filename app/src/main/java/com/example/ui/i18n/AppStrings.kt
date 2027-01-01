@@ -342,6 +342,7 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var artworkEmbedAllow: String = "Allow"
     var artworkEmbedKeepInApp: String = "Keep in Enbees only"
     var whatsNewTitle: String = "What\u2019s New..?"
+    var whatsNewDone: String = "Got it"
     var lyricsNotInSyncTitle: String = "Lyrics not in sync?"
     var lyricsShiftHint: String =
         "Shift by 0.5 seconds until it matches the vocal, " +

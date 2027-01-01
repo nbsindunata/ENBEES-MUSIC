@@ -286,6 +286,7 @@ AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
     artworkEmbedAllow = "Izinkan"
     artworkEmbedKeepInApp = "Simpan di Enbees saja"
     whatsNewTitle = "Apa yang Baru..?"
+    whatsNewDone = "Siap"
     lyricsNotInSyncTitle = "Lirik tidak pas?"
     lyricsShiftHint =
         "Geser 0,5 detik sampai pas dengan vokal, " +

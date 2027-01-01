@@ -244,7 +244,7 @@ fun EnbeesApp(
                     text = { Text(bannerText, style = MaterialTheme.typography.bodyLarge) },
                     confirmButton = {
                         TextButton(onClick = { viewModel.dismissWhatsNewBanner() }) {
-                            Text("Siap")
+                            Text(strings.whatsNewDone)
                         }
                     }
                 )
