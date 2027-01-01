@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-29",
+  "updatedAt": "2027-01-01",
   "note": "Sumber tunggal daftar fitur Enbees Music. Site mengambil file ini langsung dari repo aplikasi, jadi setiap upgrade fitur yang dicatat di sini otomatis tampil di site. Perbarui file ini dalam commit yang sama dengan fitur barunya.",
   "stats": [
     {
@@ -27,7 +27,7 @@
       "points": [
         "FLAC, WAV, dan format Hi-Res lain",
         "Library satu baris ramping: Track, Hi-Res, Album, Artis, Folder — pilihan Local / Beranda Online dan pencarian di atasnya, daftar di bawah mengikuti pilihanmu",
-        "Artwork yang hilang dicarikan otomatis dari katalog resmi",
+        "Artwork yang hilang dicarikan otomatis dari katalog resmi, bisa ditanam ke file lagunya dengan izinmu atau disimpan di Enbees",
         "Folder pustaka bisa disembunyikan dari ikon folder di Library — file dan playlist tidak disentuh"
       ]
     },
@@ -36,8 +36,10 @@
       "title": "Jalur Audio Serius",
       "desc": "Untuk yang ingin sinyal sebersih mungkin sampai ke telinga.",
       "points": [
-        "Dukungan USB DAC dengan jalur bit-perfect",
-        "Info pipeline audio yang sedang aktif",
+        "Dukungan USB DAC dengan jalur bit-perfect dan Eksklusif USB",
+        "Volume Eksklusif USB aman: slider dan tombol fisik benar-benar mengendalikan volume, tidak pernah full tanpa kendali",
+        "Masuk Eksklusif USB atau cabut-pasang DAC langsung bunyi lagi, sample rate dinegosiasi ulang sendiri",
+        "Info pipeline audio yang sedang aktif, label format mengikuti decoder asli",
         "Equalizer lengkap, preset yang bisa dibuat sendiri, surround & spatial tuning"
       ]
     },
@@ -69,8 +71,10 @@
       "title": "Lirik Tersinkronisasi",
       "desc": "Lirik mengikuti jalannya lagu baris demi baris, dengan tampilan karaoke dan poster.",
       "points": [
-        "Pencocokan ketat judul/artis/durasi — lebih baik menunggu daripada menampilkan lirik lagu lain",
-        "Durasi versi lagu berbeda? Timing lirik diskalakan otomatis agar tetap sinkron",
+        "Kontribusi revisi lirik tersinkron komunitas: geser lirik per 0,5 detik dari popup, tekan Upload Revisi, revisimu terbit saat itu juga dan langsung bisa dipakai semua pengguna sebagai pilihan Revisi Enbees Music, tanpa browser dan tanpa login",
+        "Server lirik di domain resmi lirik.enbees.my.id; kalau upload gagal karena jaringan, revisi mengantre di HP dan terkirim otomatis saat aplikasi dibuka lagi",
+        "AI lokal mengunci vokal pertama saja, satu geseran konstan; lirik revisi komunitas tampil apa adanya tanpa digeser AI",
+        "Pencocokan ketat judul/artis/durasi/versi — lebih baik menunggu daripada menampilkan lirik lagu lain",
         "Jeda vokal menampilkan baris berikutnya dengan redup, tanpa titik-titik mengganggu"
       ]
     },
@@ -79,6 +83,7 @@
       "title": "Download dengan Metadata Rapi",
       "desc": "Lagu online yang diunduh sudah dibenahi identitasnya sebelum masuk koleksimu.",
       "points": [
+        "Download dari player beranda online maupun pencarian, tersimpan rapi di Music/Enbees Music",
         "Nama file memakai judul dan artis yang benar",
         "Judul, artis, album, genre, tahun, dan cover tertanam langsung di file MP3/M4A/FLAC/OGG",
         "File tetap rapi walau dipindah ke pemutar lain"
@@ -90,10 +95,10 @@
       "desc": "Identitas coklat-emas Enbees dengan motto Setiap Bit Adalah Janji.",
       "points": [
         "20 tema, dari Enbees Signature dan Naskah Kerajaan sampai Tokyo Signal",
-        "11 layout player: Signature, Turntable Vinyl, Poster, Speaker Woofer, Reel-to-Reel, Gunungan, Osiloskop Hi-Res, Roda Klasik, dan lainnya",
-        "Tema Custom: pasang fotomu sendiri jadi wallpaper semua layar — Library, Playlist, Pengaturan, Equalizer (kanal pengembangan)",
-        "Player Custom: fotomu jadi background player saja, artwork lagu tetap asli (kanal pengembangan)",
-        "Widget layar utama 4x1 ramping berlambang Enbees, 4x2 kartu player, 4x4 dengan antrean melayang — warna mengikuti tema atau artwork lagu, dipilih di Pengaturan"
+        "11 layout player: Signature, Turntable Vinyl, Kaset real ala DAP dengan dua reel berputar, Poster, Speaker Woofer, Reel-to-Reel, Gunungan, Osiloskop Hi-Res, Roda Klasik, dan lainnya",
+        "Tema Custom: pasang fotomu sendiri jadi wallpaper semua layar — Library, Playlist, Pengaturan, Equalizer",
+        "Player Custom: fotomu jadi background player saja, artwork lagu tetap asli",
+        "Widget layar utama 4x1, 4x2, 4x4 berlambang asli Enbees besar di kiri, tombol play bulat di tengah prev/next, daftar antrean mengikuti ukuran widget — background tema atau artwork dipilih di Pengaturan"
       ]
     },
     {
@@ -102,8 +107,9 @@
       "desc": "Daftar putar dengan sampul mosaik artwork, statistik Insights, sleep timer, dan kontrol lengkap dari notifikasi serta layar kunci.",
       "points": [
         "Playlist cerdas dan buatan sendiri",
-        "Update aplikasi langsung dari dalam Pengaturan",
-        "Antarmuka 6 bahasa"
+        "Update aplikasi langsung dari dalam Pengaturan, banner Apa yang Baru..? mengikuti bahasa yang dipilih",
+        "Antarmuka dan popup 6 bahasa mengikuti pilihanmu",
+        "Situs resmi enbees.my.id"
       ]
     }
   ]
