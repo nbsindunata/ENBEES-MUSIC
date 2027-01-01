@@ -345,7 +345,7 @@ fun SettingsScreen(
                                     .testTag("settings_widget_bg_$mode")
                             ) {
                                 Text(
-                                    text = sampleRateOptionLabel(key, strings),
+                                    text = label,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) {
