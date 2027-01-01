@@ -303,6 +303,14 @@ AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
         "Lirik lagu ini dengan geseran waktumu dikirim ke server " +
             "lirik Enbees dan langsung bisa dipakai pengguna lain " +
             "sebagai pilihan \u201CRevisi Enbees Music\u201D."
+    lyricsPublished =
+        "Revisi diterbitkan. Langsung bisa dipakai pengguna lain."
+    lyricsUploadFailedQueued =
+        "Upload gagal. Revisi tetap dipakai di HP ini dan akan " +
+            "diupload ulang otomatis."
+    lyricsUploadFailedLocal =
+        "Upload gagal. Revisi tetap tersimpan lokal, coba lagi."
+    lyricsUpload = "Upload"
 }
 
 fun englishStrings(): AppStrings = AppStrings().apply {

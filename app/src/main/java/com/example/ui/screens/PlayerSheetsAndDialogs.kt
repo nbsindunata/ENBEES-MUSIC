@@ -321,12 +321,8 @@ Text(strings.lyricsUploadConfirmBody)
                             showSimpleUploadConfirm = false
                             Toast.makeText(
                                 context,
-                                if (result.ok) {
-                                    "Revisi diterbitkan. Langsung bisa dipakai pengguna lain."
-                                } else {
-                                    "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}. " +
-                                        "Revisi tetap dipakai di HP ini dan akan diupload ulang otomatis."
-                                },
+                                if (result.ok) strings.lyricsPublished
+                                else strings.lyricsUploadFailedQueued,
                                 Toast.LENGTH_LONG
                             ).show()
                             // Local copy applies either way, so a
@@ -341,7 +337,7 @@ Text(strings.lyricsUploadConfirmBody)
                     )
                 ) {
                     Text(
-                        if (simpleUploading) "Mengirim..." else "Upload",
+                        if (simpleUploading) strings.lyricsSending else strings.lyricsUpload,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
@@ -350,7 +346,7 @@ Text(strings.lyricsUploadConfirmBody)
                 TextButton(
                     onClick = { showSimpleUploadConfirm = false },
                     enabled = !simpleUploading
-                ) { Text("Batal") }
+                ) { Text(strings.cancel) }
             }
         )
     }
@@ -871,6 +867,7 @@ fun LyricsCandidatesDialog(
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Pilih Lirik Online", style = MaterialTheme.typography.headlineSmall) },
@@ -900,7 +897,7 @@ fun LyricsCandidatesDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } }
     )
 }
 
@@ -912,6 +909,7 @@ fun OnlineLyricsSearchDialog(
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     val initialQuery = remember(track.uriString, track.title, track.artist) { onSuggestQuery(track) }
     var query by remember(track.uriString, initialQuery) { mutableStateOf(initialQuery) }
     AlertDialog(
@@ -944,7 +942,7 @@ fun OnlineLyricsSearchDialog(
                 Text("Cari", color = MaterialTheme.colorScheme.onPrimary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )
 }
 
@@ -960,6 +958,7 @@ fun ManualLyricsEditDialog(
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     var text by remember(trackUri, lyrics) {
         mutableStateOf(lyrics?.syncedLyrics?.ifBlank { lyrics.plainLyrics } ?: "")
@@ -1035,8 +1034,7 @@ fun ManualLyricsEditDialog(
                 ).show()
                 onDismiss()
             } else {
-                uploadError = "Upload gagal: ${result.error ?: "server lirik tidak menjawab"}. " +
-                    "Revisi tetap tersimpan lokal, coba lagi."
+                uploadError = strings.lyricsUploadFailedLocal
             }
         }
     }
@@ -1211,7 +1209,7 @@ fun ManualLyricsEditDialog(
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )
 
     if (showUploadConfirm) {
@@ -1236,7 +1234,7 @@ fun ManualLyricsEditDialog(
                     modifier = Modifier.testTag("lyrics_upload_revision_confirm")
                 ) {
                     Text(
-                        if (uploading) "Mengirim..." else "Upload",
+                        if (uploading) strings.lyricsSending else strings.lyricsUpload,
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
@@ -1245,7 +1243,7 @@ fun ManualLyricsEditDialog(
                 TextButton(
                     onClick = { showUploadConfirm = false },
                     enabled = !uploading
-                ) { Text("Batal") }
+                ) { Text(strings.cancel) }
             }
         )
     }
@@ -1256,6 +1254,7 @@ fun SleepTimerSelectionDialog(
     onSetSleepTimer: (Int?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val options = listOf(null to "Matikan Timer", 15 to "15 Menit", 30 to "30 Menit", 45 to "45 Menit", 60 to "60 Menit")
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1278,6 +1277,6 @@ fun SleepTimerSelectionDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } }
     )
 }

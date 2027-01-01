@@ -359,6 +359,14 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
         "This song\u2019s lyrics with your timing shift are sent to the " +
             "Enbees lyrics server and immediately available to other " +
             "users as the \u201CRevisi Enbees Music\u201D option."
+    var lyricsPublished: String =
+        "Revision published. Other users can use it right away."
+    var lyricsUploadFailedQueued: String =
+        "Upload failed. Your revision stays on this phone and will " +
+            "be uploaded again automatically."
+    var lyricsUploadFailedLocal: String =
+        "Upload failed. Your revision is saved locally, please try again."
+    var lyricsUpload: String = "Upload"
 }
 
 val LocalAppStrings = staticCompositionLocalOf { englishStrings() }
