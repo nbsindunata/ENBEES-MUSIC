@@ -1,7 +1,3 @@
-• Kontribusi revisi lirik tersinkron komunitas: geser lirik per 0,5 detik, tekan Upload Revisi, revisimu terbit saat itu juga dan langsung bisa dipakai semua pengguna sebagai pilihan Revisi Enbees Music, tanpa browser dan tanpa login. Makin banyak yang berkontribusi, makin pas liriknya untuk semua orang
-• Server lirik resmi di lirik.enbees.my.id, upload gagal mengantre dan terkirim otomatis saat aplikasi dibuka lagi
+• Kontribusi revisi lirik tersinkron komunitas: geser lirik per 0,5 detik, tekan Upload Revisi, revisimu terbit saat itu juga lewat server resmi lirik.enbees.my.id dan langsung bisa dipakai semua pengguna sebagai pilihan Revisi Enbees Music, tanpa browser dan tanpa login. Upload gagal mengantre dan terkirim otomatis saat aplikasi dibuka lagi
 • Semua popup, editor lirik, dan banner Apa yang Baru..? mengikuti bahasa aplikasi yang dipilih
-• Pemberitahuan revisi lirik tidak lagi ikut tampil di lagu berikutnya
-• Volume Eksklusif USB aman dari slider dan tombol fisik, masuk eksklusif langsung bunyi
-• Download lagu dari player tersimpan di Music/Enbees Music, artwork lagu offline bisa ditanam ke file
 • Perbaikan bug dan peningkatan performa

@@ -1,7 +1,3 @@
-• Community synced-lyrics revision contributions: shift lyrics by 0.5 seconds, tap Upload Revision, and your revision is published instantly for everyone as the Revisi Enbees Music option, no browser and no login. The more people contribute, the better the lyrics get for everyone
-• Official lyrics server at lirik.enbees.my.id, failed uploads queue and send automatically when the app opens again
+• Community synced-lyrics revision contributions: shift lyrics by 0.5 seconds, tap Upload Revision, and your revision is published instantly through the official lirik.enbees.my.id server for everyone as the Revisi Enbees Music option, no browser and no login. Failed uploads queue and send automatically when the app opens again
 • Every popup, the lyrics editor, and the What's New..? banner follow your chosen app language
-• The lyrics revision notice no longer carries over to the next song
-• Safe Exclusive USB volume from the slider and physical buttons, sound starts right away in exclusive mode
-• Player downloads saved to Music/Enbees Music, offline artwork can be embedded into the file
 • Bug fixes and performance improvements
