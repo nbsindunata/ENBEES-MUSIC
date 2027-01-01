@@ -71,9 +71,15 @@ import java.util.Locale
 enum class AudioDriverOption(val key: String, val label: String) {
     AAUDIO("AAUDIO", "AAudio"),
     AUDIOTRACK("AUDIOTRACK", "AudioTrack"),
-    USB_EXCLUSIVE("USB_EXCLUSIVE", "Eksklusif USB"),
-    HIRES_OUTPUT("HIRES_OUTPUT", "Resolusi Tinggi"),
+    USB_EXCLUSIVE("USB_EXCLUSIVE", "USB Exclusive"),
+    HIRES_OUTPUT("HIRES_OUTPUT", "Hi-Res Output"),
     OPENSL_ES("OPENSL_ES", "OpenSL ES");
+
+    fun label(strings: com.example.ui.i18n.AppStrings): String = when (this) {
+        USB_EXCLUSIVE -> strings.driverUsbExclusive
+        HIRES_OUTPUT -> strings.driverHiResOutput
+        else -> label
+    }
 
     companion object {
         fun fromKey(key: String?): AudioDriverOption =
@@ -82,8 +88,8 @@ enum class AudioDriverOption(val key: String, val label: String) {
 }
 
 val OUTPUT_SAMPLE_RATE_OPTIONS: List<Pair<String, String>> = listOf(
-    "FOLLOW_TRACK" to "Ikuti Trek",
-    "AUTO" to "Otomatis",
+    "FOLLOW_TRACK" to "Follow Track",
+    "AUTO" to "Automatic",
     "44100" to "44.1 kHz",
     "48000" to "48 kHz",
     "88200" to "88.2 kHz",
@@ -92,6 +98,13 @@ val OUTPUT_SAMPLE_RATE_OPTIONS: List<Pair<String, String>> = listOf(
     "192000" to "192 kHz",
     "352800" to "352.8 kHz"
 )
+
+fun sampleRateOptionLabel(key: String, strings: com.example.ui.i18n.AppStrings): String =
+    when (key) {
+        "FOLLOW_TRACK" -> strings.sampleFollowTrack
+        "AUTO" -> strings.sampleAutomatic
+        else -> OUTPUT_SAMPLE_RATE_OPTIONS.firstOrNull { it.first == key }?.second ?: key
+    }
 
 fun outputCategoryIcon(category: AudioOutputCategory): ImageVector = when (category) {
     AudioOutputCategory.PHONE -> EnbeesIcons.OutputPhone
@@ -218,7 +231,7 @@ fun AudioPipelineInspectorSheet(
     }
     val honestStatusLabel = formatUsbBitPerfectStatusLabel(
         status = usbBitPerfectState.status,
-        activeDriverLabel = selectedDriver.label,
+        activeDriverLabel = selectedDriver.label(strings),
         isIndonesian = isIndonesian
     )
     val processingDisplay = when (usbBitPerfectState.status) {
@@ -238,7 +251,7 @@ fun AudioPipelineInspectorSheet(
                 equalizerState.carAudioBoostEnabled ->
                     if (isIndonesian) "Diproses DSP (Car Audio Boost aktif)" else "Processed by DSP (Car Audio Boost on)"
                 equalizerState.bitPerfectMode ->
-                    if (isIndonesian) "EQ Bypass • Jalur ${selectedDriver.label}" else "EQ Bypass • ${selectedDriver.label} path"
+                    if (isIndonesian) "EQ Bypass • Jalur ${selectedDriver.label(strings)}" else "EQ Bypass • ${selectedDriver.label(strings)} path"
                 else -> "EQ: ${equalizerState.activePresetName}"
             }
         }
@@ -252,7 +265,7 @@ fun AudioPipelineInspectorSheet(
     }
     val routeBadge = outputCategoryBadgeLabel(audioOutputState.category, isIndonesian)
     val routeIcon = outputCategoryIcon(audioOutputState.category)
-    val targetRateLabel = OUTPUT_SAMPLE_RATE_OPTIONS.firstOrNull { it.first == selectedSampleRateMode }?.second ?: "Otomatis"
+    val targetRateLabel = sampleRateOptionLabel(selectedSampleRateMode, strings)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -440,7 +453,7 @@ fun AudioPipelineInspectorSheet(
                             add("Locked Rate" to lockedRateDisplay)
                         }
                         if (usbBitPerfectState.lockedBitDepth > 0 && usbBitPerfectState.isBitPerfectActive) {
-                            add("Bit Depth Aktif" to "${usbBitPerfectState.lockedBitDepth}-bit (${usbBitPerfectState.lockedEncodingLabel ?: "PCM"})")
+                            add(strings.activeBitDepthLabel to "${usbBitPerfectState.lockedBitDepth}-bit (${usbBitPerfectState.lockedEncodingLabel ?: "PCM"})")
                         }
                         if (audioOutputState.supportedSampleRatesHz.isNotEmpty()) {
                             add(
@@ -486,7 +499,7 @@ fun AudioPipelineInspectorSheet(
                             .clickable { onSelectDriver(driver.key) }
                     ) {
                         Text(
-                            text = driver.label,
+                            text = driver.label(strings),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
@@ -523,7 +536,7 @@ fun AudioPipelineInspectorSheet(
                             .clickable { onSelectSampleRateMode(key) }
                     ) {
                         Text(
-                            text = label,
+                            text = sampleRateOptionLabel(key, strings),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,

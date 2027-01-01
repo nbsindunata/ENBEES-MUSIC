@@ -147,7 +147,7 @@ fun LyricsToolsBottomSheet(
         ) {
             Text(
                 text = lyrics?.source?.let { String.format(Locale.US, strings.lyricsSourceFormat, it) }
-                    ?: "Lyrics Source & Tools",
+                    ?: strings.lyricsToolsTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = accents.goldSoft,
                 maxLines = 1,
@@ -189,7 +189,7 @@ text = strings.lyricsShiftHint,
                             .weight(1f)
                             .height(42.dp)
                             .testTag("lyrics_simple_earlier")
-                    ) { Text("−0,5 dtk") }
+                    ) { Text(strings.lyricsShiftEarlierLabel) }
                     Text(
                         text = String.format(Locale.US, "%+.1fs", manualOffsetMs / 1000f),
                         style = MaterialTheme.typography.labelLarge,
@@ -202,7 +202,7 @@ text = strings.lyricsShiftHint,
                             .weight(1f)
                             .height(42.dp)
                             .testTag("lyrics_simple_later")
-                    ) { Text("+0,5 dtk") }
+                    ) { Text(strings.lyricsShiftLaterLabel) }
                 }
                 Button(
                     onClick = { showSimpleUploadConfirm = true },
@@ -500,18 +500,18 @@ fun AudioOutputAndOptionsSheet(
             )
             SheetActionRow(
                 icon = if (playbackState.repeatMode == PlaybackRepeatMode.ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
-                title = "Mode Ulang",
+                title = strings.repeatModeTitle,
                 subtitle = when (playbackState.repeatMode) {
-                    PlaybackRepeatMode.OFF -> "Mati"
-                    PlaybackRepeatMode.ALL -> "Ulang Semua"
-                    PlaybackRepeatMode.ONE -> "Ulang Satu Lagu"
+                    PlaybackRepeatMode.OFF -> strings.offLabel
+                    PlaybackRepeatMode.ALL -> strings.repeatAll
+                    PlaybackRepeatMode.ONE -> strings.repeatOne
                 },
                 onClick = onCycleRepeat
             )
             SheetActionRow(
                 icon = Icons.Outlined.Bedtime,
                 title = strings.sleepTimer,
-                subtitle = playbackState.sleepTimerRemainingMs?.let { formatDurationClock(it) } ?: "Nonaktif",
+                subtitle = playbackState.sleepTimerRemainingMs?.let { formatDurationClock(it) } ?: strings.inactiveLabel,
                 onClick = {
                     onDismiss()
                     onOpenSleepTimer()
@@ -519,7 +519,7 @@ fun AudioOutputAndOptionsSheet(
             )
             SheetActionRow(
                 icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                title = "Tambah ke Playlist",
+                title = strings.addToPlaylist,
                 subtitle = track.displayTitle(),
                 onClick = {
                     onDismiss()
@@ -531,11 +531,11 @@ fun AudioOutputAndOptionsSheet(
                 SheetActionRow(
                     icon = if (isDownloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
                     title = when {
-                        isDownloaded -> "Tersimpan Offline"
-                        downloadProgress != null -> "Mengunduh... $downloadProgress%"
-                        else -> "Unduh untuk Offline"
+                        isDownloaded -> strings.downloadedOffline
+                        downloadProgress != null -> String.format(strings.downloadingProgressFormat, downloadProgress)
+                        else -> strings.downloadForOffline
                     },
-                    subtitle = if (isDownloaded) "Siap diputar tanpa kuota" else "Simpan file audio ke perangkat",
+                    subtitle = if (isDownloaded) strings.downloadedReadyOffline else strings.downloadSaveToDevice,
                     enabled = !isDownloaded && downloadProgress == null,
                     onClick = {
                         onDismiss()
@@ -546,8 +546,8 @@ fun AudioOutputAndOptionsSheet(
             }
             SheetActionRow(
                 icon = Icons.Outlined.CloudDownload,
-                title = "Alat & Sumber Lirik",
-                subtitle = "YouLyPlus • LRCLIB • Sinkronisasi AI • Edit",
+                title = strings.lyricsToolsTitle,
+                subtitle = strings.lyricsToolsSubtitle,
                 onClick = {
                     onDismiss()
                     onOpenLyricsTools()
@@ -870,7 +870,7 @@ fun LyricsCandidatesDialog(
     val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pilih Lirik Online", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(strings.lyricsChooseOnline, style = MaterialTheme.typography.headlineSmall) },
         text = {
             LazyColumn(modifier = Modifier.height(280.dp)) {
                 itemsIndexed(results) { _, item ->
@@ -887,8 +887,8 @@ fun LyricsCandidatesDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${item.sourceLabel ?: "LRCLIB"} • ${item.artistName ?: "Artis"} • " +
-                                if (isSynced) "Tersinkron (.lrc)" else "Teks Biasa",
+                            text = "${item.sourceLabel ?: "LRCLIB"} • ${item.artistName ?: strings.lyricsArtistFallback} • " +
+                                if (isSynced) strings.lyricsSyncedLabel else strings.lyricsPlainLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isSynced) accents.goldAccent else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -914,18 +914,18 @@ fun OnlineLyricsSearchDialog(
     var query by remember(track.uriString, initialQuery) { mutableStateOf(initialQuery) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Cari Lirik Online", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(strings.lyricsSearchOnline, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Masukkan judul lagu dan nama artis untuk mencari lirik dari database LRCLIB online.",
+                    text = strings.lyricsSearchOnlineHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Judul / Artis") },
+                    label = { Text(strings.lyricsTitleArtistLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -939,7 +939,7 @@ fun OnlineLyricsSearchDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
             ) {
-                Text("Cari", color = MaterialTheme.colorScheme.onPrimary)
+                Text(strings.onlineSearchAction, color = MaterialTheme.colorScheme.onPrimary)
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
@@ -980,7 +980,7 @@ fun ManualLyricsEditDialog(
     fun applyShift(deltaMs: Long) {
         val newTotalMs = (totalShiftMs + deltaMs).coerceIn(-60_000L, 60_000L)
         if (newTotalMs == totalShiftMs) {
-            uploadError = "Geser waktu maksimal ±60 detik."
+            uploadError = strings.lyricsShiftMaxError
             return
         }
         val base = shiftBaseText ?: text
@@ -993,7 +993,7 @@ fun ManualLyricsEditDialog(
     fun applyInputShift(sign: Long) {
         val seconds = shiftInput.trim().replace(',', '.').toDoubleOrNull()
         if (seconds == null || seconds <= 0.0 || seconds > 60.0) {
-            uploadError = "Isi jumlah detik antara 0,1 sampai 60, lalu tekan − Geser atau + Geser."
+            uploadError = strings.lyricsShiftInputError
             return
         }
         applyShift(sign * (seconds * 1000.0 + 0.5).toLong())
@@ -1025,11 +1025,11 @@ fun ManualLyricsEditDialog(
             uploading = false
             showUploadConfirm = false
             if (result.ok) {
-                val issuePart = result.issueNumber?.let { " (pengajuan #$it)" } ?: ""
                 Toast.makeText(
                     context,
-                    "Revisi diterbitkan$issuePart. Langsung bisa dipakai " +
-                        "pengguna lain.",
+                    result.issueNumber?.let {
+                        String.format(strings.lyricsPublishedIssueFormat, it)
+                    } ?: strings.lyricsPublished,
                     Toast.LENGTH_LONG
                 ).show()
                 onDismiss()
@@ -1041,16 +1041,11 @@ fun ManualLyricsEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit / Tempel Lirik", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(strings.lyricsEditPaste, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Cukup geser semua waktu sekali sampai vokal pertama pas " +
-                        "(maksimal ±60 detik); seluruh lirik ikut bergeser sama, " +
-                        "tidak perlu mengubah satu per satu. " +
-                        "Upload Revisi mengirim langsung dari aplikasi ke server lirik " +
-                        "Enbees, tanpa browser dan tanpa login GitHub; tampil untuk " +
-                        "pengguna lain begitu terkirim.",
+text = strings.lyricsEditorHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1068,7 +1063,7 @@ fun ManualLyricsEditDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(160.dp),
-                    placeholder = { Text("[00:12.00] Masukkan lirik lagu...") }
+                    placeholder = { Text(strings.lyricsEditorPlaceholder) }
                 )
                 val hasSyncedTimestamps = remember(text) {
                     EnbeesLyricsCommunity.isUploadableRevision(text)
@@ -1079,10 +1074,13 @@ fun ManualLyricsEditDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Geser semua waktu lirik (maks ±60 dtk)" +
+                            text = strings.lyricsShiftAllTitle +
                                 if (totalShiftMs != 0L) {
-                                    " — total ${if (totalShiftMs > 0) "+" else ""}" +
-                                        String.format(Locale.US, "%.1f", totalShiftMs / 1000.0) + " dtk"
+                                    String.format(
+                                        Locale.US,
+                                        strings.lyricsShiftTotalFormat,
+                                        totalShiftMs / 1000.0
+                                    )
                                 } else {
                                     ""
                                 },
@@ -1109,7 +1107,7 @@ fun ManualLyricsEditDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        listOf(-10_000L to "−10 dtk", -5_000L to "−5 dtk", 5_000L to "+5 dtk", 10_000L to "+10 dtk")
+                        listOf(-10_000L to "−10 ${strings.lyricsSecondUnit}", -5_000L to "−5 ${strings.lyricsSecondUnit}", 5_000L to "+5 ${strings.lyricsSecondUnit}", 10_000L to "+10 ${strings.lyricsSecondUnit}")
                             .forEach { (delta, label) ->
                                 OutlinedButton(
                                     onClick = { applyShift(delta) },
@@ -1124,7 +1122,7 @@ fun ManualLyricsEditDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        listOf(-1000L to "−1 dtk", -100L to "−0,1", 100L to "+0,1", 1000L to "+1 dtk")
+                        listOf(-1000L to "−1 ${strings.lyricsSecondUnit}", -100L to "−0,1", 100L to "+0,1", 1000L to "+1 ${strings.lyricsSecondUnit}")
                             .forEach { (delta, label) ->
                                 TextButton(
                                     onClick = { applyShift(delta) },
@@ -1145,8 +1143,8 @@ fun ManualLyricsEditDialog(
                                 shiftInput = it
                                 uploadError = null
                             },
-                            label = { Text("Detik") },
-                            placeholder = { Text("mis. 45") },
+                            label = { Text(strings.lyricsSecondsLabel) },
+                            placeholder = { Text(strings.lyricsSecondsPlaceholder) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier
@@ -1158,14 +1156,14 @@ fun ManualLyricsEditDialog(
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("lyrics_shift_input_minus")
-                        ) { Text("− Geser") }
+                        ) { Text(strings.lyricsShiftMinusAction) }
                         Button(
                             onClick = { applyInputShift(1L) },
                             colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("lyrics_shift_input_plus")
-                        ) { Text("+ Geser", color = MaterialTheme.colorScheme.onPrimary) }
+                        ) { Text(strings.lyricsShiftPlusAction, color = MaterialTheme.colorScheme.onPrimary) }
                     }
                 }
                 uploadError?.let { error ->
@@ -1184,8 +1182,7 @@ fun ManualLyricsEditDialog(
                         if (EnbeesLyricsCommunity.isUploadableRevision(text)) {
                             showUploadConfirm = true
                         } else {
-                            uploadError = "Upload butuh lirik tersinkron format LRC " +
-                                "([01:23.45] Baris lirik), teks biasa hanya tersimpan lokal."
+uploadError = strings.lyricsUploadNeedsSyncedError
                         }
                     },
                     modifier = Modifier.testTag("lyrics_upload_revision")
@@ -1196,7 +1193,7 @@ fun ManualLyricsEditDialog(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Upload Revisi")
+                    Text(strings.lyricsUploadRevision)
                 }
                 Button(
                     onClick = {
@@ -1205,7 +1202,7 @@ fun ManualLyricsEditDialog(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
                 ) {
-                    Text("Simpan Lirik", color = MaterialTheme.colorScheme.onPrimary)
+                    Text(strings.lyricsSaveAction, color = MaterialTheme.colorScheme.onPrimary)
                 }
             }
         },
@@ -1215,14 +1212,10 @@ fun ManualLyricsEditDialog(
     if (showUploadConfirm) {
         AlertDialog(
             onDismissRequest = { if (!uploading) showUploadConfirm = false },
-            title = { Text("Upload Revisi Lirik?", style = MaterialTheme.typography.headlineSmall) },
+            title = { Text(strings.lyricsUploadConfirmTitle, style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
-                    text = "Judul, artis, durasi, dan lirik ini dikirim langsung dari " +
-                        "aplikasi ke server lirik Enbees, selesai di sini tanpa browser " +
-                        "dan tanpa login GitHub. Revisi tampil sebagai pilihan " +
-                        "\"Revisi Enbees Music\" dan langsung bisa dipakai " +
-                        "pengguna lain.",
+text = strings.lyricsUploadConfirmBodyFull,
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1255,10 +1248,10 @@ fun SleepTimerSelectionDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val options = listOf(null to "Matikan Timer", 15 to "15 Menit", 30 to "30 Menit", 45 to "45 Menit", 60 to "60 Menit")
+    val options = listOf(null to strings.sleepTimerOff, 15 to String.format(strings.sleepMinutesFormat, 15), 30 to String.format(strings.sleepMinutesFormat, 30), 45 to String.format(strings.sleepMinutesFormat, 45), 60 to String.format(strings.sleepMinutesFormat, 60))
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Timer Tidur", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(strings.sleepTimer, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column {
                 options.forEach { (mins, label) ->

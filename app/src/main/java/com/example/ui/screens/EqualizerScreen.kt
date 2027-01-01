@@ -309,18 +309,18 @@ fun EqualizerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Profil Koreksi Headphone",
+                                text = strings.eqHeadphoneProfileTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = accents.goldSoft
                             )
                             Text(
                                 text = when {
-                                    eqState.bitPerfectMode -> "Bit-Perfect aktif, koreksi bypass"
+                                    eqState.bitPerfectMode -> strings.eqBitPerfectCorrectionBypass
                                     eqState.headphoneModel.isBlank() ->
-                                        "Cari model headphone/TWS kamu"
+                                        strings.eqSearchHeadphoneHint
                                     eqState.headphoneCorrectionEnabled ->
-                                        "Aktif: ${eqState.headphoneModel}"
-                                    else -> "Nonaktif: ${eqState.headphoneModel}"
+                                        String.format(strings.eqHeadphoneActiveFormat, eqState.headphoneModel)
+                                    else -> String.format(strings.eqHeadphoneInactiveFormat, eqState.headphoneModel)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -345,7 +345,7 @@ fun EqualizerScreen(
                                 Icon(
                                     imageVector = EnbeesIcons.SearchLens,
                                     contentDescription =
-                                        "Cari model headphone / TWS",
+                                        strings.eqSearchHeadphoneDesc,
                                     tint = if (eqState.bitPerfectMode) {
                                         MaterialTheme.colorScheme
                                             .onSurfaceVariant
@@ -392,7 +392,7 @@ fun EqualizerScreen(
                                         onClearAutoEqResults()
                                     }
                                 },
-                                label = { Text("Model headphone / TWS") },
+                                label = { Text(strings.eqHeadphoneModelLabel) },
                                 singleLine = true,
                                 enabled = !eqState.bitPerfectMode,
                                 trailingIcon = {
@@ -413,7 +413,7 @@ fun EqualizerScreen(
                                         Icon(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription =
-                                                "Tutup pencarian model"
+                                                strings.eqCloseModelSearchDesc
                                         )
                                     }
                                 },
@@ -459,7 +459,7 @@ fun EqualizerScreen(
                                     .testTag("headphone_search_button")
                             ) {
                                 Text(
-                                    "Cari",
+                                    strings.onlineSearchAction,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
@@ -483,21 +483,15 @@ fun EqualizerScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Terdeteksi: ${suggestion.deviceName} " +
-                                        "(${suggestion.deviceKindLabel})",
+                                    text = String.format(strings.eqDetectedFormat, suggestion.deviceName, suggestion.deviceKindLabel),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = if (suggestion.exactMatch) {
-                                        "Profil AutoEq cocok: " +
-                                            suggestion.model.name
+                                        String.format(strings.eqAutoEqExactFormat, suggestion.model.name)
                                     } else {
-                                        "Model ini tidak ada di database " +
-                                            "AutoEq. Terdekat: " +
-                                            "${suggestion.model.name} " +
-                                            "(perkiraan, bukan koreksi " +
-                                            "persis model kamu)"
+                                        String.format(strings.eqAutoEqNearestFormat, suggestion.model.name)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme
@@ -517,7 +511,7 @@ fun EqualizerScreen(
                                         )
                                     ) {
                                         Text(
-                                            "Pakai",
+                                            strings.useAction,
                                             color = MaterialTheme.colorScheme
                                                 .onPrimary
                                         )
@@ -528,7 +522,7 @@ fun EqualizerScreen(
                                             "headphone_suggestion_dismiss"
                                         )
                                     ) {
-                                        Text("Tidak")
+                                        Text(strings.noAction)
                                     }
                                 }
                             }
@@ -537,7 +531,7 @@ fun EqualizerScreen(
                         !eqState.bitPerfectMode
                     ) {
                         Text(
-                            text = "Terdeteksi: $detectedHeadphoneLabel",
+                            text = String.format(strings.eqDetectedLabelFormat, detectedHeadphoneLabel),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("headphone_detected_label")
@@ -550,10 +544,9 @@ fun EqualizerScreen(
                     if (isCurrentHeadphoneSearch && visibleAutoEqResults.isEmpty()) {
                         Text(
                             text = if (autoEqSearching) {
-                                "Mencari model…"
+                                strings.eqSearchingModel
                             } else {
-                                "Tidak ada hasil. Model yang tidak ada di " +
-                                    "database AutoEq tidak akan muncul."
+                                strings.eqNoAutoEqResults
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -604,9 +597,9 @@ fun EqualizerScreen(
                             )
                             Text(
                                 text = if (eqState.bitPerfectMode) {
-                                    "Bit-Perfect aktif, crossfeed bypass"
+                                    strings.eqBitPerfectCrossfeedBypass
                                 } else {
-                                    "Suara kiri-kanan menyatu seperti speaker"
+                                    strings.eqCrossfeedDesc
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -624,7 +617,7 @@ fun EqualizerScreen(
                         )
                     }
                     DspEffectSlider(
-                        title = "Kekuatan Crossfeed",
+                        title = strings.eqCrossfeedStrength,
                         valueLabel = "${(eqState.crossfeedStrength / 0.6f * 100f).roundToInt()}%",
                         value = eqState.crossfeedStrength,
                         valueRange = 0f..0.6f,
@@ -652,7 +645,7 @@ fun EqualizerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Preset",
+                        text = strings.eqPresetsTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = accents.goldSoft
                     )
@@ -663,7 +656,7 @@ fun EqualizerScreen(
                             Text(strings.eqAddPreset)
                         }
                         TextButton(onClick = { presetsExpanded = !presetsExpanded }) {
-                            Text(if (presetsExpanded) "Sembunyikan" else "Lihat Semua")
+                            Text(if (presetsExpanded) strings.hideAction else strings.showAllAction)
                         }
                     }
                 }
@@ -689,7 +682,7 @@ fun EqualizerScreen(
                                 {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Hapus preset",
+                                        contentDescription = strings.eqDeletePresetDesc,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
                                             .size(16.dp)
@@ -709,7 +702,7 @@ fun EqualizerScreen(
                 }
                 if (!presetsExpanded && allPresets.size > visiblePresets.size) {
                     Text(
-                        text = "+${allPresets.size - visiblePresets.size} preset lainnya",
+                        text = String.format(strings.eqMorePresetsFormat, allPresets.size - visiblePresets.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -886,12 +879,12 @@ fun EqualizerScreen(
         var presetName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showSavePresetDialog = false },
-            title = { Text("Simpan Preset Equalizer", style = MaterialTheme.typography.headlineSmall) },
+            title = { Text(strings.eqSaveDialogTitle, style = MaterialTheme.typography.headlineSmall) },
             text = {
                 OutlinedTextField(
                     value = presetName,
                     onValueChange = { presetName = it },
-                    label = { Text("Nama preset kustom") },
+                    label = { Text(strings.eqSaveDialogLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -906,11 +899,11 @@ fun EqualizerScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
                 ) {
-                    Text("Simpan", color = MaterialTheme.colorScheme.onPrimary)
+                    Text(strings.save, color = MaterialTheme.colorScheme.onPrimary)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSavePresetDialog = false }) { Text("Batal") }
+                TextButton(onClick = { showSavePresetDialog = false }) { Text(strings.cancel) }
             }
         )
     }

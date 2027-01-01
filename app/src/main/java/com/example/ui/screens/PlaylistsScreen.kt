@@ -241,7 +241,7 @@ fun PlaylistsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Semua", strings.customPlaylistsHeading, "Cerdas").forEachIndexed { index, label ->
+                    listOf(strings.tabAll, strings.customPlaylistsHeading, strings.smartFilterLabel).forEachIndexed { index, label ->
                         val selected = playlistFilter == index
                         Surface(
                             modifier = Modifier
@@ -273,7 +273,7 @@ fun PlaylistsScreen(
         if (playlistFilter != 1) {
             item {
                 Text(
-                    text = if (strings.close == "Tutup") "Playlist Cerdas" else "Smart Playlists",
+                    text = strings.smartPlaylistsTitle,
                     style = MaterialTheme.typography.titleMedium,
                     color = accents.goldSoft,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -447,12 +447,12 @@ fun PlaylistsScreen(
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Daftar Putar Baru", style = MaterialTheme.typography.headlineSmall) },
+            title = { Text(strings.newPlaylistTitle, style = MaterialTheme.typography.headlineSmall) },
             text = {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nama daftar putar") },
+                    label = { Text(strings.playlistNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -467,11 +467,11 @@ fun PlaylistsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accents.goldAccent)
                 ) {
-                    Text("Simpan", color = MaterialTheme.colorScheme.onPrimary)
+                    Text(strings.save, color = MaterialTheme.colorScheme.onPrimary)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) { Text("Batal") }
+                TextButton(onClick = { showCreateDialog = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -530,7 +530,7 @@ private fun SmartPlaylistCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = EnbeesIcons.Play,
-                                contentDescription = "Putar $smartTitle",
+                                contentDescription = String.format(strings.playNamedFormat, smartTitle),
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -662,6 +662,7 @@ private fun PlaylistDetailContent(
     onDownloadTrack: (TrackEntity) -> Unit = {}
 ) {
     val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -677,7 +678,7 @@ private fun PlaylistDetailContent(
             ) {
                 Icon(
                     imageVector = EnbeesIcons.ArrowBack,
-                    contentDescription = "Kembali",
+                    contentDescription = strings.back,
                     tint = accents.goldAccent
                 )
             }
@@ -779,7 +780,7 @@ private fun PlaylistDetailContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Putar",
+                            text = strings.play,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
@@ -807,7 +808,7 @@ private fun PlaylistDetailContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Acak",
+                            text = strings.libraryShuffle,
                             style = MaterialTheme.typography.labelLarge,
                             color = accents.goldSoft
                         )
@@ -830,12 +831,12 @@ private fun PlaylistDetailContent(
                         modifier = Modifier.size(36.dp)
                     )
                     Text(
-                        text = "Daftar Putar Masih Kosong",
+                        text = strings.emptyPlaylistTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = accents.goldSoft
                     )
                     Text(
-                        text = "Putar lagu di Pustaka untuk mengisi daftar putar cerdas atau tambahkan lagu secara manual.",
+                        text = strings.emptyPlaylistDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -872,7 +873,7 @@ private fun PlaylistDetailContent(
                             ) {
                                 Icon(
                                     imageVector = EnbeesIcons.MinusCircle,
-                                    contentDescription = "Keluarkan dari daftar putar",
+                                    contentDescription = strings.removeFromPlaylistDesc,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }

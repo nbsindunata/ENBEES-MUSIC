@@ -1274,7 +1274,7 @@ internal fun MusicViewModel.saveRevisedLyricsImpl(trackUri: String, rawText: Str
             _localLyricsCalibration.value?.takeIf { it.trackUri == trackUri }
                 ?.copy(shiftMs = 0L, manualOffsetMs = 0L, scale = 1.0)
         _lyricsStatus.value =
-            LyricsUiStatus.Message("Revisi lirik dipakai di lagu ini")
+            LyricsUiStatus.Message(activeStrings().lyricsRevisionApplied)
     }
 }
 

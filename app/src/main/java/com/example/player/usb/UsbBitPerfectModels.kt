@@ -112,9 +112,11 @@ fun formatUsbBitPerfectStatusLabel(
     isIndonesian: Boolean = true
 ): String = when (status) {
     UsbBitPerfectStatus.ACTIVE_ANDROID_14_HAL ->
-        "Bit-Perfect Aktif (Android 14+ Native HAL)"
+        if (isIndonesian) "Bit-Perfect Aktif (Android 14+ Native HAL)"
+        else "Bit-Perfect Active (Android 14+ Native HAL)"
     UsbBitPerfectStatus.ACTIVE_USB_USERSPACE ->
-        "Bit-Perfect Aktif (Driver Eksklusif USB User-Space)"
+        if (isIndonesian) "Bit-Perfect Aktif (Driver Eksklusif USB User-Space)"
+        else "Bit-Perfect Active (USB Exclusive User-Space Driver)"
     UsbBitPerfectStatus.WAITING_USB_PERMISSION ->
         if (isIndonesian) "Menunggu Izin Perangkat USB..." else "Waiting for USB Device Permission..."
     UsbBitPerfectStatus.BLOCKED_BY_DSP ->

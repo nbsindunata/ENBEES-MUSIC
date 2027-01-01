@@ -542,7 +542,7 @@ fun SearchScreen(
                         color = accents.goldAccent
                     )
                     Text(
-                        text = "Menyiapkan stream audio berkualitas tinggi...",
+                        text = strings.preparingHiResStream,
                         style = MaterialTheme.typography.bodySmall,
                         color = accents.goldSoft,
                         maxLines = 1,
@@ -565,7 +565,7 @@ fun SearchScreen(
                 ) {
                     EnbeesLoadingIndicator(color = accents.goldAccent)
                     Text(
-                        text = if (showOnlineHome) "Menyiapkan beranda online..." else "Mencari lagu lintas platform...",
+                        text = if (showOnlineHome) strings.preparingOnlineHome else strings.searchingAcrossPlatforms,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -625,7 +625,7 @@ fun SearchScreen(
                     Text(
                         text = when {
                             hasUnfilteredResults -> strings.noFilteredResultsHint
-                            powerDataSaverEnabled -> "Mode Hemat Daya aktif — beranda tidak dimuat otomatis. Ketuk tombol di bawah untuk memuat, atau matikan di Pengaturan."
+                            powerDataSaverEnabled -> strings.powerSaverHomeHint
                             else -> strings.onlineEmptyHint
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -1480,7 +1480,7 @@ private fun OnlinePlaylistBottomSheetContent(
                     color = accents.goldAccent
                 )
                 Text(
-                    text = "Menyiapkan stream audio...",
+                    text = strings.preparingAudioStream,
                     style = MaterialTheme.typography.bodySmall,
                     color = accents.goldSoft
                 )

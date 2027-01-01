@@ -1029,11 +1029,11 @@ fun ListeningReminderDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Listening duration: ${formatListeningDurationReadable(sessionMs)} ($reminderMinutes min limit).",
+                    text = String.format(strings.listeningDurationFormat, formatListeningDurationReadable(sessionMs), reminderMinutes),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = "Resting your ears helps preserve sensitivity for subtle Hi-Res audio details.",
+                    text = strings.earRestHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1234,7 +1234,7 @@ fun EditTrackTagsDialog(
     val strings = LocalAppStrings.current
     var title by remember(track.uriString) { mutableStateOf(track.title) }
     var artist by remember(track.uriString) {
-        mutableStateOf(if (track.artist == "Artis Tidak Diketahui") "" else track.artist)
+        mutableStateOf(if (track.artist == "Artis Tidak Diketahui" || track.artist == strings.unknownArtistLabel) "" else track.artist)
     }
     var album by remember(track.uriString) { mutableStateOf(track.album) }
 
@@ -1249,21 +1249,21 @@ fun EditTrackTagsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Update title, artist, or album tags for better library organization and accurate online lyrics matching.",
+                    text = strings.editTagsHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title") },
+                    label = { Text(strings.trackTitleLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = artist,
                     onValueChange = { artist = it },
-                    label = { Text("Artist") },
+                    label = { Text(strings.trackArtistLabel) },
                     placeholder = { Text("e.g. Tulus, NIKI, Adele") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1271,7 +1271,7 @@ fun EditTrackTagsDialog(
                 OutlinedTextField(
                     value = album,
                     onValueChange = { album = it },
-                    label = { Text("Album") },
+                    label = { Text(strings.trackAlbumLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

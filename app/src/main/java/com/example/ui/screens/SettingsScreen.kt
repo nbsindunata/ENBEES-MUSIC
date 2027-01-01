@@ -345,7 +345,7 @@ fun SettingsScreen(
                                     .testTag("settings_widget_bg_$mode")
                             ) {
                                 Text(
-                                    text = label,
+                                    text = sampleRateOptionLabel(key, strings),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) {
@@ -582,7 +582,7 @@ fun SettingsScreen(
                                     .clickable { onSelectAudioOutputDriver(driver.key) }
                             ) {
                                 Text(
-                                    text = driver.label,
+                                    text = driver.label(strings),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
@@ -614,7 +614,7 @@ fun SettingsScreen(
                                     .clickable { onSelectOutputSampleRateMode(key) }
                             ) {
                                 Text(
-                                    text = label,
+                                    text = sampleRateOptionLabel(key, strings),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
@@ -852,8 +852,8 @@ fun SettingsScreen(
                 }
 
                 if (devChannelVisible) SettingsToggleRow(
-                    title = "Kanal Pengembangan",
-                    subtitle = "Update versi dapur untuk penguji",
+                    title = strings.settingsDevChannelTitle,
+                    subtitle = strings.settingsDevChannelSub,
                     checked = preferences.updateChannel == "dev",
                     onCheckedChange = { onSelectUpdateChannel(if (it) "dev" else "stable") }
                 )

@@ -436,7 +436,7 @@ fun KaraokeLyricsView(
                     lyricsStatus !is LyricsUiStatus.Loading && !isAutoFetchingLyrics -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "Mode Hemat Daya aktif — lirik tidak diambil otomatis. Matikan di Pengaturan untuk menampilkan lirik.",
+                            text = strings.powerSaverLyricsHint,
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.onSurfaceMuted,
                             textAlign = TextAlign.Center,
@@ -456,7 +456,7 @@ fun KaraokeLyricsView(
                                 text = if (isAutoFetchingLyrics && lyricsStatus !is LyricsUiStatus.Loading) {
                                     strings.autoFetchingLyricsHint
                                 } else {
-                                    "Mencari lirik online untuk $trackTitle..."
+                                    String.format(strings.searchingLyricsForFormat, trackTitle)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.onSurfaceMuted,

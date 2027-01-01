@@ -772,7 +772,7 @@ fun EnbeesApp(
                                                 Log.e("EnbeesApp", "playOnlineTrack failed: ${t.message}", t)
                                                 Toast.makeText(
                                                     context,
-                                                    "Unable to play track: ${t.localizedMessage ?: "Unexpected error"}",
+                                                    String.format(strings.unablePlayTrackFormat, t.localizedMessage ?: strings.unexpectedError),
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             }

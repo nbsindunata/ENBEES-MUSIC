@@ -193,7 +193,7 @@ fun LazyListScope.insightsStatsSection(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Reset timer sesi",
+                                    contentDescription = strings.resetSessionTimerDesc,
                                     tint = accents.goldAccent
                                 )
                             }
@@ -458,7 +458,7 @@ fun LazyListScope.insightsStatsSection(
                                 )
                                 Icon(
                                     imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Putar",
+                                    contentDescription = strings.play,
                                     tint = accents.goldAccent,
                                     modifier = Modifier.size(18.dp)
                                 )

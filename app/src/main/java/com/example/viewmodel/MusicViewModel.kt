@@ -982,14 +982,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _autoEqSearching.value = false
             if (gains == null) {
                 _statusBanner.value =
-                    "Profil koreksi ${model.name} gagal diambil, coba lagi"
+                    String.format(activeStrings().headphoneCorrectionFailedFormat, model.name)
             } else {
                 equalizerManager.applyHeadphoneCorrection(model.name, gains, model.path)
                 // Keep the result list on screen after choosing a model so
                 // the card does not collapse and another model can be
                 // picked without searching again. Editing or deleting the
                 // search text is what clears it.
-                _statusBanner.value = "Koreksi headphone aktif: ${model.name}"
+                _statusBanner.value = String.format(activeStrings().headphoneCorrectionActiveFormat, model.name)
             }
         }
     }

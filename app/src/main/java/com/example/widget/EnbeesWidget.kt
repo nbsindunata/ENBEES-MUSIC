@@ -35,6 +35,8 @@ import com.example.data.scanner.AlbumArtResolver
 import com.example.player.AudioEngineBridge
 import com.example.player.PlaybackService
 import com.example.player.PlaybackUiState
+import com.example.ui.i18n.AppLanguage
+import com.example.ui.i18n.stringsFor
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.CustomWallpaperSlot
 import com.example.ui.theme.CustomWallpaperStore
@@ -167,7 +169,7 @@ object EnbeesWidgetUpdater {
         appContext.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString("title", current?.title ?: "Enbees Music")
-            .putString("artist", current?.artist ?: "Ketuk untuk membuka")
+            .putString("artist", current?.artist ?: stringsFor(AppLanguage.fromCode(preferences.appLanguageCode)).widgetTapToOpen)
             .putBoolean("isPlaying", playback.isPlaying || playback.isBuffering)
             .putLong("positionMs", playback.positionMs.coerceAtLeast(0L))
             .putLong(
@@ -279,7 +281,7 @@ private data class WidgetSnapshot(
             }.getOrDefault(emptyList())
             return WidgetSnapshot(
                 title = prefs.getString("title", "Enbees Music") ?: "Enbees Music",
-                artist = prefs.getString("artist", "Ketuk untuk membuka") ?: "Ketuk untuk membuka",
+                artist = prefs.getString("artist", "Tap to open") ?: "Tap to open",
                 isPlaying = prefs.getBoolean("isPlaying", false),
                 positionMs = prefs.getLong("positionMs", 0L),
                 durationMs = prefs.getLong("durationMs", 0L),

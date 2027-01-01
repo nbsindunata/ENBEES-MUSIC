@@ -43,9 +43,9 @@ fun formatListeningDurationReadable(ms: Long): String {
     val minutes = (totalSec % 3600L) / 60L
     val seconds = totalSec % 60L
     return when {
-        hours > 0 -> "${hours}j ${minutes}m"
-        minutes > 0 -> "${minutes}m ${seconds}d"
-        else -> "${seconds}d"
+        hours > 0 -> "${hours}h ${minutes}m"
+        minutes > 0 -> "${minutes}m ${seconds}s"
+        else -> "${seconds}s"
     }
 }
 

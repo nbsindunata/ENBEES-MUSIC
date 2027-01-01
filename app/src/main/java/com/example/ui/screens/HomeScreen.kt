@@ -195,7 +195,7 @@ fun HomeScreen(
             when (group.first) {
                 LibraryFilterTab.ALBUMS -> tracks.filter { it.album == group.second }
                 LibraryFilterTab.ARTISTS -> tracks.filter { it.artist == group.second }
-                LibraryFilterTab.GENRES -> tracks.filter { normalizedGenreName(it.genre) == group.second }
+                LibraryFilterTab.GENRES -> tracks.filter { normalizedGenreName(it.genre, strings.otherGenre) == group.second }
                 LibraryFilterTab.FOLDERS -> tracks.filter { it.folderName == group.second }
                 else -> tracks
             }
@@ -292,7 +292,7 @@ fun HomeScreen(
                 ) {
                     Icon(
                         imageVector = EnbeesIcons.Folder,
-                        contentDescription = "Atur folder pustaka",
+                        contentDescription = strings.manageLibraryFoldersDesc,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -453,7 +453,7 @@ fun HomeScreen(
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(EnbeesIcons.CloseX, contentDescription = "Hapus pencarian")
+                            Icon(EnbeesIcons.CloseX, contentDescription = strings.clearSearchDesc)
                         }
                     }
                 },
@@ -491,7 +491,7 @@ fun HomeScreen(
                 ) {
                     Icon(
                         imageVector = EnbeesIcons.MusicNote,
-                        contentDescription = "Impor FLAC atau WAV",
+                        contentDescription = strings.importFlacWavDesc,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(20.dp)
                     )
@@ -764,7 +764,7 @@ fun HomeScreen(
                 IconButton(onClick = { activeGroupFilter = null }) {
                     Icon(
                         imageVector = EnbeesIcons.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = strings.back,
                         tint = accents.goldAccent
                     )
                 }
@@ -788,7 +788,7 @@ fun HomeScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Putar", color = MaterialTheme.colorScheme.onPrimary)
+                        Text(strings.play, color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }
@@ -862,7 +862,7 @@ fun HomeScreen(
                 val rawMap = when (selectedTab) {
                     LibraryFilterTab.ALBUMS -> tracks.groupBy { it.album }
                     LibraryFilterTab.ARTISTS -> tracks.groupBy { it.artist }
-                    LibraryFilterTab.GENRES -> tracks.groupBy { normalizedGenreName(it.genre) }
+                    LibraryFilterTab.GENRES -> tracks.groupBy { normalizedGenreName(it.genre, strings.otherGenre) }
                     LibraryFilterTab.FOLDERS -> tracks.groupBy { it.folderName }
                     else -> emptyMap()
                 }
@@ -939,7 +939,7 @@ fun HomeScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${entry.value.size} lagu" +
+                                            text = String.format(strings.songsCountFormat, entry.value.size) +
                                                 if (hiResInside > 0) " • $hiResInside Hi-Res" else "",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1026,19 +1026,19 @@ fun HomeScreen(
                                             .filter { it.isNotBlank() }.distinct()
                                         val who = when {
                                             artists.size == 1 -> artists.first()
-                                            artists.size > 1 -> "Berbagai artis"
+                                            artists.size > 1 -> strings.variousArtists
                                             else -> ""
                                         }
-                                        listOf(who, "${entry.value.size} lagu")
+                                        listOf(who, String.format(strings.songsCountFormat, entry.value.size))
                                             .filter { it.isNotBlank() }
                                             .joinToString(" • ")
                                     }
                                     LibraryFilterTab.ARTISTS -> {
                                         val albumCount = entry.value.map { it.album }
                                             .filter { it.isNotBlank() }.distinct().size
-                                        "$albumCount album • ${entry.value.size} lagu"
+                                        "${String.format(strings.albumsCountFormat, albumCount)} • ${String.format(strings.songsCountFormat, entry.value.size)}"
                                     }
-                                    else -> "${entry.value.size} lagu"
+                                    else -> String.format(strings.songsCountFormat, entry.value.size)
                                 }
                                 Text(
                                     text = groupSubtitle +
@@ -1163,14 +1163,14 @@ private fun LibraryCategoryTabItem(
 }
 
 /** First genre tag, title-cased; blank/unknown/numeric ID3 codes group as Lainnya. */
-internal fun normalizedGenreName(raw: String): String {
+internal fun normalizedGenreName(raw: String, otherLabel: String = "Other"): String {
     val first = raw.split(';', ',').firstOrNull()?.trim().orEmpty()
     if (first.isBlank() ||
         first.equals("unknown", ignoreCase = true) ||
         first.equals("<unknown>", ignoreCase = true) ||
         first.matches(Regex("""^\(?\d+\)?$"""))
     ) {
-        return "Lainnya"
+        return otherLabel
     }
     return first.lowercase().split(' ', '-', '/')
         .filter { it.isNotBlank() }
@@ -1182,7 +1182,7 @@ internal fun normalizedGenreName(raw: String): String {
                 else -> word.replaceFirstChar { it.uppercase() }
             }
         }
-        .ifBlank { "Lainnya" }
+        .ifBlank { otherLabel }
 }
 
 
@@ -1195,11 +1195,12 @@ private fun LibraryFolderManagerDialog(
     onDismiss: () -> Unit
 ) {
     val accents = LocalEnbeesAccents.current
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Folder Pustaka",
+                text = strings.libraryFoldersTitle,
                 style = MaterialTheme.typography.titleLarge,
                 color = accents.goldSoft
             )
@@ -1207,14 +1208,14 @@ private fun LibraryFolderManagerDialog(
         text = {
             Column {
                 Text(
-                    text = "Ketuk mata untuk tampil / sembunyi. Folder tersembunyi hilang dari pustaka, file dan playlist tidak disentuh.",
+                    text = strings.libraryFoldersHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 if (folders.isEmpty()) {
                     Text(
-                        text = "Belum ada folder ter-scan.",
+                        text = strings.libraryFoldersEmpty,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1248,8 +1249,8 @@ private fun LibraryFolderManagerDialog(
                                     )
                                     Text(
                                         text = buildString {
-                                            append("${folder.trackCount} lagu")
-                                            if (folder.hidden) append(" • disembunyikan")
+                                            append(String.format(strings.songsCountFormat, folder.trackCount))
+                                            if (folder.hidden) append(" • ${strings.folderHiddenSuffix}")
                                             if (folder.path.isNotBlank()) {
                                                 append("\n")
                                                 append(folder.path)
@@ -1274,9 +1275,9 @@ private fun LibraryFolderManagerDialog(
                                             Icons.Outlined.Visibility
                                         },
                                         contentDescription = if (folder.hidden) {
-                                            "Tampilkan folder ${folder.name}"
+                                            String.format(strings.showFolderFormat, folder.name)
                                         } else {
-                                            "Sembunyikan folder ${folder.name}"
+                                            String.format(strings.hideFolderFormat, folder.name)
                                         },
                                         tint = if (folder.hidden) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1304,7 +1305,7 @@ private fun LibraryFolderManagerDialog(
                             color = accents.goldAccent
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Menyinkronkan…")
+                        Text(text = strings.syncingLabel)
                     } else {
                         Icon(
                             imageVector = EnbeesIcons.SyncArrows,
@@ -1312,14 +1313,14 @@ private fun LibraryFolderManagerDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Sinkronkan ulang")
+                        Text(text = strings.resyncAction)
                     }
                 }
             }
         },
         confirmButton = {
             Button(onClick = onDismiss) {
-                Text(text = "Selesai")
+                Text(text = strings.done)
             }
         }
     )
