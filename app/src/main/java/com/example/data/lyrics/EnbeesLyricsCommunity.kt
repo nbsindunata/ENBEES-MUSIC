@@ -51,8 +51,12 @@ object EnbeesLyricsCommunity {
     // Maintainer lyrics server (Cloudflare Worker, deployed
     // 2026-12-29). It holds the GitHub write token as a server secret;
     // this URL is public and carries no credential.
-    const val SUBMIT_URL =
+    // Own domain first: workers.dev is unreliable on some mobile
+    // networks (upload failures 2026-12-31); keep it as fallback.
+    val SUBMIT_URLS = listOf(
+        "https://lirik.enbees.my.id/submit",
         "https://enbees-lyrics.nyoman-sindunata.workers.dev/submit"
+    )
 
     private const val RAW_BASE =
         "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$REPO_BRANCH/"
@@ -355,10 +359,10 @@ object EnbeesLyricsCommunity {
         // One automatic retry: a single dropped connection on mobile
         // data should not lose the upload (2026-12-30).
         var lastFailure: Throwable? = null
-        repeat(2) { attempt ->
+        for ((attempt, submitUrl) in SUBMIT_URLS.withIndex()) {
             val result = runCatching {
             val request = Request.Builder()
-                .url(SUBMIT_URL)
+                .url(submitUrl)
                 .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
                 .post(
                     submissionJson(title, artist, album, durationSec, rawLyrics)
@@ -405,9 +409,11 @@ object EnbeesLyricsCommunity {
             val files = dir.listFiles()?.sortedBy { it.name } ?: return@withContext
             for (file in files) {
                 val body = runCatching { file.readText() }.getOrNull() ?: continue
-                val ok = runCatching {
+                var ok = false
+                for (submitUrl in SUBMIT_URLS) {
+                ok = runCatching {
                     val request = Request.Builder()
-                        .url(SUBMIT_URL)
+                        .url(submitUrl)
                         .header("User-Agent", "EnbeesMusic/1.1 (Android Hi-Res Player)")
                         .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                         .build()
@@ -415,6 +421,8 @@ object EnbeesLyricsCommunity {
                         parseSubmitResponse(response.code, response.body?.string()).ok
                     }
                 }.getOrDefault(false)
+                if (ok) break
+                }
                 if (ok) file.delete() else break
             }
         }
