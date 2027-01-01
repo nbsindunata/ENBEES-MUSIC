@@ -756,6 +756,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     _showTranslatedLyrics.value = false
                     _translatedLyricsLines.value = emptyMap()
                     lastTranslatedKey = null
+                    // Status lirik lagu sebelumnya jangan ikut ke lagu berikutnya.
+                    if (_lyricsStatus.value is LyricsUiStatus.Message) {
+                        _lyricsStatus.value = LyricsUiStatus.Idle
+                    }
                 }
         }
         observeListeningReminder()
