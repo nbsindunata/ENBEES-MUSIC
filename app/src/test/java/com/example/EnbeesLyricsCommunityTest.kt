@@ -174,8 +174,8 @@ class EnbeesLyricsCommunityTest {
         assertFalse(json.contains("ghp_"))
         assertFalse(json.contains("github_pat"))
         assertTrue(
-            EnbeesLyricsCommunity.SUBMIT_URL ==
-                "https://enbees-lyrics.nyoman-sindunata.workers.dev/submit"
+            EnbeesLyricsCommunity.SUBMIT_URLS.first() ==
+                "https://lirik.enbees.my.id/submit"
         )
     }
 
