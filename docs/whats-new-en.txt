@@ -1,0 +1,8 @@
+• Community synced-lyrics revision contributions: if the lyrics do not match the vocal, shift them by 0.5 seconds from the lyrics popup and press Upload Revision. Your revision is published immediately and every Enbees Music user can use it right away as the "Revisi Enbees Music" option, no browser and no login needed. If an upload fails because of the network, the revision queues on your phone and is sent automatically when the app opens again. The more people contribute, the better the lyrics fit for everyone
+• The lyrics server moved to our own domain lirik.enbees.my.id, uploads are more reliable
+• Popups and failure messages follow the chosen app language
+• Exclusive USB volume is safe, adjustable from the slider and physical buttons
+• Entering Exclusive USB plays immediately, no need to press Next
+• Downloading songs from the online home player works, saved to Music/Enbees Music
+• Offline songs without artwork get artwork found for them, embeddable into the file or stored in Enbees
+• Bug fixes and performance improvements

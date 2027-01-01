@@ -1,7 +1,8 @@
+• Kontribusi revisi lirik tersinkron komunitas: kalau lirik tidak pas dengan vokalnya, geser per 0,5 detik dari popup lirik lalu tekan Upload Revisi. Revisimu terbit saat itu juga dan langsung bisa dipakai semua pengguna Enbees Music sebagai pilihan "Revisi Enbees Music", tanpa browser dan tanpa login. Kalau upload gagal karena jaringan, revisi mengantre di HP dan terkirim otomatis saat aplikasi dibuka lagi. Semakin banyak yang berkontribusi, semakin pas lirik untuk semua orang
+• Server lirik pindah ke domain sendiri lirik.enbees.my.id, upload lebih stabil
+• Popup dan pesan gagal mengikuti bahasa aplikasi yang dipilih
 • Volume Eksklusif USB aman, bisa diturunkan dari slider dan tombol fisik
 • Masuk Eksklusif USB langsung bunyi, tidak perlu Next
-• Cabut-pasang DAC tidak chipmunk, sample rate dinegosiasi ulang sendiri
 • Download lagu dari player beranda online berhasil, tersimpan di Music/Enbees Music
 • Lagu offline tanpa artwork dicarikan artwork, bisa ditanam ke file atau disimpan di Enbees
-• Popup mengikuti bahasa aplikasi yang dipilih
 • Perbaikan bug dan peningkatan performa

@@ -112,8 +112,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (seen == appVersionCode) return@runCatching
                 prefs.edit().putInt("seen_version", appVersionCode).apply()
                 if (seen == 0) return@runCatching
+                // Banner body follows the chosen app language:
+                // Indonesian file for id, English file otherwise.
+                val lang = preferencesRepository.preferencesFlow.first().appLanguageCode
+                val file = if (lang.equals("id", ignoreCase = true)) {
+                    "whats-new.txt"
+                } else {
+                    "whats-new-en.txt"
+                }
                 val text = java.net.URL(
-                    "https://raw.githubusercontent.com/nbsindunata/ENBEES-MUSIC/main/docs/whats-new.txt"
+                    "https://raw.githubusercontent.com/nbsindunata/ENBEES-MUSIC/main/docs/$file"
                 ).readText().trim()
                 if (text.isNotBlank()) _whatsNewBanner.value = text
             }
