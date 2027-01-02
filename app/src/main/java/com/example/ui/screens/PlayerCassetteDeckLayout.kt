@@ -811,7 +811,13 @@ private fun DeckCassetteShell(
                 listOf(topRoller, bottomRoller).forEach { pt ->
                     drawCircle(Color(0xFFB8B2A4), radius = rollerR, center = pt)
                     drawCircle(DeckCream, radius = rollerR * 0.88f, center = pt)
-                    rotate(degrees = -tapePhase * 720f, pivot = pt) {
+                    // Clockwise, same sense as the reels: tape
+                    // leaves the upper pack, runs down the right
+                    // side through the head to the lower pack, so
+                    // the roller surface in contact with the tape
+                    // travels with it. Canvas rotation is positive
+                    // clockwise and tapePhase only increases.
+                    rotate(degrees = tapePhase * 720f, pivot = pt) {
                         for (k in 0 until 3) {
                             val a = Math.toRadians(k * 120.0)
                             drawLine(
