@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLine
 import com.example.data.lyrics.LrcParser
@@ -972,9 +973,25 @@ private fun DeckCassetteShell(
             }
             }
         }
-        // Phillips screws: four corners plus one mid right, each
-        // turned a different way like real screws.
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // Phillips screws on the very top layer, above the mica
+        // lines and sheen, the printed label, the tape packs and
+        // path, the rollers and head, the spec print and the reel
+        // artwork label: four corners plus one mid right, each
+        // turned a different way like real screws. The zIndex pins
+        // this canvas above every sibling in the shell, and the
+        // inner rim line is drawn first so nothing crosses a screw.
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(10f)
+        ) {
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.35f),
+                topLeft = Offset(2f, 2f),
+                size = Size(size.width - 4f, size.height - 4f),
+                cornerRadius = CornerRadius(26f, 26f),
+                style = Stroke(2f)
+            )
             val inset = 16f
             val screws = listOf(
                 Offset(inset, inset) to 0f,
@@ -984,13 +1001,6 @@ private fun DeckCassetteShell(
                 Offset(size.width - inset, size.height / 2f) to 12f
             )
             screws.forEach { (pt, turn) -> drawDeckScrew(pt, 21f, turn) }
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.35f),
-                topLeft = Offset(2f, 2f),
-                size = Size(size.width - 4f, size.height - 4f),
-                cornerRadius = CornerRadius(26f, 26f),
-                style = Stroke(2f)
-            )
         }
     }
 }
