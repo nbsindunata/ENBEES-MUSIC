@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -522,13 +525,16 @@ private fun DeckMiniIcon(
 
 /**
  * Tangent point on a circle seen from an external point, choosing
- * the right-hand tangent so the tape leaves the right flank of the
- * pack towards its guide roller. With d the centre-to-roller
- * distance and r the pack radius, the touch point sits at distance
- * r squared over d from the centre along the centre-to-roller axis,
- * offset perpendicular by r times sqrt(d squared minus r squared)
- * over d. The segment roller-to-touch-point then meets the circle
- * at exactly that one point and stays outside it everywhere else.
+ * the left-hand tangent so the tape runs from its guide roller
+ * across the top of the upper pack (under the lower pack) and
+ * wraps onto the left flank, following the red guide lines the
+ * user drew. With d the centre-to-roller distance and r the pack
+ * radius, the touch point sits at distance r squared over d from
+ * the centre along the centre-to-roller axis, offset
+ * perpendicular by r times sqrt(d squared minus r squared) over
+ * d. The segment roller-to-touch-point then meets the circle at
+ * exactly that one point and stays outside it everywhere else;
+ * from there the tape follows the rim arc to the left quadrant.
  */
 private fun deckTangentPoint(center: Offset, radius: Float, external: Offset): Offset {
     val dx = external.x - center.x
@@ -547,10 +553,11 @@ private fun deckTangentPoint(center: Offset, radius: Float, external: Offset): O
     val baseX = center.x + ux * along
     val baseY = center.y + uy * along
     // Perpendicular offsets give the two tangent points; keep the
-    // one further right, on the roller side of the pack.
+    // one further left, so the tape crosses over the top of the
+    // upper pack and under the lower pack towards the left flank.
     val first = Offset(baseX - uy * aside, baseY + ux * aside)
     val second = Offset(baseX + uy * aside, baseY - ux * aside)
-    return if (first.x >= second.x) first else second
+    return if (first.x <= second.x) first else second
 }
 
 @Composable
@@ -664,31 +671,86 @@ private fun DeckCassetteShell(
                 val bottomPackR = maxPackR * (bottomPackNorm / 0.50f)
 
                 // Vertical tape path through the head, moving dashes.
-                // Each diagonal run is a true tangent from its guide
-                // roller centre to the pack circle: it touches the
-                // wound tape at exactly one point on the right flank
-                // and never crosses the black pack towards the hub.
-                // The radius follows the transferring pack; when a
-                // pack is wound down past the hub, the tape leaves
-                // tangentially from the hub edge instead.
+                // Each diagonal run follows the red guide lines: a
+                // true tangent from its guide roller centre to the
+                // pack circle, touching the wound tape at exactly
+                // one point over the top of the upper pack (under
+                // the lower pack), then wrapping along the rim arc
+                // to the left flank (upper-left quadrant on top,
+                // lower-left below) without ever crossing the black
+                // pack towards the hub. The radius follows the
+                // transferring pack; when a pack is wound down past
+                // the hub, the tape wraps the hub edge instead.
                 val tapeX = w - 58f
                 val topRoller = Offset(tapeX, h * 0.10f)
                 val bottomRoller = Offset(tapeX, h * 0.90f)
+                val topTapeR = maxOf(topPackR, hubR)
+                val bottomTapeR = maxOf(bottomPackR, hubR)
                 val topTangent = deckTangentPoint(
                     center = topCenter,
-                    radius = maxOf(topPackR, hubR),
+                    radius = topTapeR,
                     external = topRoller
                 )
                 val bottomTangent = deckTangentPoint(
                     center = bottomCenter,
-                    radius = maxOf(bottomPackR, hubR),
+                    radius = bottomTapeR,
                     external = bottomRoller
                 )
+                // Rim arc from the tangent point to the left flank:
+                // target angle -135 degrees (upper-left) on top and
+                // +135 degrees (lower-left) below, in canvas angles
+                // where 0 points right and positive turns clockwise.
+                fun Path.rimArcToLeftFlank(center: Offset, radius: Float, tangent: Offset, targetDeg: Float) {
+                    val startDeg = Math.toDegrees(
+                        atan2((tangent.y - center.y).toDouble(), (tangent.x - center.x).toDouble())
+                    ).toFloat()
+                    var sweep = targetDeg - startDeg
+                    while (sweep > 180f) sweep -= 360f
+                    while (sweep < -180f) sweep += 360f
+                    val arcR = radius + 4f
+                    arcTo(
+                        rect = Rect(
+                            left = center.x - arcR,
+                            top = center.y - arcR,
+                            right = center.x + arcR,
+                            bottom = center.y + arcR
+                        ),
+                        startAngleDegrees = startDeg,
+                        sweepAngleDegrees = sweep,
+                        forceMoveTo = false
+                    )
+                }
                 val tapePath = Path().apply {
-                    moveTo(topTangent.x, topTangent.y)
+                    // Start at the upper-left flank, wrap over the
+                    // top rim to the tangent point, run straight to
+                    // the top roller, down through the head to the
+                    // bottom roller, straight to the lower tangent
+                    // point, then wrap under the rim to the
+                    // lower-left flank. The rim arcs are drawn in
+                    // reverse on top so the whole path stays one
+                    // continuous stroke for the moving dashes.
+                    val topArcR = topTapeR + 4f
+                    val topStartDeg = Math.toDegrees(
+                        atan2((topTangent.y - topCenter.y).toDouble(), (topTangent.x - topCenter.x).toDouble())
+                    ).toFloat()
+                    var topSweep = -135f - topStartDeg
+                    while (topSweep > 180f) topSweep -= 360f
+                    while (topSweep < -180f) topSweep += 360f
+                    arcTo(
+                        rect = Rect(
+                            left = topCenter.x - topArcR,
+                            top = topCenter.y - topArcR,
+                            right = topCenter.x + topArcR,
+                            bottom = topCenter.y + topArcR
+                        ),
+                        startAngleDegrees = -135f,
+                        sweepAngleDegrees = -topSweep,
+                        forceMoveTo = true
+                    )
                     lineTo(topRoller.x, topRoller.y)
                     lineTo(bottomRoller.x, bottomRoller.y)
                     lineTo(bottomTangent.x, bottomTangent.y)
+                    rimArcToLeftFlank(bottomCenter, bottomTapeR, bottomTangent, 135f)
                 }
                 drawPath(tapePath, Color(0xFF17110B), style = Stroke(width = 7f, cap = StrokeCap.Round))
                 drawPath(
@@ -1347,7 +1409,13 @@ private fun DeckSeekRing(
     val density = LocalDensity.current
     Canvas(
         modifier = Modifier
-            .size(52.dp)
+            // Perfect circle: width follows the capsule but never
+            // exceeds 56dp, height locked to the same value by the
+            // 1:1 aspect ratio, so the ring cannot stretch oval
+            // when the rail squeezes it.
+            .widthIn(max = 56.dp)
+            .fillMaxWidth(0.78f)
+            .aspectRatio(1f)
             .testTag("now_playing_seekbar")
             .pointerInput(Unit) {
                 fun fractionAt(offset: Offset): Float {
@@ -1382,13 +1450,20 @@ private fun DeckSeekRing(
     ) {
         val strokePx = with(density) { 5.dp.toPx() }
         val inset = strokePx / 2f + 2f
+        // Diameter from the smaller side, centred, so the ring is
+        // a true circle even if constraints ever squeeze the box.
+        val diameter = minOf(size.width, size.height) - inset * 2
+        val arcTopLeft = Offset(
+            (size.width - diameter) / 2f,
+            (size.height - diameter) / 2f
+        )
         drawArc(
             color = Color(0xFFE8E8E8),
             startAngle = -90f,
             sweepAngle = 360f,
             useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(size.width - inset * 2, size.height - inset * 2),
+            topLeft = arcTopLeft,
+            size = Size(diameter, diameter),
             style = Stroke(width = strokePx, cap = StrokeCap.Round)
         )
         drawArc(
@@ -1396,8 +1471,8 @@ private fun DeckSeekRing(
             startAngle = -90f,
             sweepAngle = 360f * progress,
             useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(size.width - inset * 2, size.height - inset * 2),
+            topLeft = arcTopLeft,
+            size = Size(diameter, diameter),
             style = Stroke(width = strokePx, cap = StrokeCap.Round)
         )
         drawCircle(Color(0xFF57C8DC), radius = 6f, center = center)
