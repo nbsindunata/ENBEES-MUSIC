@@ -86,6 +86,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 
 private val DeckTealTop = Color(0xFF2A7D94)
@@ -465,7 +466,7 @@ fun CassetteTapePlayerLayout(
             }
 
             Text(
-                text = "ENBEES · SETIAP BIT ADALAH JANJI",
+                text = strings.deckMotto,
                 fontSize = 8.sp,
                 letterSpacing = 2.sp,
                 color = Color.White.copy(alpha = 0.85f),
@@ -541,6 +542,39 @@ private fun DeckMiniIcon(
             modifier = Modifier.size(19.dp)
         )
     }
+}
+
+/**
+ * Tangent point on a circle seen from an external point, choosing
+ * the right-hand tangent so the tape leaves the right flank of the
+ * pack towards its guide roller. With d the centre-to-roller
+ * distance and r the pack radius, the touch point sits at distance
+ * r squared over d from the centre along the centre-to-roller axis,
+ * offset perpendicular by r times sqrt(d squared minus r squared)
+ * over d. The segment roller-to-touch-point then meets the circle
+ * at exactly that one point and stays outside it everywhere else.
+ */
+private fun deckTangentPoint(center: Offset, radius: Float, external: Offset): Offset {
+    val dx = external.x - center.x
+    val dy = external.y - center.y
+    val d = sqrt(dx * dx + dy * dy)
+    if (d <= radius || d == 0f) {
+        // Roller inside the pack cannot happen with the deck
+        // geometry; fall back to the rim point facing the roller.
+        val scale = if (d == 0f) 0f else radius / d
+        return Offset(center.x + dx * scale, center.y + dy * scale)
+    }
+    val ux = dx / d
+    val uy = dy / d
+    val along = radius * radius / d
+    val aside = radius * sqrt(d * d - radius * radius) / d
+    val baseX = center.x + ux * along
+    val baseY = center.y + uy * along
+    // Perpendicular offsets give the two tangent points; keep the
+    // one further right, on the roller side of the pack.
+    val first = Offset(baseX - uy * aside, baseY + ux * aside)
+    val second = Offset(baseX + uy * aside, baseY - ux * aside)
+    return if (first.x >= second.x) first else second
 }
 
 @Composable
@@ -654,27 +688,31 @@ private fun DeckCassetteShell(
                 val bottomPackR = maxPackR * (bottomPackNorm / 0.50f)
 
                 // Vertical tape path through the head, moving dashes.
-                // The diagonal runs meet each pack on its circumference,
-                // tangent to the wound tape at the right-upper edge of
-                // the top pack and the right-lower edge of the bottom
-                // pack, never diving into the hub. The touch point
-                // follows the pack radius as tape transfers; when a
-                // pack is wound down past the hub, the tape leaves from
-                // the hub edge instead.
+                // Each diagonal run is a true tangent from its guide
+                // roller centre to the pack circle: it touches the
+                // wound tape at exactly one point on the right flank
+                // and never crosses the black pack towards the hub.
+                // The radius follows the transferring pack; when a
+                // pack is wound down past the hub, the tape leaves
+                // tangentially from the hub edge instead.
                 val tapeX = w - 58f
-                val topTapeR = maxOf(topPackR, hubR)
-                val bottomTapeR = maxOf(bottomPackR, hubR)
+                val topRoller = Offset(tapeX, h * 0.10f)
+                val bottomRoller = Offset(tapeX, h * 0.90f)
+                val topTangent = deckTangentPoint(
+                    center = topCenter,
+                    radius = maxOf(topPackR, hubR),
+                    external = topRoller
+                )
+                val bottomTangent = deckTangentPoint(
+                    center = bottomCenter,
+                    radius = maxOf(bottomPackR, hubR),
+                    external = bottomRoller
+                )
                 val tapePath = Path().apply {
-                    moveTo(
-                        topCenter.x + topTapeR * 0.7071f,
-                        topCenter.y - topTapeR * 0.7071f
-                    )
-                    lineTo(tapeX, h * 0.10f)
-                    lineTo(tapeX, h * 0.90f)
-                    lineTo(
-                        bottomCenter.x + bottomTapeR * 0.7071f,
-                        bottomCenter.y + bottomTapeR * 0.7071f
-                    )
+                    moveTo(topTangent.x, topTangent.y)
+                    lineTo(topRoller.x, topRoller.y)
+                    lineTo(bottomRoller.x, bottomRoller.y)
+                    lineTo(bottomTangent.x, bottomTangent.y)
                 }
                 drawPath(tapePath, Color(0xFF17110B), style = Stroke(width = 7f, cap = StrokeCap.Round))
                 drawPath(
@@ -732,7 +770,7 @@ private fun DeckCassetteShell(
 
                 // Big white guide rollers and the head, right side.
                 val rollerR = 40f
-                listOf(Offset(tapeX, h * 0.10f), Offset(tapeX, h * 0.90f)).forEach { pt ->
+                listOf(topRoller, bottomRoller).forEach { pt ->
                     drawCircle(Color(0xFFB8B2A4), radius = rollerR, center = pt)
                     drawCircle(DeckCream, radius = rollerR * 0.88f, center = pt)
                     rotate(degrees = -tapePhase * 720f, pivot = pt) {

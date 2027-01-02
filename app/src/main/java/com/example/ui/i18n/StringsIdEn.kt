@@ -250,6 +250,7 @@ AOD vinyl untuk layar OLED. Antarmuka {languages} bahasa.""".trimIndent()
     deckNextTrackLabel = "LAGU BERIKUTNYA"
     deckQueueEndLabel = "Akhir antrean"
     deckVolumeLabel = "VOLUME"
+    deckMotto = "ENBEES · SETIAP BIT ADALAH JANJI"
     smartShuffleRecBadge = "Rekomendasi Cerdas"
     smartShuffleSaveAction = "Simpan lagu ini"
     smartShuffleRejectAction = "Tolak rekomendasi ini"

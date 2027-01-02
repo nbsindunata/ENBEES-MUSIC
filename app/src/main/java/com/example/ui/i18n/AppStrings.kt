@@ -408,6 +408,7 @@ Vinyl AOD for OLED screens. Interface in {languages} languages.""".trimIndent()/
     var deckNextTrackLabel: String = "NEXT TRACK"
     var deckQueueEndLabel: String = "End of queue"
     var deckVolumeLabel: String = "VOLUME"
+    var deckMotto: String = "ENBEES · EVERY BIT IS A PROMISE"
     var repeatModeTitle: String = "Repeat Mode"
     var repeatAll: String = "Repeat All"
     var repeatOne: String = "Repeat One Song"
