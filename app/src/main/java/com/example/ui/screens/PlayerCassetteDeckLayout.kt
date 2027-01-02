@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,6 +72,7 @@ import com.example.data.local.TrackEntity
 import com.example.data.lyrics.LrcLine
 import com.example.data.lyrics.LrcParser
 import com.example.player.AudioOutputState
+import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.EnbeesIcons
 import com.example.ui.components.EnbeesLoadingIndicator
 import com.example.ui.displayArtist
@@ -608,12 +611,13 @@ private fun DeckCassetteShell(
             }
             Spacer(modifier = Modifier.width(8.dp))
             // Tape window with reels, rollers, head and mica on top.
-            Canvas(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(9.dp))
             ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 drawRect(
@@ -650,12 +654,27 @@ private fun DeckCassetteShell(
                 val bottomPackR = maxPackR * (bottomPackNorm / 0.50f)
 
                 // Vertical tape path through the head, moving dashes.
+                // The diagonal runs meet each pack on its circumference,
+                // tangent to the wound tape at the right-upper edge of
+                // the top pack and the right-lower edge of the bottom
+                // pack, never diving into the hub. The touch point
+                // follows the pack radius as tape transfers; when a
+                // pack is wound down past the hub, the tape leaves from
+                // the hub edge instead.
                 val tapeX = w - 58f
+                val topTapeR = maxOf(topPackR, hubR)
+                val bottomTapeR = maxOf(bottomPackR, hubR)
                 val tapePath = Path().apply {
-                    moveTo(topCenter.x + topPackR * 0.72f, topCenter.y - topPackR * 0.55f)
+                    moveTo(
+                        topCenter.x + topTapeR * 0.7071f,
+                        topCenter.y - topTapeR * 0.7071f
+                    )
                     lineTo(tapeX, h * 0.10f)
                     lineTo(tapeX, h * 0.90f)
-                    lineTo(bottomCenter.x + bottomPackR * 0.72f, bottomCenter.y + bottomPackR * 0.55f)
+                    lineTo(
+                        bottomCenter.x + bottomTapeR * 0.7071f,
+                        bottomCenter.y + bottomTapeR * 0.7071f
+                    )
                 }
                 drawPath(tapePath, Color(0xFF17110B), style = Stroke(width = 7f, cap = StrokeCap.Round))
                 drawPath(
@@ -805,6 +824,63 @@ private fun DeckCassetteShell(
                         restore()
                     }
                 }
+            }
+            // Track artwork as a small round label in the centre of
+            // the lower reel hub, turning with the reel (same angle,
+            // so it stops on pause and buffering). Geometry mirrors
+            // the canvas above in pixels: hub radius is 0.60 of the
+            // max pack radius, the label is about half the hub
+            // diameter so the gear teeth and spokes stay visible.
+            // AlbumArtImage with hideUnrevisedArtwork shows the real,
+            // identity-revised cover and falls back to the Enbees
+            // logo when the track has no artwork.
+            val density = LocalDensity.current
+            val windowWPx = with(density) { maxWidth.toPx() }
+            val windowHPx = with(density) { maxHeight.toPx() }
+            val reelAreaRightPx = windowWPx - 92f
+            val maxPackRPx = minOf(reelAreaRightPx, windowHPx * 0.42f) / 2f
+            val hubRPx = maxPackRPx * 0.60f
+            val artDiameterPx = hubRPx * 1.02f
+            val artCenterXPx = reelAreaRightPx / 2f
+            val artCenterYPx = windowHPx * 0.73f
+            AlbumArtImage(
+                track = track,
+                cornerRadius = 999.dp,
+                artSizePx = 360,
+                hideUnrevisedArtwork = true,
+                modifier = Modifier
+                    .offset(
+                        x = with(density) { (artCenterXPx - artDiameterPx / 2f).toDp() },
+                        y = with(density) { (artCenterYPx - artDiameterPx / 2f).toDp() }
+                    )
+                    .size(with(density) { artDiameterPx.toDp() })
+                    .clip(CircleShape)
+                    .border(1.5.dp, DeckCream.copy(alpha = 0.9f), CircleShape)
+                    .graphicsLayer { rotationZ = bottomReelAngle }
+            )
+            // Mica lines pass over the label too, like the rest of
+            // the cassette: redraw only the sparse vertical lines,
+            // clipped to the label bounds.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                clipRect(
+                    left = artCenterXPx - artDiameterPx / 2f,
+                    top = artCenterYPx - artDiameterPx / 2f,
+                    right = artCenterXPx + artDiameterPx / 2f,
+                    bottom = artCenterYPx + artDiameterPx / 2f
+                ) {
+                    val lineStep = size.width / 6f
+                    var lx = lineStep
+                    while (lx < size.width - 4f) {
+                        drawLine(
+                            Color.White.copy(alpha = 0.30f),
+                            Offset(lx, 0f),
+                            Offset(lx, size.height),
+                            strokeWidth = 1.6f
+                        )
+                        lx += lineStep
+                    }
+                }
+            }
             }
         }
         // Phillips screws: four corners plus one mid right, each

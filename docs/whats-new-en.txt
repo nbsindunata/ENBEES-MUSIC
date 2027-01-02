@@ -1,3 +1,2 @@
-• Community synced-lyrics revision contributions: shift lyrics by 0.5 seconds, tap Upload Revision, and your revision is published instantly through the official lirik.enbees.my.id server for everyone as the Revisi Enbees Music option, no browser and no login. Failed uploads queue and send automatically when the app opens again
-• Every popup, the lyrics editor, and the What's New..? banner follow your chosen app language
+• The Cassette layout is completely rebuilt as a clear-shell vertical cassette deck: real screws and cassette frame, toothed reels and tape rollers that spin, tape packs that transfer as the song plays, artwork as a label on the reel, its own lyrics box, a vertical volume slider, and a seek ring in the time capsule
 • Bug fixes and performance improvements

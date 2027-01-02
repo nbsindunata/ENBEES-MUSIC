@@ -1,3 +1,2 @@
-• Kontribusi revisi lirik tersinkron komunitas: geser lirik per 0,5 detik, tekan Upload Revisi, revisimu terbit saat itu juga lewat server resmi lirik.enbees.my.id dan langsung bisa dipakai semua pengguna sebagai pilihan Revisi Enbees Music, tanpa browser dan tanpa login. Upload gagal mengantre dan terkirim otomatis saat aplikasi dibuka lagi
-• Semua popup, editor lirik, dan banner Apa yang Baru..? mengikuti bahasa aplikasi yang dipilih
+• Layout Kaset berubah total jadi deck kaset vertikal mika bening: baut dan rangka kaset nyata, reel bergigi dan roller pita berputar, gulungan pita berpindah mengikuti lagu, artwork jadi label di tengah reel, kotak lirik sendiri, slider volume vertikal, dan ring seekbar di kapsul waktu
 • Perbaikan bug dan peningkatan performa
