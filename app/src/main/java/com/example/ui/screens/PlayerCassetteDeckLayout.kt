@@ -216,18 +216,6 @@ fun CassetteTapePlayerLayout(
                         .clickable(onClick = onClose)
                         .testTag("now_playing_close")
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenOutputOptions)
-                        .testTag("cassette_deck_menu")
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("|||", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
             }
 
             // Counter + tape position selector + battery lamp
@@ -411,7 +399,9 @@ fun CassetteTapePlayerLayout(
                 )
             }
 
-            // Favorite / shuffle-repeat / repeat / pipeline stay reachable
+            // Favorite and loop/shuffle stay on this row; the audio
+            // pipeline inspector stays reachable through the gear
+            // options sheet, so no feature is cut.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -442,20 +432,6 @@ fun CassetteTapePlayerLayout(
                         testTag = "player_repeat_button"
                     )
                 }
-                Text(
-                    text = audioSpecLine,
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onOpenPipeline)
-                        .testTag("audio_pipeline_spec_badge")
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                )
                 DeckMiniIcon(
                     icon = if (track.isFavorite) EnbeesIcons.HeartFilled else EnbeesIcons.HeartOutline,
                     description = strings.smartFavoritesTitle,
@@ -832,8 +808,9 @@ private fun DeckCassetteShell(
                 }
                 drawPath(sheen2, Color.White.copy(alpha = 0.06f))
 
-                // Small vertical print on the mica, top right, letter
-                // bottoms facing right so it reads bottom to top.
+                // Small vertical print on the mica at the cassette
+                // top edge, letter bottoms facing right so it reads
+                // bottom to top.
                 val specPaint = Paint().apply {
                     isAntiAlias = true
                     color = Color.White.copy(alpha = 0.92f).toArgb()
@@ -853,10 +830,16 @@ private fun DeckCassetteShell(
                     }
                 )
                 specTexts.forEachIndexed { i, label ->
-                    val x = w - 118f - i * 38f
+                    // Top-aligned at the cassette top edge, clear of
+                    // the wound pack: after the -90 degree turn the
+                    // text runs upward from the anchor, so anchoring
+                    // one text length below the top edge puts every
+                    // label top flush near the rim.
+                    val x = w - 112f - i * 34f
+                    val labelLen = specPaint.measureText(label)
                     with(drawContext.canvas.nativeCanvas) {
                         save()
-                        translate(x, h * 0.20f)
+                        translate(x, 18f + labelLen)
                         rotate(-90f)
                         drawText(label, 0f, 0f, specPaint)
                         restore()
@@ -1114,7 +1097,7 @@ private fun DeckRail(
             // Long vertical volume slider left of the buttons.
             Column(
                 modifier = Modifier
-                    .width(26.dp)
+                    .width(34.dp)
                     .fillMaxHeight(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -1188,10 +1171,12 @@ private fun DeckRail(
                 }
                 Text(
                     text = stringsVolume,
-                    fontSize = 7.sp,
-                    letterSpacing = 1.5.sp,
+                    fontSize = 6.5.sp,
+                    letterSpacing = 0.8.sp,
                     color = Color(0xFF444444),
                     maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
